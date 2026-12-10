@@ -48,7 +48,7 @@
     <tr><td>기준 코드</td><td>
       <code>part2-api@06e9cc9</code> (API·송신), <code>part3-automation@9b70307</code> (자동화), <code>part5-dashboard@b0e12b3</code> (대시보드),
       <code>part1-model</code> (① v1.1 계약 반영), ④ 드리프트 미착수. 기획서: 파트별 상세기획서 v1</td></tr>
-    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.3: Python 전부 3.11 로 통일 (① 3.11.18 검증). 12/10: 16장 #6·#7 반영 표시, 14장 pandas 확정 (② fde1433), 16장 #12 나쁜 모델 기본값 합의 필요로 등록</td></tr>
+    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.3: Python 전부 3.11 로 통일 (① 3.11.18 검증). 12/10: 16장 #6·#7 반영 표시, 14장 pandas 확정 (② fde1433), 16장 #12 나쁜 모델 기본값 threshold 0.0 으로 변경(합의)</td></tr>
     <tr><td>상태 표시</td><td>
       <span class="tag ok">확정</span> 구현과 문서가 일치, 모든 파트가 따름 &nbsp;
       <span class="tag todo">수정 예정</span> 명세가 정답이며 해당 파트가 코드를 맞출 예정 &nbsp;
@@ -275,7 +275,7 @@
   </table>
   <div class="box">
     <b>시연용 나쁜 모델 방식 변경:</b> 기획서는 "threshold 0.02" 였으나, RF 는 블록의 약 95%에 확률을 정확히 0 으로 주어 기준을 낮춰도 경보가 거의 늘지 않습니다(5일차 5.31% → 5.32%).
-    기본 방식은 <b>정답을 섞어 학습한 LR 을 강제 배포</b>(이상 판정 약 37% → 롤백 기준 15% 초과)로 바꿨습니다. threshold 방식은 <code>mode="threshold"</code>로 남김.
+    그래서 기준값을 <b>0.0</b> 으로 낮춰(<code>probability &gt;= 0.0</code>) 모든 블록을 경보로 만드는 방식을 기본으로 합니다 — 1~10일차 모두 경보 100%, 롤백 기준 15% 초과. 정답 섞은 LR 은 확률이 0.5 근처라 일차별 경보율이 1~99%로 들쭉날쭉해서 <code>mode="shuffled"</code> 로만 남김 (16장 #12, 12/10 합의).
     ②의 시험처럼 threshold 0.0 버전도 모든 블록을 이상으로 판정하므로 대안으로 쓸 수 있습니다.
   </div>
 </section>
@@ -516,7 +516,7 @@ CREATE TABLE IF NOT EXISTS drift (             -- ④ 씀 → ③·⑤  (열은 
     <tr><td>9</td><td>알림 기준</td><td>③ 4% (WBS 수정안), 기획서 5%</td><td>4% 유지, Day 4 실측 후 .env 조정</td><td>③</td></tr>
     <tr><td>10</td><td>드리프트 기준</td><td>③ 0.25, 기획서 0.30, ④ 미정</td><td>④가 실측으로 정하고 .env 하나로 공유</td><td>③④</td></tr>
     <tr><td>11</td><td>대시보드 방식</td><td>⑤ 파일 업로드 방식 / 기획서 실시간 조회(ops.db·MLflow 직접 읽기)</td><td>팀 결정. 업로드 유지 시 각 파트 내보내기 스크립트 필수</td><td>⑤ 전원</td></tr>
-    <tr><td>12</td><td>시연용 나쁜 모델 기본값 <span class="tag ask">합의 필요</span></td><td>현재 기본: 정답 섞은 모델(<code>shuffled</code>). 확률이 0.5 근처에 몰려 일차별 경보율이 1~99%로 들쭉날쭉 — 2·3·4·5·10일차는 2~8%로 ③ 롤백 기준 15% 미달. <code>threshold</code> 0.0 은 1~10일차 모두 100% (12/10 ① 실측, ② API 경유)</td><td>기본값을 <code>threshold</code> 0.0(모든 블록 경보)으로 변경. 계약 함수(이름·인자·반환값)는 그대로, ① 설정값만 바뀜. 결정 전까지는 1·6·7·8일차로 시연하거나 <code>bad-model --mode threshold --threshold 0.0</code> 사용</td><td>①③</td></tr>
+    <tr><td>12</td><td>시연용 나쁜 모델 기본값 <span class="tag ok">반영</span></td><td>기본 <code>threshold</code> 0.0 (모든 블록 경보). 1~10일차 모두 경보 100% (12/10 ① 실측, ② API 경유). 예전 기본 <code>shuffled</code> 는 일차별 1~99%로 2·3·4·5·10일차가 15% 미달</td><td>12/10 팀 합의로 변경 완료. 계약 함수(이름·인자·반환값)는 그대로, ① <code>training/config.py</code> 설정값만 바뀜</td><td>①③</td></tr>
     <tr><td>13</td><td>MLflow 서버</td><td>compose 에 mlflow 서비스 아직 없음, ②는 로컬 서버로 검증</td><td>⑤ 통합 compose 에 13장 명령으로 추가</td><td>⑤①②</td></tr>
     <tr><td>14</td><td>Python 버전 <span class="tag ok">확정</span></td><td>전부 3.11 (① 3.11.18 검증)</td><td>로컬 개발도 3.11. 3.11 이 없으면 <code>uv python install 3.11</code></td><td>전원</td></tr>
   </table>
@@ -574,7 +574,7 @@ model:
   default_threshold: 0.5
   default_model_type: random_forest
   gate: {f1_not_below_champion: true, f1_tolerance: 0.0, max_alerts_per_1k: 40}
-  bad_model: {default_mode: shuffled, threshold_mode_value: 0.02}
+  bad_model: {default_mode: threshold, threshold_mode_value: 0.0, other_mode: shuffled}
 
 contracts:
   part1_to_part3:

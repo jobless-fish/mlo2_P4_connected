@@ -73,5 +73,5 @@ GATE_F1_TOLERANCE = 0.0             # challenger F1 >= champion F1 - 허용오�
 GATE_PROMOTE = "promote"
 GATE_REJECT = "reject"
 
-BAD_MODEL_MODE = "shuffled"         # 시연용 나쁜 모델: shuffled(기본) / threshold
-BAD_MODEL_THRESHOLD = 0.02          # mode="threshold" 일 때만
+BAD_MODEL_MODE = "threshold"        # 시연용 나쁜 모델: threshold(기본) / shuffled (명세서 16장 #12)
+BAD_MODEL_THRESHOLD = 0.0           # 0.0 → 모든 블록 경보, 1~10일차 모두 ③ 롤백 기준(15%) 초과

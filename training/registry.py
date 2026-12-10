@@ -202,9 +202,9 @@ def rollback() -> str:
 def make_bad_model_detail(mode: str = C.BAD_MODEL_MODE, threshold: float = C.BAD_MODEL_THRESHOLD) -> dict:
     """시연용 나쁜 모델을 게이트 없이 강제로 champion 에 올린다 (gate_result=forced).
 
-    mode="shuffled"  (기본) 정답을 섞어 학습한 로지스틱 회귀 → 이상 판정 약 37%
-    mode="threshold" champion 과 같은 모델에 threshold 만 낮춤
-                     ※ 랜덤 포레스트는 확률이 대부분 0 이라 기준을 낮춰도 경보가 거의 늘지 않음
+    mode="threshold" (기본) champion 과 같은 모델을 복사하고 threshold 만 0.0 으로 → 모든 블록 경보(100%)
+                     ※ 0.02 처럼 0 보다 크면 RF 는 확률이 대부분 0 이라 경보가 거의 늘지 않음
+    mode="shuffled"  정답을 섞어 학습한 로지스틱 회귀. 확률이 0.5 근처라 일차별 경보율 1~99% 로 들쭉날쭉
     승격 전에 게이트를 돌려 "게이트였다면 막혔을지" 를 함께 돌려준다.
     """
     client = get_client()
