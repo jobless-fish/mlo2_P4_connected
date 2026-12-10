@@ -1,0 +1,2 @@
+model_name,model_version,f1,precision,recall,pr_auc
+EXAMPLE_random_forest,EXAMPLE_v1,0.8,0.8,0.8,0.8

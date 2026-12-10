@@ -1,0 +1,158 @@
+{
+  "inspection_date": "2026-12-09",
+  "datasets": [
+    {
+      "filename": "HDFS_v1.zip",
+      "zip_bytes": 186645559,
+      "md5": "76a24b4d9a6164d543fb275f89773260",
+      "official_md5": "76a24b4d9a6164d543fb275f89773260",
+      "official_md5_match": true,
+      "members": [
+        {
+          "name": "HDFS.log",
+          "bytes": 1577982906
+        },
+        {
+          "name": "preprocessed/",
+          "bytes": 0
+        },
+        {
+          "name": "preprocessed/anomaly_label.csv",
+          "bytes": 18637554
+        },
+        {
+          "name": "preprocessed/Event_occurrence_matrix.csv",
+          "bytes": 53099247
+        },
+        {
+          "name": "preprocessed/Event_traces.csv",
+          "bytes": 125412805
+        },
+        {
+          "name": "preprocessed/HDFS.log_templates.csv",
+          "bytes": 1607
+        },
+        {
+          "name": "preprocessed/HDFS.npz",
+          "bytes": 52907681
+        },
+        {
+          "name": "README.md",
+          "bytes": 1347
+        }
+      ],
+      "readme": "## HDFS_v1\nHDFS (http://hadoop.apache.org/hdfs) is the Hadoop Distributed File System designed to run on commodity hardware. Due to the popularity of HDFS, it has been widely studied in the literature. \n\nThis log set is generated in a private cloud environment using benchmark workloads, and manually labeled through handcrafted rules to identify the anomalies. The logs are sliced into traces according to block ids. Then each trace associated with a specific block id is assigned a groundtruth label: normal/anomaly. \n\nWe have preprocessed the dataset for easy use in research, including:\n+ HDFS.log_templates.csv\n+ anomaly_label.csv\n+ Event_traces.csv\n+ Event_occurrence_matrix.csv\n+ HDFS.npz\n\n### Citation\nIf you use the HDFS_v1 dataset from loghub in your research, please cite the following papers.\n+ Wei Xu, Ling Huang, Armando Fox, David Patterson, Michael Jordan. [Detecting Large-Scale System Problems by Mining Console Logs](https://people.eecs.berkeley.edu/~jordan/papers/xu-etal-sosp09.pdf), in Proc. of the 22nd ACM Symposium on Operating Systems Principles (SOSP), 2009.\n+ Jieming Zhu, Shilin He, Pinjia He, Jinyang Liu, Michael R. Lyu. [Loghub: A Large Collection of System Log Datasets for AI-driven Log Analytics](https://arxiv.org/abs/2008.06448). IEEE International Symposium on Software Reliability Engineering (ISSRE), 2023.\n",
+      "raw_lines": 11175629,
+      "short_or_bad_timestamp_lines": 0,
+      "time_min": "081109 203518",
+      "time_max": "081111 111628",
+      "severity_counts": {
+        "INFO": 10812836,
+        "WARN": 362793
+      },
+      "samples": [
+        "081109 203518 143 INFO dfs.DataNode$DataXceiver: Receiving block blk_-1608999687919862906 src: /10.250.19.102:54106 dest: /10.250.19.102:50010",
+        "081109 203518 35 INFO dfs.FSNamesystem: BLOCK* NameSystem.allocateBlock: /mnt/hadoop/mapred/system/job_200811092030_0001/job.jar. blk_-1608999687919862906",
+        "081109 203519 143 INFO dfs.DataNode$DataXceiver: Receiving block blk_-1608999687919862906 src: /10.250.10.6:40524 dest: /10.250.10.6:50010"
+      ],
+      "raw_crc_verified_by_complete_read": true,
+      "label_columns": [
+        "BlockId",
+        "Label"
+      ],
+      "label_counts": {
+        "Normal": 558223,
+        "Anomaly": 16838
+      },
+      "labeled_blocks": 575061,
+      "duplicate_label_block_ids": 0,
+      "anomaly_block_ratio": 0.029280371995318757,
+      "preprocessed_headers": {
+        "Event_occurrence_matrix.csv": "BlockId,Label,Type,E1,E2,E3,E4,E5,E6,E7,E8,E9,E10,E11,E12,E13,E14,E15,E16,E17,E18,E19,E20,E21,E22,E23,E24,E25,E26,E27,E28,E29",
+        "Event_traces.csv": "BlockId,Label,Type,Features,TimeInterval,Latency",
+        "HDFS.log_templates.csv": "EventId,EventTemplate"
+      }
+    },
+    {
+      "filename": "BGL.zip",
+      "zip_bytes": 57489019,
+      "md5": "4452953c470f2d95fcb32d5f6e733f7a",
+      "official_md5": "4452953c470f2d95fcb32d5f6e733f7a",
+      "official_md5_match": true,
+      "members": [
+        {
+          "name": "BGL.log",
+          "bytes": 743185031
+        },
+        {
+          "name": "README.md",
+          "bytes": 1246
+        }
+      ],
+      "readme": "## BGL\nBGL is an open dataset of logs collected from a BlueGene/L supercomputer system at Lawrence Livermore National Labs (LLNL) in Livermore, California, with 131,072 processors and 32,768GB memory. The log contains alert and non-alert messages identified by alert category tags. In the first column of the log, \"-\" indicates non-alert messages while others are alert messages. The label information is amenable to alert detection and prediction research. It has been used in several studies on log parsing, anomaly detection, and failure prediction.\n\nFor more detailed information, please visit the project page: https://www.usenix.org/cfdr-data#hpc4.\n\n### Citation\nIf you use this dataset from loghub in your research, please cite the following paper.\n+ Adam J. Oliner, Jon Stearley. [What Supercomputers Say: A Study of Five System Logs](http://ieeexplore.ieee.org/document/4273008/), in Proc. of IEEE/IFIP International Conference on Dependable Systems and Networks (DSN), 2007.\n+ Jieming Zhu, Shilin He, Pinjia He, Jinyang Liu, Michael R. Lyu. [Loghub: A Large Collection of System Log Datasets for AI-driven Log Analytics](https://arxiv.org/abs/2008.06448). IEEE International Symposium on Software Reliability Engineering (ISSRE), 2023.\n",
+      "raw_lines": 4747963,
+      "short_or_bad_timestamp_lines": 0,
+      "time_min": 1117838570,
+      "time_max": 1136390405,
+      "samples": [
+        "- 1117838570 2005.06.03 R02-M1-N0-C:J12-U11 2005-06-03-15.42.50.363779 R02-M1-N0-C:J12-U11 RAS KERNEL INFO instruction cache parity error corrected",
+        "- 1117838570 2005.06.03 R02-M1-N0-C:J12-U11 2005-06-03-15.42.50.527847 R02-M1-N0-C:J12-U11 RAS KERNEL INFO instruction cache parity error corrected",
+        "- 1117838570 2005.06.03 R02-M1-N0-C:J12-U11 2005-06-03-15.42.50.675872 R02-M1-N0-C:J12-U11 RAS KERNEL INFO instruction cache parity error corrected"
+      ],
+      "raw_crc_verified_by_complete_read": true,
+      "fewer_than_10_tokens_lines": 34470,
+      "short_layout_samples": [
+        "- 1120866514 2005.07.08 R02-M1-N8-C:J13-U01 2005-07-08-16.48.34.004234 R02-M1-N8-C:J13-U01 RAS KERNEL FATAL",
+        "- 1120866514 2005.07.08 R35-M1-N0-C:J12-U11 2005-07-08-16.48.34.031730 R35-M1-N0-C:J12-U11 RAS KERNEL FATAL",
+        "- 1120866514 2005.07.08 R36-M0-NC-C:J12-U01 2005-07-08-16.48.34.080039 R36-M0-NC-C:J12-U01 RAS KERNEL FATAL"
+      ],
+      "label_counts": {
+        "-": 4399503,
+        "APPREAD": 5983,
+        "KERNDTLB": 152734,
+        "KERNMC": 342,
+        "KERNRTSP": 3983,
+        "KERNSTOR": 63491,
+        "APPCHILD": 320,
+        "APPALLOC": 144,
+        "KERNSOCK": 209,
+        "MASNORM": 10,
+        "LINKDISC": 24,
+        "KERNNOETH": 14,
+        "KERNTERM": 23338,
+        "APPUNAV": 2048,
+        "KERNPOW": 192,
+        "KERNPROG": 5,
+        "LINKPAP": 14,
+        "APPBUSY": 512,
+        "APPTORUS": 10,
+        "MASABNORM": 37,
+        "KERNCON": 16,
+        "APPSEV": 49651,
+        "MONPOW": 12,
+        "MONNULL": 2,
+        "KERNMNT": 720,
+        "KERNMNTF": 31531,
+        "KERNMICRO": 1503,
+        "APPRES": 2370,
+        "LINKIAP": 166,
+        "KERNPAN": 18,
+        "KERNEXT": 1,
+        "KERNFLOAT": 3,
+        "KERNBIT": 1,
+        "KERNRTSA": 3,
+        "MMCS": 3,
+        "KERNREC": 6145,
+        "KERNSERV": 94,
+        "MONILL": 1,
+        "APPTO": 1991,
+        "LINKBLL": 2,
+        "KERNTLBE": 1,
+        "APPOUT": 816
+      },
+      "non_alert_lines": 4399503,
+      "alert_lines": 348460,
+      "alert_ratio": 0.07339147335394147
+    }
+  ]
+}

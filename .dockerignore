@@ -1,0 +1,9 @@
+.git
+.env
+.venv
+data
+tmp
+storage
+__pycache__
+*.zip
+*.npz

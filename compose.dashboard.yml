@@ -1,0 +1,17 @@
+services:
+  dashboard:
+    build:
+      context: .
+      dockerfile: dashboard/Dockerfile
+    ports:
+      - "${DASHBOARD_BIND_ADDRESS:-127.0.0.1}:${DASHBOARD_PORT:-8501}:8501"
+    environment:
+      DASHBOARD_DATA_DIR: /app/storage/dashboard
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
+      DASHBOARD_MAX_UPLOAD_MB: "20"
+      DASHBOARD_MAX_ROWS: "100000"
+    volumes:
+      - dashboard-data:/app/storage/dashboard
+    restart: unless-stopped
+volumes:
+  dashboard-data:

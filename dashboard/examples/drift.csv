@@ -1,0 +1,2 @@
+ts,day,drift_share,detected,recall,pred_rate,true_rate,report_path
+2026-12-10T00:00:00Z,1,0.2,0,0.8,0.03,0.03,EXAMPLE_report.html

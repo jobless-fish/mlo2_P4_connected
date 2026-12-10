@@ -1,0 +1,9 @@
+# Keep downloaded datasets and temporary renders outside version control.
+*.zip
+*.npz
+data/
+tmp/
+__pycache__/
+.venv/
+storage/
+.env

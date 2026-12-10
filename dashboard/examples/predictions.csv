@@ -1,0 +1,3 @@
+ts,block_id,day,anomaly_prob,is_anomaly,model_version
+2026-12-10T00:00:00Z,EXAMPLE_blk_1,1,0.9,1,EXAMPLE_v1
+2026-12-10T00:00:01Z,EXAMPLE_blk_2,1,0.1,0,EXAMPLE_v1
