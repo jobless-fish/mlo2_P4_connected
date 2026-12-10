@@ -1,0 +1,86 @@
+"""
+### drift_dag — 드리프트 검사 → 재학습 (③ 자동화 + ④ 드리프트, 기획서 5-5)
+
+판정 로직은 ④ (monitoring.drift.run_drift), DAG 연결은 ③.
+
+| 태스크 | 하는 일 |
+|---|---|
+| pick_day | 검사할 일차. conf `{"day": "drift"}` 로 정하거나, 없으면 송신이 끝난 일차 중 아직 안 잰 것. 없으면 여기서 끝 |
+| run_drift | ④ run_drift(day, 파일) → 감지 여부, drift 표에서 드리프트 열 비율을 읽음 |
+| decide | 감지되면 notify_drift, 아니면 끝 |
+| notify_drift | Slack #alerts: "[드리프트] day_drift · 드리프트 열 비율 0.28 ≥ 0.25 → 재학습 시작" |
+| trigger_train | train_dag 실행 (conf reason=drift) |
+
+일차 → 파일: 5 → data/day_05.csv, drift → data/day_drift.csv.
+송신기가 변형 배치를 보낼 때 day 를 "drift" 로 넣으면 자동으로 잡힌다. 아니면 conf 로 손 실행.
+"""
+from __future__ import annotations
+
+import pendulum
+
+try:  # Airflow 3
+    from airflow.sdk import dag, task
+except ImportError:  # Airflow 2
+    from airflow.decorators import dag, task
+try:  # Airflow 3
+    from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
+except ImportError:  # Airflow 2
+    from airflow.operators.trigger_dagrun import TriggerDagRunOperator
+
+from common import jobs
+from common import settings as cfg
+from common.notify import on_failure
+
+S = cfg.S
+
+DEFAULT_ARGS = {
+    "owner": "③ 자동화",
+    "retries": S.retries,
+    "retry_delay": S.retry_delay,
+    "retry_exponential_backoff": True,
+    "max_retry_delay": S.retry_max_delay,
+    "on_failure_callback": on_failure,
+}
+
+
+@dag(
+    dag_id="drift_dag",
+    schedule=S.drift_every,
+    start_date=pendulum.datetime(2026, 12, 1, tz="UTC"),
+    catchup=False,
+    max_active_runs=1,
+    default_args=DEFAULT_ARGS,
+    params={"day": "", "path": ""},
+    tags=["③ 자동화", "④ 드리프트", "drift"],
+    doc_md=__doc__,
+)
+def drift_dag():
+    @task.short_circuit
+    def pick_day(dag_run=None):
+        # params 대신 이 실행의 conf 를 읽는다 (화면의 Trigger 양식 값도 conf 로 들어온다)
+        return jobs.pick_day(getattr(dag_run, "conf", None) or {}) or False
+
+    @task
+    def run_drift(target: dict) -> dict:
+        return jobs.run_drift(target)
+
+    @task.branch
+    def decide(result: dict):
+        return "notify_drift" if result["detected"] else None
+
+    @task
+    def notify_drift(result: dict, run_id=None) -> dict:
+        return jobs.notify_drift(result, tag=f"실행 drift_dag/{run_id}")
+
+    trigger_train = TriggerDagRunOperator(
+        task_id="trigger_train",
+        trigger_dag_id="train_dag",
+        conf={"reason": "drift", "day": "{{ ti.xcom_pull(task_ids='run_drift')['day'] }}"},
+        wait_for_completion=False,
+    )
+
+    result = run_drift(pick_day())
+    decide(result) >> notify_drift(result) >> trigger_train
+
+
+drift_dag()

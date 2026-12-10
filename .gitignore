@@ -12,7 +12,9 @@ mlflow.db
 *.npz
 storage/
 
-# 대시보드 파트 전용
+# 대시보드·서버 실행 환경 전용
 *.pyc
 tmp/
 .local-project-context/
+mlflow/
+.ops/
