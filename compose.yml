@@ -71,6 +71,8 @@ services:
     environment:
       OPS_DB: /app/db/ops.db
       MLFLOW_TRACKING_URI: http://mlflow:5000
+      DASHBOARD_REPORTS_DIR: /app/reports
+      DRIFT_SHARE_THRESHOLD: ${DRIFT_SHARE_THRESHOLD:-0.25}
       MLFLOW_DISABLE_AGENT_HINT: '1'
       MLFLOW_HTTP_REQUEST_TIMEOUT: '5'
       MLFLOW_HTTP_REQUEST_MAX_RETRIES: '0'
@@ -79,6 +81,7 @@ services:
       AIRFLOW_API_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-}
     volumes:
       - ./db:/app/db
+      - ./reports:/app/reports:ro
     depends_on:
       ops-init:
         condition: service_completed_successfully

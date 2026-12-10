@@ -25,6 +25,8 @@
 
 기본 화면은 운영 DB와 MLflow를 15초마다 직접 조회한다. 네 메뉴(데이터·모델, API·송신, 자동화, 드리프트)를 유지하며 CSV/JSON 등록은 보조 기능이다.
 
+실시간 그래프·혼동행렬·특징 중요도·Evidently 리포트 보기는 [사용 설명서](dashboard/README.md#9-실시간-그래프와-평가-자료), 같은 네트워크 팀 접속은 [공동 접속 안내](dashboard/README.md#10-팀원-공동-접속)를 따른다. 실제 HDFS 검증 결과와 남은 제약은 [시각화 검증 보고](docs/VISUALIZATION_REVIEW.md)에 구분했다.
+
 [통합 실행 README](docs/INTEGRATION.md)에 브랜치별 원본을 수정하지 않고 실행 사본을 준비하는 방법, `docker compose up --build -d`, Airflow 선택 실행, 검증 범위와 팀 공유 안내문을 정리했다. main 병합 전에는 이 절차로 `api/`, `training/`, `dags/`, `compose.airflow.yml`을 준비해야 한다.
 
 ## 대시보드만 실행 (등록 파일 조회용)

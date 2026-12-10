@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dashboard.catalog import FIELD_LABELS, KINDS, PARTS
 from dashboard.storage import BOOLEAN, MAX_BYTES, Registry, normalize, parse_table, validate_mapping
 from dashboard.live import read_table, read_models, read_dag_runs
+from dashboard.views import render_models, render_table_charts, render_dag_chart, evaluation_files
 
 st.set_page_config(page_title='HDFS · 파트별 데이터 허브', page_icon='📊', layout='wide')
 
@@ -145,7 +146,8 @@ def render_dataset(metadata, records):
 def render_live(part):
     from datetime import datetime, timezone
     st.caption('운영 DB·MLflow 직접 조회 · 15초마다 갱신 · 시각은 UTC')
-    st.button('지금 새로 조회', key=f'refresh_{part}')
+    if st.button('지금 새로 조회', key=f'refresh_{part}') and part == 'model':
+        evaluation_files.clear()
     st.caption('조회 시각(UTC): ' + datetime.now(timezone.utc).isoformat(timespec='seconds'))
     if part == 'model':
         try:
@@ -155,6 +157,7 @@ def render_live(part):
             if truncated:
                 st.warning('일반 버전은 최대 100개까지 조회합니다. champion·previous 대상은 목록 밖에서도 추가 조회합니다.')
             if rows:
+                render_models(rows, os.getenv('MLFLOW_TRACKING_URI', 'http://localhost:5000'))
                 st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
                 aliases = [row for row in rows if {'champion', 'previous'} & set(row['alias'].split(', '))]
                 st.write('운영·직전 모델 별칭')
@@ -175,6 +178,7 @@ def render_live(part):
             total, rows = read_table(path, table)
             st.caption(f'전체 {total:,}행 · 최근 삽입 순 최대 1,000행 표시')
             if rows:
+                render_table_charts(table, rows)
                 st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
             else:
                 st.info('표 조회 성공 · 아직 기록이 없습니다.')
@@ -190,6 +194,7 @@ def render_live(part):
                 rows = read_dag_runs(url, os.getenv('AIRFLOW_API_USER', ''), os.getenv('AIRFLOW_API_PASSWORD', ''))
                 st.caption('DAG별 최근 20개 실행 · 개별 태스크의 재시도 횟수는 조회하지 않습니다.')
                 if rows:
+                    render_dag_chart(rows)
                     st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
                 else:
                     st.info('API 조회 성공 · 아직 DAG 실행 기록이 없습니다.')
@@ -199,11 +204,15 @@ def render_live(part):
 
 def main():
     check_access()
+    if notice := os.getenv('DASHBOARD_DATA_NOTICE', ''):
+        st.warning(notice)
     with st.sidebar:
         st.markdown('### HDFS · 데이터 허브')
         part = st.radio('파트별 메뉴', list(PARTS), format_func=lambda value: PARTS[value])
         st.divider()
         st.caption('운영 기록과 모델 정보를 직접 조회합니다.')
+        if url := os.getenv('DASHBOARD_PUBLIC_URL', ''):
+            st.link_button('팀 공동 접속 주소', url)
         source = st.radio('조회 방식', ['실시간 조회', '등록 파일 조회·추가'])
     st.title(PARTS[part])
     if source == '실시간 조회':

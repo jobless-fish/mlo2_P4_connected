@@ -2,6 +2,7 @@
 import base64
 import json
 import sqlite3
+import tempfile
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,10 +69,14 @@ def read_models(uri, client=None, limit=100):
     rows = []
     for version in versions:
         tags = version.tags or {}
-        metrics = client.get_run(version.run_id).data.metrics if version.run_id else {}
+        run = client.get_run(version.run_id) if version.run_id else None
+        metrics = run.data.metrics if run else {}
+        run_tags = getattr(run.data, 'tags', {}) if run else {}
         stamp = version.last_updated_timestamp or version.creation_timestamp
         rows.append({
             'model_name': MODEL_NAME, 'model_version': str(version.version),
+            'run_id': version.run_id,
+            'purpose': run_tags.get('purpose'),
             'alias': ', '.join(key for key, value in aliases.items() if str(value) == str(version.version)),
             'model_type': tags.get('model_type'), 'status': tags.get('status'),
             'threshold': tags.get('threshold'), 'gate_result': tags.get('gate_result'),
@@ -80,6 +85,34 @@ def read_models(uri, client=None, limit=100):
             **{key: metrics.get(key) for key in METRICS},
         })
     return rows, truncated
+
+
+ARTIFACTS = ('confusion_matrix.png', 'feature_importance.png',
+             'feature_importance.csv', 'recall_by_anomaly_type.csv')
+
+
+def read_evaluation_artifacts(uri, run_id, client=None, max_bytes=20 * 1024 * 1024):
+    """① training/train.py가 저장하는 evaluation/의 알려진 파일만 읽는다."""
+    if not run_id:
+        return {}
+    if client is None:
+        from mlflow.tracking import MlflowClient
+        client = MlflowClient(tracking_uri=uri)
+    available = {item.path: item for item in client.list_artifacts(run_id, 'evaluation') if not item.is_dir}
+    result = {}
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        for name in ARTIFACTS:
+            key = 'evaluation/' + name
+            if key not in available:
+                continue
+            if available[key].file_size is not None and available[key].file_size > max_bytes:
+                raise ValueError('평가 파일이 20MB 상한을 넘었습니다.')
+            path = Path(client.download_artifacts(run_id, key, directory)).resolve()
+            if not path.is_relative_to(root) or path.stat().st_size > max_bytes:
+                raise ValueError('평가 파일 경로나 크기가 올바르지 않습니다.')
+            result[name] = path.read_bytes()
+    return result
 
 
 def read_dag_runs(url, user, password, timeout=5):

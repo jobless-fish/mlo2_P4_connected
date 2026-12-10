@@ -8,6 +8,8 @@ services:
     environment:
       DASHBOARD_DATA_DIR: /app/storage/dashboard
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
+      DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-}
+      DASHBOARD_DATA_NOTICE: ${DASHBOARD_DATA_NOTICE:-}
       DASHBOARD_MAX_UPLOAD_MB: "20"
       DASHBOARD_MAX_ROWS: "100000"
     volumes:
