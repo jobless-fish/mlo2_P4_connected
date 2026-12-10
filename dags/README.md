@@ -198,7 +198,9 @@ python dags/common/replay.py             # 지금 칸 보내기 (k3s CronJob 이
 | 정리 | 매일 03:30 (한국) | cleanup_dag: 판정·정답 7일, Airflow 로그·실행 기록 3일 |
 | D1 요약 | 10분마다 (설정했을 때) | export_dag: ops_hourly·ops_alerts·ops_drift·ops_status |
 
-### D1 설정 (선택)
+### D1 설정 (선택, 준비는 ⑤ 지예 담당)
+
+올리는 코드는 ③(`export_dag`·`common/d1.py`), 데이터베이스·토큰 준비와 첫 확인은 ⑤ 가 맡는다 (12.10 결정).
 
 1. Cloudflare 대시보드에서 D1 데이터베이스를 하나 만들고(이름 예: `hdfs-ops`) ID 를 적어 둔다.
 2. API 토큰을 만든다: 권한은 **Account → D1 → Edit** 하나만.
