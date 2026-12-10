@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import os
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -164,7 +165,13 @@ def reject(ver: str, tag: str | None = None) -> dict:
 
 
 def model_facts(ver: str) -> dict:
-    """MLflow 에서 F1·거부 사유를 읽는다. MLflow 가 없거나 못 읽으면 빈 값 (알림은 그대로 보낸다)."""
+    """MLflow 에서 F1·거부 사유를 읽는다. MLflow 가 없거나 못 읽으면 빈 값 (알림은 그대로 보낸다).
+
+    MLFLOW_TRACKING_URI 가 없으면 읽지 않는다. MLflow 3 은 주소가 없으면 지금 폴더에 mlflow.db 를 새로 만들어
+    엉뚱한(빈) 레지스트리를 보기 때문이다.
+    """
+    if not os.getenv("MLFLOW_TRACKING_URI"):
+        return {}
     try:
         from mlflow import MlflowClient
 
@@ -196,7 +203,8 @@ def train_flow(model_type: str = "random_forest", tag: str | None = None) -> dic
 # ── drift_dag ──────────────────────────────────────────────────
 
 def pick_day(conf: dict | None = None, now: datetime | None = None) -> dict | None:
-    """검사할 일차를 고른다. conf {"day": "drift"} 로 손으로 정할 수 있고, 없으면 송신이 끝난 일차 중 아직 안 잰 것."""
+    """검사할 일차를 고른다. conf {"day": "drift"} 로 손으로 정할 수 있고, 없으면 송신이 끝난 일차 중 아직 안 잰 것.
+    day 없이 들어온 판정 묶음(② 송신기 --file 변형 배치)은 settings.noday_as("drift") 일차로 친다."""
     s = cfg.S
     conf = conf or {}
     if conf.get("day") not in (None, ""):
@@ -208,8 +216,8 @@ def pick_day(conf: dict | None = None, now: datetime | None = None) -> dict | No
             raise FileNotFoundError(f"검사할 파일이 없습니다: {path}")
         return {"day": day, "path": str(path)}
     with opened(s.ops_db) as con:
-        found = checks.next_drift_day(day_activity(con), drift_checked_days(con), s.data_dir,
-                                      now or utcnow(), s.drift_quiet)
+        found = checks.next_drift_day(day_activity(con, s.noday_as, s.noday_min), drift_checked_days(con),
+                                      s.data_dir, now or utcnow(), s.drift_quiet)
     return None if found is None else {"day": found[0], "path": str(found[1])}
 
 

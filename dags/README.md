@@ -75,11 +75,13 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 | 재시도 | 3회, 30 → 60 → 120초 | 1회, 10초 | TASK_RETRIES, TASK_RETRY_DELAY_SEC |
 | 같은 알림 반복 | 같은 실행·같은 종류는 1번 | + 같은 제목은 3분에 1번 | ALERT_COOLDOWN_SEC |
 | 드리프트 검사 | 10분마다, 송신이 5분 멈춘 일차 | 1분마다, 20초 멈춘 일차 | DRIFT_EVERY_SEC, DRIFT_QUIET_SEC |
+| day 없는 판정 묶음 | 100건 이상이면 `drift` 일차로 검사 | 같음 | NODAY_AS (`off` 면 끔), NODAY_MIN_ROWS |
 
 - 알림 기준은 WBS 수정안대로 4% 다 (기획서 처음 값 5%). 5일차(5.31%)는 넘고 1일차(3.97%)는 넘지 않는다. Day 4 에 실제 결과를 보고 `.env` 만 고친다.
 - 집계 구간은 실행 구간(5분)에 고정한다. 같은 실행을 다시 돌려도 결과와 알림이 같다 (멱등성).
 - 롤백 판단은 **지금 champion 버전의 판정만** 센다. 롤백하면 champion 이 바뀌므로 앞 주기에 남은 나쁜 판정으로 또 롤백하지 않는다.
 - 시연 모드에서 API 를 멈추면: 다음 주기까지 ≤30초 + 응답 대기 + 재시도 10초 → 1분 안에 실패 알림 1건, 그 뒤 3분 동안 같은 알림은 다시 보내지 않는다.
+- ② 송신기는 `--file data/day_drift.csv` 로 보낸 변형 배치를 `day` 없이(NULL) 저장한다. ③ 은 day 없는 판정이 100건 이상 모이면 그 묶음을 `drift` 일차로 보고 `data/day_drift.csv` 를 검사한다. Swagger 로 몇 건 시험한 판정은 100건에 못 미쳐 검사 대상이 아니다.
 
 ## 4. 시연 단계별 확인 (기획서 8-2, 7-6 체크리스트)
 
@@ -87,7 +89,7 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 |---|---|---|
 | 3 준실시간 운영 | `python streamer/send.py --day 5 --rate 20 --limit 2000` | 다음 감시 주기에 Slack #alerts·MailHog 에 `[이상]` 알림 |
 | 4 실패와 재시도 | `docker compose stop api` → 재시작 | Airflow 에서 check_api_health 노란색(재시도) → 빨간색, `[실패]` 알림 1건 → 재시작 뒤 다음 주기 정상 |
-| 5 드리프트와 재학습 | 변형 배치 송신 (`--file data/day_drift.csv`), 또는 drift_dag 를 conf `{"day": "drift"}` 로 실행 | `[드리프트]` 알림 → train_dag 자동 실행 → `[승격]` 또는 `[거부]` |
+| 5 드리프트와 재학습 | 변형 배치 송신 (`python streamer/send.py --file data/day_drift.csv --rate 20`), 또는 drift_dag 를 conf `{"day": "drift"}` 로 실행 | `[드리프트]` 알림 → train_dag 자동 실행 → `[승격]` 또는 `[거부]` |
 | 6 나쁜 모델과 롤백 | `python dags/common/jobs.py bad-model` (① make_bad_model + /reload) 뒤 송신 계속 | 2주기 안에 `[롤백] … champion v7 → v6`, API 가 이전 버전으로 판정 |
 
 ## 5. 다른 파트와 맞출 것 (계약 확인)
@@ -97,10 +99,11 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 - **① training**
   - `train.run(model_type)` 은 새 버전 번호를 돌려준다. `registry.gate(ver)` 는 `"promote"` 또는 `"reject"` 를 돌려주고 사유는 버전 태그 `gate_reason` 에 남긴다 (③ 이 읽어 `[거부]` 알림에 넣는다). `rollback()` 은 되돌린 버전을 돌려준다.
   - **요청**: `make_bad_model()` 이 나쁜 버전을 champion 으로 지정하기 **전에 지금 champion 을 previous 로 옮겨** 주세요. 기획서 p.8 뼈대대로면 previous 가 그대로라서, 롤백하면 원래 champion(v6)이 아니라 그 전 버전(v5)으로 돌아갑니다.
-- **② API**
-  - `GET /health` 는 정상이면 200, 모델이 없으면 503. `POST /reload` 응답에 `{"model_version": "4"}`, `GET /model` 응답에 `version` (또는 `model_version`). ③ 은 /reload 뒤 버전이 맞는지 확인하고, 다르면 오류로 재시도한다.
-  - `predictions.ts` 는 UTC ISO(`2026-12-17T05:00:00+00:00`) 를 권장한다. 시간대가 없으면 UTC 로 본다.
-  - 변형 배치를 보낼 때 `day` 를 `"drift"` 로 넣으면 drift_dag 가 송신이 끝난 뒤 `data/day_drift.csv` 를 자동으로 검사한다.
+- **② API** (part2-api 1차 구현 06e9cc9 과 맞춰 봄)
+  - `GET /health` 는 정상이면 200, 모델이 없으면 503. `POST /reload` 응답에 `{"model_version": "4", "changed": true, …}`, `GET /model` 응답에 `version`. ③ 은 /reload 뒤 버전이 맞는지 확인하고, 다르면 오류로 재시도한다. /reload 가 실패하면 ② 는 503 을 돌려주고 이전 모델을 계속 쓰며, ③ 은 재시도한다.
+  - `predictions.ts` 는 UTC `YYYY-MM-DD HH:MM:SS` (시간대 표시 없음). ③ 은 시간대가 없으면 UTC 로 읽는다.
+  - `predictions.model_version` 은 행마다 판정에 쓴 버전이다. 롤백 판단은 이 값으로 지금 champion 의 판정만 센다.
+  - `day` 는 일차 번호(int, 1 이상)이고 `--file` 로 보낸 변형 배치는 비어 있다 → 위 3절대로 ③ 이 `drift` 일차로 본다.
 - **④ monitoring**
   - `drift.run_drift(day, current_path)` 는 감지 여부(bool)를 돌려주고 `drift` 표에 같은 `day` 값으로 한 줄 남긴다. ③ 은 그 줄의 `drift_share` 를 알림에 쓴다. 일차는 숫자면 int(5), 변형 배치는 `"drift"` 로 넘긴다.
 - **⑤ 통합·대시보드**
@@ -118,3 +121,18 @@ python -m unittest discover -s tests -p "test_automation*.py" -v
 - `test_automation.py`: Airflow 없이 판단·알림·롤백·드리프트·재학습·내보내기 (가짜 API·Slack·SMTP·①·④).
 - `test_automation_airflow.py`: Airflow 2.10.5 가 깔려 있으면 DAG 3개를 `dag.test()` 로 실제로 돌린다 (없으면 건너뜀).
   - 설치: `pip install "apache-airflow==2.10.5" --constraint https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.11.txt`
+
+### ② 실제 코드와 연동 점검 (12.10, WBS 3.6 미리 보기)
+
+②(part2-api 06e9cc9)의 API·송신기를 MLflow 3.18.1 서버 위에 그대로 띄우고, ③ 을 시연 모드(`jobs.py loop`)로 붙여 시연 단계를 순서대로 돌렸다. ①④ 는 아직 코드가 없어 대역(①: 기획서 p.8 뼈대 + make_bad_model 수정 요청 반영, ④: drift 표에 한 줄 쓰는 가짜), Slack·메일은 가짜 서버, 데이터는 합성(5일차 이상 7%).
+
+| 단계 | 결과 |
+|---|---|
+| 3 준실시간 운영 | 송신 시작 32초 뒤 `[이상] 최근 30초 416건 중 24건(5.8%) · 모델 v1` → #alerts·메일 |
+| 6 나쁜 모델과 롤백 | `[강제 투입] v2` 뒤 **50초** 만에 `[롤백] … champion v2 → v1`, ② `/model` 이 v1 로 돌아옴 (WBS 3.5: 약 2분 안) |
+| 4 실패와 재시도 | API 중지 **28초** 뒤 `[실패] … 1회 재시도 후 실패` 1건 → 75초 멈춰 있어도 1건 (WBS 3.4: 1분 안 1건) |
+| 5 드리프트와 재학습 | `--file data/day_drift.csv` (day 없음 600건) → `drift` 일차로 검사 → `[드리프트] … 0.276 ≥ 0.25` → 재학습 → `[승격] v1 → v3` → ② `/model` v3 |
+
+- `predictions.ts`(시간대 없는 UTC)·`model_version`·`/reload`·`/health` 503 모두 ③ 과 맞았다.
+- mlflow 3.18.1·scikit-learn 1.9.1·pandas 를 Airflow 2.10.5(Python 3.11)에 넣어도 Airflow 핵심 패키지(SQLAlchemy 1.4 등)는 그대로이고, 위 시험 42개가 그대로 통과했다.
+- ①④ 의 실제 코드가 나오면 같은 순서로 다시 확인한다 (WBS 3.6, 12.18).

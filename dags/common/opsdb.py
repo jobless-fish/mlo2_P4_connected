@@ -180,16 +180,28 @@ def latest_version(con: sqlite3.Connection) -> str | None:
     return None if row is None or row[0] is None else str(row[0])
 
 
-def day_activity(con: sqlite3.Connection) -> list[tuple[str, datetime | None]]:
-    """판정이 들어온 일차를 들어온 순서대로, 그 일차의 마지막 판정 시각과 함께."""
+def day_activity(con: sqlite3.Connection, noday_as: str = "", noday_min: int = 1) -> list[tuple[str, datetime | None]]:
+    """판정이 들어온 일차를 들어온 순서대로, 그 일차의 마지막 판정 시각과 함께.
+
+    noday_as 를 주면 day 없이(NULL·빈 값) 들어온 판정도 noday_min 건 이상일 때 그 일차로 친다.
+    ② 송신기가 --file data/day_drift.csv 로 보낸 변형 배치는 day 가 비어 있기 때문이다.
+    """
     if not has_table(con, "predictions"):
         return []
-    rows = con.execute("SELECT day, MIN(rowid) AS first, MAX(rowid) AS last FROM predictions "
-                       "WHERE day IS NOT NULL AND day <> '' GROUP BY day ORDER BY first").fetchall()
+    spans: dict[str, list[int]] = {}   # 일차 → [처음 rowid, 마지막 rowid]
+    for r in con.execute("SELECT day, MIN(rowid) AS first, MAX(rowid) AS last FROM predictions "
+                         "WHERE day IS NOT NULL AND day <> '' GROUP BY day"):
+        spans[str(r["day"])] = [r["first"], r["last"]]
+    if noday_as:
+        r = con.execute("SELECT COUNT(*) AS n, MIN(rowid) AS first, MAX(rowid) AS last FROM predictions "
+                        "WHERE day IS NULL OR day = ''").fetchone()
+        if r["n"] and r["n"] >= noday_min:
+            old = spans.get(noday_as)
+            spans[noday_as] = [min(old[0], r["first"]), max(old[1], r["last"])] if old else [r["first"], r["last"]]
     out = []
-    for r in rows:
-        ts = con.execute("SELECT ts FROM predictions WHERE rowid=?", (r["last"],)).fetchone()
-        out.append((str(r["day"]), parse_ts(ts[0]) if ts else None))
+    for day, (_, last) in sorted(spans.items(), key=lambda kv: kv[1][0]):
+        ts = con.execute("SELECT ts FROM predictions WHERE rowid=?", (last,)).fetchone()
+        out.append((day, parse_ts(ts[0]) if ts else None))
     return out
 
 

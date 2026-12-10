@@ -12,6 +12,9 @@ DEMO_MODE=1 이면 시연용 짧은 주기를 쓴다.
 - 알림: 구간 이상 비율 ≥ 4% 그리고 이상 10건 이상 (WBS 3.4 수정안: 5% → 4%).
 - 롤백: 경보 비율 ≥ 15% 가 2주기 연속이면 champion 을 previous 로.
 - 기준값은 Day 4 에 실제 결과를 보고 조정한다 → 코드 대신 .env 만 고치면 된다.
+- ② 송신기는 --file 로 보낸 변형 배치(data/day_drift.csv)를 day 없이(NULL) 저장한다 (part2-api 1차 구현).
+  day 없는 판정이 NODAY_MIN_ROWS 건 이상 모이면 그 묶음을 NODAY_AS 일차("drift")로 보고 드리프트 검사한다.
+  Swagger 로 몇 건 시험한 판정은 이 수에 못 미쳐서 검사 대상이 되지 않는다.
 """
 from __future__ import annotations
 
@@ -82,6 +85,8 @@ class Settings:
     drift_every: timedelta | None
     drift_quiet: timedelta
     drift_threshold: float
+    noday_as: str        # day 없이 들어온 판정 묶음을 이 일차로 본다 ("" 이면 보지 않음)
+    noday_min: int       # 그 묶음이 이 건수 이상일 때만
     # 알림 보낼 곳
     slack_alerts: str
     slack_pipeline: str
@@ -143,6 +148,8 @@ def load() -> Settings:
         drift_every=timedelta(seconds=drift_every) if drift_every > 0 else None,
         drift_quiet=_sec("DRIFT_QUIET_SEC", d["quiet"]),
         drift_threshold=_num("DRIFT_SHARE_THRESHOLD", 0.25),
+        noday_as="" if _text("NODAY_AS", "drift").lower() in ("off", "none", "-") else _text("NODAY_AS", "drift"),
+        noday_min=_int("NODAY_MIN_ROWS", 100),
         slack_alerts=_text("SLACK_WEBHOOK_ALERTS") or shared_hook,
         slack_pipeline=_text("SLACK_WEBHOOK_PIPELINE") or shared_hook,
         smtp_host=_text("SMTP_HOST", "mailhog"),
@@ -158,8 +165,8 @@ def load() -> Settings:
         raise ValueError("ROLLBACK_RATE 는 ALERT_RATE 보다 커야 합니다 (롤백은 알림보다 훨씬 나쁜 경우)")
     if s.monitor_every.total_seconds() < 30:
         raise ValueError("MONITOR_EVERY_SEC 는 30초 이상이어야 합니다")
-    if s.rollback_cycles < 1 or s.retries < 0 or s.alert_min < 1:
-        raise ValueError("ROLLBACK_CYCLES·ALERT_MIN_ANOMALIES 는 1 이상, TASK_RETRIES 는 0 이상이어야 합니다")
+    if s.rollback_cycles < 1 or s.retries < 0 or s.alert_min < 1 or s.noday_min < 1:
+        raise ValueError("ROLLBACK_CYCLES·ALERT_MIN_ANOMALIES·NODAY_MIN_ROWS 는 1 이상, TASK_RETRIES 는 0 이상이어야 합니다")
     return s
 
 

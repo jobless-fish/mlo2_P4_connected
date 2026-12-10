@@ -53,7 +53,7 @@ class Base(unittest.TestCase):
 class SettingsTests(unittest.TestCase):
     def tearDown(self):
         for k in ("DEMO_MODE", "ALERT_RATE", "ROLLBACK_RATE", "SLACK_WEBHOOK_URL", "SLACK_WEBHOOK_ALERTS",
-                  "SLACK_WEBHOOK_PIPELINE"):
+                  "SLACK_WEBHOOK_PIPELINE", "NODAY_AS"):
             os.environ.pop(k, None)
         cfg.reload()
 
@@ -64,6 +64,9 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual((s.alert_rate, s.alert_min, s.rollback_rate, s.rollback_cycles), (0.04, 10, 0.15, 2))
         self.assertEqual((s.retries, s.retry_delay.seconds, s.retry_max_delay.seconds), (3, 30, 120))
         self.assertEqual(s.alert_cooldown, timedelta(0))  # 평소에는 "같은 실행에 한 번"만
+        self.assertEqual((s.noday_as, s.noday_min), ("drift", 100))  # ② 변형 배치는 day 없이 저장된다
+        os.environ["NODAY_AS"] = "off"
+        self.assertEqual(cfg.reload().noday_as, "")
 
     def test_demo_mode(self):
         os.environ["DEMO_MODE"] = "1"
@@ -359,6 +362,29 @@ class DriftTests(Base):
     def test_manual_missing_file(self):
         with self.assertRaises(FileNotFoundError):
             jobs.pick_day({"day": "7"})
+
+    def test_noday_batch_is_drift_batch(self):
+        """② 송신기 --file data/day_drift.csv 는 day 없이(NULL) 저장한다 (part2-api 1차 구현).
+        시각도 ② 형식("YYYY-MM-DD HH:MM:SS", UTC) 그대로 넣는다."""
+        self.w.write_day_file("drift")
+        self.w.write_day_file("5")
+        self.w.patch(drift_share={"drift": 0.276})
+        self.w.add_predictions(T0 - timedelta(minutes=30), 200, 9, "3", day=5, ts_format="naive")
+        self.w.add_predictions(T0, 150, 0, "3", day=None, span=timedelta(minutes=1), ts_format="naive")
+        done = T0 + timedelta(minutes=10)
+        first = jobs.drift_once(now=done)                 # 먼저 들어온 5일차부터 (감지 안 됨)
+        self.assertEqual((first["day"], first["detected"]), ("5", False))
+        r = jobs.drift_once(now=done)                     # day 없는 150건 → "drift" 일차로 검사
+        self.assertEqual((r["day"], r["detected"]), ("drift", True))
+        self.assertTrue(r["path"].endswith("day_drift.csv"), r["path"])
+        self.assertEqual(self.w.read()["champion"], "4")  # 재학습 → 승격
+        self.assertIsNone(jobs.drift_once(now=done))      # 한 번만
+
+    def test_few_noday_rows_ignored(self):
+        """Swagger 로 몇 건 시험한 판정(day 없음)은 변형 배치로 보지 않는다."""
+        self.w.write_day_file("drift")
+        self.w.add_predictions(T0, 3, 0, "3", day=None, ts_format="naive")
+        self.assertIsNone(jobs.drift_once(now=T0 + timedelta(minutes=10)))
 
 
 class ExportTests(Base):
