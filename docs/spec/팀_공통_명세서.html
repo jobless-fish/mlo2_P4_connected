@@ -48,7 +48,7 @@
     <tr><td>기준 코드</td><td>
       <code>part2-api@06e9cc9</code> (API·송신), <code>part3-automation@9b70307</code> (자동화), <code>part5-dashboard@b0e12b3</code> (대시보드),
       <code>part1-model</code> (① v1.1 계약 반영), ④ 드리프트 미착수. 기획서: 파트별 상세기획서 v1</td></tr>
-    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.3: Python 전부 3.11 로 통일 (① 3.11.18 검증). 12/10: 16장 #6·#7 반영 표시 (② fde1433)</td></tr>
+    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.3: Python 전부 3.11 로 통일 (① 3.11.18 검증). 12/10: 16장 #6·#7 반영 표시, 14장 pandas 확정 (② fde1433)</td></tr>
     <tr><td>상태 표시</td><td>
       <span class="tag ok">확정</span> 구현과 문서가 일치, 모든 파트가 따름 &nbsp;
       <span class="tag todo">수정 예정</span> 명세가 정답이며 해당 파트가 코드를 맞출 예정 &nbsp;
@@ -478,7 +478,7 @@ CREATE TABLE IF NOT EXISTS drift (             -- ④ 씀 → ③·⑤  (열은 
     <tr><td>Python</td><td><b>3.11</b></td><td>모든 Docker 이미지(python:3.11-slim, airflow 2.10.5-python3.11)와 로컬 개발 통일. ① 3.11.18 에서 계약 시험·데모 통과 <span class="tag ok">확정</span></td></tr>
     <tr><td>mlflow</td><td>3.18.1</td><td>①② 일치 <span class="tag ok">확정</span></td></tr>
     <tr><td>scikit-learn</td><td><b>1.9.1</b> (제안)</td><td>①② 1.9.1 적용 <span class="tag ask">④·Airflow 이미지 확인 필요</span> — 모델을 만든 쪽과 불러오는 쪽(①②④, Airflow 이미지)이 반드시 같아야 skops 로드 가능</td></tr>
-    <tr><td>pandas</td><td><b>2.3.3</b> (제안)</td><td>①⑤ 2.3.3 적용, ② 미고정 <span class="tag ask">합의 필요</span></td></tr>
+    <tr><td>pandas</td><td><b>2.3.3</b></td><td>①②⑤ 2.3.3 적용 (② fde1433) <span class="tag ok">확정</span></td></tr>
     <tr><td>numpy / scipy / matplotlib / pyarrow</td><td>2.4.6 / 1.17.1 / 3.11.2 / 26.0.1</td><td>① 기준. numpy 2.5 이상은 Python 3.12+ 전용이므로 2.4.x 사용</td></tr>
     <tr><td>fastapi / uvicorn / pydantic</td><td>0.166.0 / 0.54.0 / 2.13.5</td><td>② <span class="tag ok">확정</span></td></tr>
     <tr><td>apache-airflow</td><td>2.10.5</td><td>③ <span class="tag ok">확정</span> (2.x: <code>airflow.decorators</code>, REST <code>/api/v1</code>)</td></tr>

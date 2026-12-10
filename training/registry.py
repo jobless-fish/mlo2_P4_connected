@@ -218,7 +218,8 @@ def make_bad_model_detail(mode: str = C.BAD_MODEL_MODE, threshold: float = C.BAD
         version = train_and_register("logreg", shuffle_labels=True, run_name="bad-model-demo")["version"]
         reason = "시연용: 정답을 섞어 학습한 모델"
     elif mode == "threshold":
-        mv = client.create_model_version(C.MODEL_NAME, source=champ.source, run_id=champ.run_id)
+        # MLflow 3 은 source 가 models:/m-... 형식이라 create_model_version 으로는 HTTP 서버에서 복사가 막힌다
+        mv = client.copy_model_version(f"models:/{C.MODEL_NAME}/{champ_ver}", C.MODEL_NAME)
         version = str(mv.version)
         _tag(client, version, **{C.TAG_THRESHOLD: threshold,
                                  C.TAG_MODEL_TYPE: champ.tags.get(C.TAG_MODEL_TYPE, "unknown")})
