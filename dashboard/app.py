@@ -11,6 +11,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dashboard.catalog import FIELD_LABELS, KINDS, PARTS
 from dashboard.storage import BOOLEAN, MAX_BYTES, Registry, normalize, parse_table, validate_mapping
+from dashboard.live import read_table, read_models, read_dag_runs
 
 st.set_page_config(page_title='HDFS · 파트별 데이터 허브', page_icon='📊', layout='wide')
 
@@ -140,16 +141,75 @@ def render_dataset(metadata, records):
                      hide_index=True, use_container_width=True)
 
 
+@st.fragment(run_every='15s')
+def render_live(part):
+    from datetime import datetime, timezone
+    st.caption('운영 DB·MLflow 직접 조회 · 15초마다 갱신 · 시각은 UTC')
+    st.button('지금 새로 조회', key=f'refresh_{part}')
+    st.caption('조회 시각(UTC): ' + datetime.now(timezone.utc).isoformat(timespec='seconds'))
+    if part == 'model':
+        try:
+            rows, truncated = read_models(os.getenv('MLFLOW_TRACKING_URI', 'http://localhost:5000'))
+            st.subheader('MLflow 모델 버전·별칭')
+            st.caption('hdfs-anomaly의 별칭·태그·검증 지표입니다. API가 현재 로드한 버전과는 다를 수 있습니다.')
+            if truncated:
+                st.warning('일반 버전은 최대 100개까지 조회합니다. champion·previous 대상은 목록 밖에서도 추가 조회합니다.')
+            if rows:
+                st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+                aliases = [row for row in rows if {'champion', 'previous'} & set(row['alias'].split(', '))]
+                st.write('운영·직전 모델 별칭')
+                if aliases:
+                    st.dataframe(pd.DataFrame(aliases), hide_index=True, use_container_width=True)
+                else:
+                    st.info('조회한 버전 목록에 champion·previous 별칭이 없습니다.')
+            else:
+                st.info('연결은 성공했으나 등록된 hdfs-anomaly 버전이 없습니다.')
+        except Exception as error:
+            st.error(f'MLflow 조회 실패 ({type(error).__name__}). 서버 주소와 실행 상태를 확인해 주세요.')
+        return
+    tables = {'api': ['predictions', 'labels'], 'automation': ['alerts'], 'drift': ['drift']}[part]
+    path = os.getenv('OPS_DB') or os.getenv('DB_PATH') or 'db/ops.db'
+    for table in tables:
+        st.subheader(table)
+        try:
+            total, rows = read_table(path, table)
+            st.caption(f'전체 {total:,}행 · 최근 삽입 순 최대 1,000행 표시')
+            if rows:
+                st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+            else:
+                st.info('표 조회 성공 · 아직 기록이 없습니다.')
+        except Exception as error:
+            st.error(f'{table} 조회 실패 ({type(error).__name__}). DB 파일·표·공유 경로를 확인해 주세요.')
+    if part == 'automation':
+        st.subheader('Airflow DAG 실행 상태')
+        url = os.getenv('AIRFLOW_API_URL', '')
+        if not url:
+            st.info('Airflow API 주소 미설정 · 알림 표만 조회합니다.')
+        else:
+            try:
+                rows = read_dag_runs(url, os.getenv('AIRFLOW_API_USER', ''), os.getenv('AIRFLOW_API_PASSWORD', ''))
+                st.caption('DAG별 최근 20개 실행 · 개별 태스크의 재시도 횟수는 조회하지 않습니다.')
+                if rows:
+                    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+                else:
+                    st.info('API 조회 성공 · 아직 DAG 실행 기록이 없습니다.')
+            except Exception as error:
+                st.error(f'Airflow API 조회 실패 ({type(error).__name__}). 실행 상태·계정·DAG 등록 여부를 확인해 주세요.')
+
+
 def main():
     check_access()
     with st.sidebar:
         st.markdown('### HDFS · 데이터 허브')
         part = st.radio('파트별 메뉴', list(PARTS), format_func=lambda value: PARTS[value])
         st.divider()
-        st.caption('각 파트의 결과를 서버 한곳에 모읍니다.')
-        st.caption('현재 단계: 파일 등록·표시 틀')
+        st.caption('운영 기록과 모델 정보를 직접 조회합니다.')
+        source = st.radio('조회 방식', ['실시간 조회', '등록 파일 조회·추가'])
     st.title(PARTS[part])
-    st.caption('데이터 종류 지정 → 열 의미 연결 → 서버 등록 → 화면 반영')
+    if source == '실시간 조회':
+        render_live(part)
+        return
+    st.caption('보조 기능 · 데이터 종류 지정 → 열 의미 연결 → 서버 등록 → 화면 반영')
     registry = Registry(os.getenv('DASHBOARD_DATA_DIR', 'storage/dashboard'))
     registered = registry.list(part)
     a, b, c = st.columns(3)

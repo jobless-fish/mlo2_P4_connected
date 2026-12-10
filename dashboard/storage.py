@@ -15,7 +15,7 @@ from dashboard.catalog import KINDS
 
 MAX_BYTES = int(os.getenv('DASHBOARD_MAX_UPLOAD_MB', '20')) * 1024 * 1024
 MAX_ROWS = int(os.getenv('DASHBOARD_MAX_ROWS', '100000'))
-NUMERIC = {'anomaly_prob', 'drift_share', 'f1', 'precision', 'recall', 'pr_auc', 'pred_rate', 'true_rate'}
+NUMERIC = {'anomaly_prob', 'drift_share', 'f1', 'precision', 'recall', 'pr_auc', 'pred_rate', 'true_rate', 'alerts_per_1k'}
 BOOLEAN = {'is_anomaly', 'label', 'detected'}
 
 
@@ -91,8 +91,9 @@ def normalize(records, mapping, bool_values):
                     value = float(value)
                 except (ValueError, TypeError) as error:
                     raise ValueError(f'{number}행 {column}: 숫자가 필요합니다.') from error
-                if not math.isfinite(value) or not 0 <= value <= 1:
-                    raise ValueError(f'{number}행 {column}: 0~1 사이의 값이 필요합니다.')
+                upper = 1000 if field == 'alerts_per_1k' else 1
+                if not math.isfinite(value) or not 0 <= value <= upper:
+                    raise ValueError(f'{number}행 {column}: 0~{upper} 사이의 값이 필요합니다.')
             elif field in BOOLEAN:
                 token = str(value).strip().casefold()
                 pair = bool_values[field]

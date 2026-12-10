@@ -9,7 +9,7 @@ PARTS = {
 # name, part, required fields, optional fields
 KINDS = {
     'training_data': ('학습·분할 데이터', 'model', ['block_id'], ['day', 'label']),
-    'experiments': ('모델 실험 비교', 'model', ['model_name'], ['model_version', 'f1', 'precision', 'recall', 'pr_auc']),
+    'experiments': ('모델 실험 비교', 'model', ['model_name'], ['model_version', 'f1', 'precision', 'recall', 'pr_auc', 'alerts_per_1k']),
     'model_history': ('모델 승격·거부·롤백 이력', 'model', ['model_version', 'action'], ['ts', 'alias', 'reason', 'f1']),
     'predictions': ('블록 판정 결과', 'api', ['block_id', 'anomaly_prob', 'is_anomaly'], ['ts', 'day', 'model_version']),
     'labels': ('지연 도착 정답', 'api', ['block_id', 'label'], ['day', 'arrived_ts']),
@@ -22,6 +22,7 @@ FIELD_LABELS = {
     'block_id': '블록 ID', 'day': '재생 일차', 'label': '정답',
     'model_name': '모델 이름', 'model_version': '모델 버전', 'f1': 'F1',
     'precision': '정밀도', 'recall': '재현율', 'pr_auc': 'PR-AUC',
+    'alerts_per_1k': '1,000건당 이상 판정 수',
     'action': '변경 종류', 'ts': '기록 시각', 'alias': '모델 별칭',
     'reason': '사유', 'anomaly_prob': '이상 확률', 'is_anomaly': '이상 판정',
     'arrived_ts': '정답 도착 시각', 'kind': '알림 종류', 'message': '알림 내용',

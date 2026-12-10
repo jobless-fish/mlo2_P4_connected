@@ -97,18 +97,20 @@ GitHub Desktop에서:
 
 1. File → Clone repository → URL에 `https://github.com/jobless-fish/mlo2_P4_connected`를 입력한다.
 2. 로컬 저장 위치를 고르고 Clone한다.
-3. Fetch origin 후 **Current branch → dashboard**를 선택한다.
+3. Fetch origin 후 **Current branch → part5-dashboard**를 선택한다.
 4. 이미 로컬 저장소가 있다면 중복 Clone하지 않고 기존 저장소에서 변경사항을 확인한 뒤 브랜치를 전환한다.
 5. Repository → Show in Explorer로 폴더를 연다. 주소창에 `powershell`을 입력해 저장소 루트에서 터미널을 연다.
 
 CLI로 새로 받을 경우:
 
 ```powershell
-git clone --branch dashboard https://github.com/jobless-fish/mlo2_P4_connected.git
+git clone --branch part5-dashboard https://github.com/jobless-fish/mlo2_P4_connected.git
 Set-Location mlo2_P4_connected
 ```
 
 ## 7. 설정하고 실행
+
+MLflow·API·대시보드를 함께 실행하려면 [통합 실행 README](INTEGRATION.md)를 따른다. 아래는 파일 등록용 대시보드 단독 실행이며, 실시간 조회 대상은 별도로 설정해야 한다.
 
 `compose.dashboard.yml`이 있는 저장소 루트에서 실행한다.
 

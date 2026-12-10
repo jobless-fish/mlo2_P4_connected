@@ -1,5 +1,7 @@
 # 데이터 형식 안내
 
+실시간 조회는 [통합 실행 안내](INTEGRATION.md)를 따른다. 아래 형식은 보조 CSV/JSON 등록에 적용한다.
+
 ## 파일 공통 규칙
 
 - CSV 또는 JSON 파일을 등록한다. 기본 상한은 20MB·100,000행이다.
@@ -27,7 +29,7 @@ JSON 예:
 | 메뉴 | 데이터 종류 | 필수 항목 | 선택 항목 |
 | --- | --- | --- | --- |
 | 데이터·모델 | 학습·분할 데이터 | block_id | day, label |
-| 데이터·모델 | 모델 실험 비교 | model_name | model_version, f1, precision, recall, pr_auc |
+| 데이터·모델 | 모델 실험 비교 | model_name | model_version, f1, precision, recall, pr_auc, alerts_per_1k |
 | 데이터·모델 | 모델 변경 이력 | model_version, action | ts, alias, reason, f1 |
 | API·송신 | 블록 판정 결과 | block_id, anomaly_prob, is_anomaly | ts, day, model_version |
 | API·송신 | 지연 도착 정답 | block_id, label | day, arrived_ts |
@@ -40,6 +42,8 @@ JSON 예:
 ### 숫자
 
 `anomaly_prob`, `drift_share`, `f1`, `precision`, `recall`, `pr_auc`, `pred_rate`, `true_rate`는 0~1 사이의 유한한 숫자다. 80%는 `0.8`로 입력한다. 범위를 벗어나거나 숫자가 아니면 등록하지 않는다.
+
+`alerts_per_1k`는 1,000건당 이상 판정 수로 0~1,000의 유한한 숫자다. 예를 들어 `368.4`를 `0.3684`로 바꾸지 않는다.
 
 ### 정상·이상과 감지 여부
 
@@ -56,7 +60,7 @@ JSON 예:
 
 ### 시각·버전·상태
 
-- `ts`, `arrived_ts`는 원본 값을 표시한다. 가능한 경우 `2026-12-10T09:00:00+09:00`처럼 시간대를 포함해 전달한다. 현재 자동 시간대 변환은 하지 않는다.
+- `ts`, `arrived_ts`는 원본 값을 표시한다. 가능한 경우 `2026-12-10T09:00:00+09:00`처럼 시간대를 포함해 전달한다. 등록 파일은 원본 시각을 유지한다. 실시간 DB 조회는 시간대 없는 UTC와 ISO 시각을 읽어 UTC로 표시한다.
 - 서버 등록 시각은 UTC다. 원본 데이터의 관측 시각과 별개다.
 - `day`는 자료 생산자가 정한 배치/일차 식별자다. 팀 내 표기법을 통일한다.
 - `model_version`, `alias`, `action`, `state`, `kind`는 파일 내용이다. 등록했다고 실제 모델·DAG·알림이 변경되지는 않는다.

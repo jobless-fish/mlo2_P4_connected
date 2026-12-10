@@ -2,6 +2,7 @@ FROM python:3.11-slim
 WORKDIR /app
 COPY dashboard/requirements.txt /app/dashboard/requirements.txt
 RUN pip install --no-cache-dir -r dashboard/requirements.txt
+RUN pip check
 COPY dashboard /app/dashboard
 RUN useradd --create-home dashboard && mkdir -p /app/storage/dashboard && chown -R dashboard:dashboard /app
 USER dashboard

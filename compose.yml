@@ -1,0 +1,127 @@
+# 통합 실행. main 병합 전 파일 준비: python -m dashboard.prepare_integration
+x-airflow-build: &airflow-build
+  context: .
+  dockerfile: dashboard/Dockerfile.airflow
+  args:
+    EVIDENTLY_VERSION: ${EVIDENTLY_VERSION:-}
+x-airflow-env: &airflow-env
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-}@postgres/airflow
+  OPS_DB: /opt/project/db/ops.db
+  DB_PATH: /opt/project/db/ops.db
+  MLFLOW_TRACKING_URI: http://mlflow:5000
+  _PIP_ADDITIONAL_REQUIREMENTS: ''
+
+services:
+  ops-init:
+    image: python:3.11-slim
+    working_dir: /app
+    environment:
+      OPS_DB: /app/db/ops.db
+    volumes:
+      - ./dashboard:/app/dashboard:ro
+      - ./db:/app/db
+      - ./data:/app/data
+    command: ["sh", "-c", "umask 0002; python -m dashboard.ops_schema && chmod 2775 /app/db && chmod 664 /app/db/ops.db"]
+
+  mlflow:
+    build:
+      context: .
+      dockerfile: dashboard/Dockerfile.mlflow
+    environment:
+      MLFLOW_DISABLE_AGENT_HINT: '1'
+      MLFLOW_SERVER_ALLOWED_HOSTS: 'mlflow:5000,localhost:5000,127.0.0.1:5000'
+    ports:
+      - '127.0.0.1:5000:5000'
+    volumes:
+      - mlflow-store:/mlflow
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health',timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_DISABLE_AGENT_HINT: '1'
+      OPS_DB: /app/db/ops.db
+      DB_PATH: /app/db/ops.db
+      MODEL_NAME: hdfs-anomaly
+      MODEL_ALIAS: champion
+    volumes:
+      - ./db:/app/db
+      - ./data:/app/data
+    ports:
+      - '127.0.0.1:8000:8000'
+    command: ["sh", "-c", "umask 0002; exec uvicorn api.main:app --host 0.0.0.0 --port 8000"]
+    depends_on:
+      ops-init:
+        condition: service_completed_successfully
+      mlflow:
+        condition: service_healthy
+
+  dashboard:
+    extends:
+      file: compose.dashboard.yml
+      service: dashboard
+    user: '1000:0'
+    environment:
+      OPS_DB: /app/db/ops.db
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_DISABLE_AGENT_HINT: '1'
+      MLFLOW_HTTP_REQUEST_TIMEOUT: '5'
+      MLFLOW_HTTP_REQUEST_MAX_RETRIES: '0'
+      AIRFLOW_API_URL: ${AIRFLOW_API_URL:-}
+      AIRFLOW_API_USER: ${AIRFLOW_ADMIN_USER:-airflow}
+      AIRFLOW_API_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-}
+    volumes:
+      - ./db:/app/db
+    depends_on:
+      ops-init:
+        condition: service_completed_successfully
+      mlflow:
+        condition: service_healthy
+
+  postgres:
+    profiles: [automation]
+    extends: {file: compose.airflow.yml, service: postgres}
+    environment:
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:-}
+  mailhog:
+    profiles: [automation]
+    extends: {file: compose.airflow.yml, service: mailhog}
+  airflow-init:
+    profiles: [automation]
+    extends: {file: compose.airflow.yml, service: airflow-init}
+    build: *airflow-build
+    image: hdfs-airflow:team
+    environment:
+      <<: *airflow-env
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-}
+  airflow-webserver:
+    profiles: [automation]
+    extends: {file: compose.airflow.yml, service: airflow-webserver}
+    build: *airflow-build
+    image: hdfs-airflow:team
+    environment: *airflow-env
+    depends_on:
+      ops-init: {condition: service_completed_successfully}
+      mlflow: {condition: service_healthy}
+  airflow-scheduler:
+    profiles: [automation]
+    extends: {file: compose.airflow.yml, service: airflow-scheduler}
+    build: *airflow-build
+    image: hdfs-airflow:team
+    environment: *airflow-env
+    depends_on:
+      ops-init: {condition: service_completed_successfully}
+      mlflow: {condition: service_healthy}
+
+volumes:
+  dashboard-data:
+  mlflow-store:
+  postgres-db-volume:
+  airflow-logs:

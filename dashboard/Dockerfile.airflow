@@ -1,0 +1,8 @@
+# 같은 Airflow·Python 버전의 공식 slim 이미지로 불필요한 클라우드 공급자를 제외한다.
+FROM apache/airflow:slim-2.10.5-python3.11
+COPY dashboard/requirements.airflow.txt /tmp/requirements.team.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.team.txt
+# ④의 버전 확정 전에는 설치하지 않는다. drift_dag 실동작은 그 이후 검증.
+ARG EVIDENTLY_VERSION
+RUN if [ -n "$EVIDENTLY_VERSION" ]; then pip install --no-cache-dir "apache-airflow==2.10.5" "evidently==$EVIDENTLY_VERSION" -r /tmp/requirements.team.txt; fi
+RUN pip check

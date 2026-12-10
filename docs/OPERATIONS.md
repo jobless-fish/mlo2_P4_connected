@@ -1,5 +1,7 @@
 # 대시보드 실행·공동 사용·저장 관리
 
+통합 실행과 운영 DB·MLflow 조회 설정은 [통합 실행 README](INTEGRATION.md)를 따른다. 아래 Compose 명령은 대시보드 단독 실행용이다.
+
 ## 1. 실행 환경 구분
 
 | 방식 | 접속 | 저장 위치 |
@@ -45,7 +47,7 @@ docker compose -f compose.dashboard.yml down
 
 ```powershell
 git status
-git pull --ff-only origin dashboard
+git pull --ff-only origin part5-dashboard
 docker compose -f compose.dashboard.yml up --build -d
 ```
 
@@ -87,8 +89,8 @@ Compose는 프로젝트 이름에 따라 실제 볼륨 이름에 접두사를 �
 - CSV/JSON 등록, 열 연결·형식 검증, 원본·설정 저장, 목록·표·일부 그래프 조회.
 - 데이터 상한: 기본 파일당 20MB·100,000행.
 - 설정 상한을 바꾸려면 `DASHBOARD_MAX_UPLOAD_MB`, `DASHBOARD_MAX_ROWS`와 Streamlit의 업로드 크기를 함께 맞춘다.
-- 자동 수집, 자동 갱신, 파일 간 조인, 등록 수정/삭제, 모델 제어, DAG 실행, 알림 발송은 미제공.
-- 등록된 서비스 상태는 해당 파일 기준이다. 실제 서비스의 현재 상태를 직접 조회하지 않는다.
+- 실시간 조회: 운영 DB·MLflow·선택한 Airflow API를 15초마다 조회. 파일 간 조인, 등록 수정/삭제, 모델 제어, DAG 실행, 알림 발송은 미제공.
+- 등록 파일 화면은 해당 파일 기준이다. 실시간 화면은 서비스 직접 조회 결과이며, 두 방식을 구분해 표시한다.
 
 ## 7. Python 직접 실행 (선택)
 
