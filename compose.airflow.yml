@@ -1,0 +1,140 @@
+# ③ 자동화: Airflow + MailHog (WBS 3.1)
+#
+# 공식 docker-compose(Airflow 2.10.5)를 바탕으로 LocalExecutor + PostgreSQL 만 남겼다 (Celery·Redis·worker 제외, 메모리 절약).
+# ⑤ 가 전체 docker-compose.yml 을 만들면 이 파일의 서비스를 그대로 옮겨 붙이면 된다.
+#
+#   docker compose -f compose.airflow.yml up airflow-init      # 처음 한 번: 메타DB·관리자 계정
+#   docker compose -f compose.airflow.yml up -d                # Airflow UI localhost:8080, 메일함 localhost:8025
+#
+# 저장소 폴더를 컨테이너의 /opt/project 로 붙인다: dags/ data/ db/ training/ monitoring/ reports/ mlruns/
+# 설정은 .env 에서 읽는다 (dags/automation.env.example 참고). 비밀(Slack 웹훅)은 .env 에만 둔다.
+
+x-airflow-common:
+  &airflow-common
+  image: ${AIRFLOW_IMAGE_NAME:-apache/airflow:2.10.5-python3.11}
+  environment:
+    &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:-}
+    AIRFLOW__CORE__DAGS_FOLDER: /opt/project/dags
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
+    AIRFLOW__CORE__LOAD_EXAMPLES: ${AIRFLOW_LOAD_EXAMPLES:-false}
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: utc
+    AIRFLOW__WEBSERVER__DEFAULT_UI_TIMEZONE: Asia/Seoul
+    AIRFLOW__WEBSERVER__BASE_URL: ${AIRFLOW_BASE_URL:-http://localhost:8080}
+    AIRFLOW__API__AUTH_BACKENDS: 'airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session'
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: 'true'
+    _PIP_ADDITIONAL_REQUIREMENTS: ${AIRFLOW_PIP_EXTRA:-}
+    # ③ 설정 (dags/common/settings.py)
+    PYTHONPATH: /opt/project
+    PROJECT_DIR: /opt/project
+    DEMO_MODE: ${DEMO_MODE:-0}
+    API_URL: ${API_URL:-http://api:8000}
+    MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+    SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+    SLACK_WEBHOOK_ALERTS: ${SLACK_WEBHOOK_ALERTS:-}
+    SLACK_WEBHOOK_PIPELINE: ${SLACK_WEBHOOK_PIPELINE:-}
+    SMTP_HOST: ${SMTP_HOST:-mailhog}
+    SMTP_PORT: ${SMTP_PORT:-1025}
+    ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-team@hdfs-ops.local}
+    ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-airflow@hdfs-ops.local}
+    ALERT_RATE: ${ALERT_RATE:-}
+    ALERT_MIN_ANOMALIES: ${ALERT_MIN_ANOMALIES:-}
+    ROLLBACK_RATE: ${ROLLBACK_RATE:-}
+    ROLLBACK_CYCLES: ${ROLLBACK_CYCLES:-}
+    DRIFT_SHARE_THRESHOLD: ${DRIFT_SHARE_THRESHOLD:-}
+  volumes:
+    - ./dags:/opt/project/dags
+    - ./data:/opt/project/data
+    - ./db:/opt/project/db
+    - ./training:/opt/project/training
+    - ./monitoring:/opt/project/monitoring
+    - ./reports:/opt/project/reports
+    - ./mlruns:/opt/project/mlruns
+    - airflow-logs:/opt/airflow/logs
+  user: "${AIRFLOW_UID:-50000}:0"
+  extra_hosts:
+    - "host.docker.internal:host-gateway"   # API 를 컨테이너 밖(내 PC)에서 띄웠을 때 API_URL=http://host.docker.internal:8000
+  depends_on:
+    &airflow-common-depends-on
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:13
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-db-volume:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+    restart: always
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "${AIRFLOW_BIND_ADDRESS:-127.0.0.1}:${AIRFLOW_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-init:
+    <<: *airflow-common
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        mkdir -p /sources/db /sources/data /sources/reports /sources/mlruns /sources/training /sources/monitoring
+        chown "${AIRFLOW_UID:-50000}:0" /sources/db /sources/reports
+        exec /entrypoint airflow version
+    environment:
+      <<: *airflow-common-env
+      _AIRFLOW_DB_MIGRATE: 'true'
+      _AIRFLOW_WWW_USER_CREATE: 'true'
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER:-airflow}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-airflow}
+      _PIP_ADDITIONAL_REQUIREMENTS: ''
+    user: "0:0"
+    volumes:
+      - .:/sources
+
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    ports:
+      - "${MAILHOG_BIND_ADDRESS:-127.0.0.1}:${MAILHOG_PORT:-8025}:8025"
+    restart: always
+
+volumes:
+  postgres-db-volume:
+  airflow-logs:

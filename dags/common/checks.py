@@ -1,0 +1,138 @@
+"""판단과 알림 문구만 (입출력 없음 → Airflow 없이 시험한다)."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from common import settings as cfg
+from common.opsdb import Bucket
+
+SEP = " · "
+
+
+def pct(x: float) -> str:
+    return f"{x * 100:.1f}%"
+
+
+def vtag(ver) -> str:
+    text = "?" if ver in (None, "") else str(ver)
+    return text if text.lower().startswith("v") else f"v{text}"
+
+
+def minutes(td: timedelta) -> str:
+    sec = int(td.total_seconds())
+    return f"{sec // 60}분" if sec % 60 == 0 else f"{sec}초"
+
+
+def kst_range(start: datetime, end: datetime) -> str:
+    a, b = start.astimezone(cfg.KST), end.astimezone(cfg.KST)
+    fmt = "%H:%M:%S" if a.second or b.second else "%H:%M"
+    return f"구간 {a.strftime('%m-%d ')}{a.strftime(fmt)}~{b.strftime(fmt)} KST"
+
+
+# ── monitor_dag ────────────────────────────────────────────────
+
+def decide_alert(b: Bucket, s: cfg.Settings | None = None) -> bool:
+    """구간 이상 비율 ≥ 알림 기준(4%) 그리고 이상 건수 ≥ 10 이면 알림 (경보 예산, 알림 피로 줄이기)."""
+    s = s or cfg.S
+    return b.total > 0 and b.anomalies >= s.alert_min and b.rate >= s.alert_rate
+
+
+def alert_message(b: Bucket, version: str | None) -> str:
+    """[이상] 최근 5분 2,000건 중 112건(5.6%) · 모델 v3 · 예: blk_…"""
+    parts = [f"[이상] 최근 {minutes(b.end - b.start)} {b.total:,}건 중 {b.anomalies:,}건({pct(b.rate)})",
+             f"모델 {vtag(version or b.main_version())}"]
+    examples = b.examples(3)
+    if examples:
+        parts.append("예: " + ", ".join(examples))
+    return SEP.join(parts)
+
+
+def is_spike(b: Bucket, version: str | None, s: cfg.Settings | None = None) -> bool:
+    """한 주기의 경보 급증: 그 버전 판정 중 이상 비율 ≥ 15% 그리고 이상 10건 이상.
+
+    지금 champion 버전의 판정만 센다. 롤백하면 champion 이 바뀌므로 나쁜 버전의 옛 판정으로 다시 롤백하지 않는다.
+    """
+    s = s or cfg.S
+    n, k = b.version(version)
+    return n > 0 and k >= s.alert_min and k / n >= s.rollback_rate
+
+
+def check_spike(recent: list[Bucket], version: str | None, s: cfg.Settings | None = None) -> bool:
+    """최근 N주기(기본 2)가 모두 급증이면 롤백."""
+    s = s or cfg.S
+    if len(recent) < s.rollback_cycles:
+        return False
+    return all(is_spike(b, version, s) for b in recent[-s.rollback_cycles:])
+
+
+def rollback_message(recent: list[Bucket], bad: str | None, back: str | None, s: cfg.Settings | None = None) -> str:
+    """[롤백] 경보 비율 18% 2주기 연속 → champion v4 → v3"""
+    s = s or cfg.S
+    rates = []
+    for b in recent[-s.rollback_cycles:]:
+        n, k = b.version(bad)
+        rates.append(k / n if n else 0.0)
+    low = min(rates) if rates else 0.0
+    return f"[롤백] 경보 비율 {pct(low)} 이상 {s.rollback_cycles}주기 연속 → champion {vtag(bad)} → {vtag(back)}"
+
+
+# ── train_dag ──────────────────────────────────────────────────
+
+def gate_choice(result) -> str:
+    """① gate() 결과를 "promote" / "reject" 로. (값, 사유) 묶음이 와도 받는다."""
+    if isinstance(result, (tuple, list)) and result:
+        result = result[0]
+    if isinstance(result, bool):
+        return "promote" if result else "reject"
+    text = str(result).strip().lower()
+    if text in ("promote", "promoted", "pass", "passed"):
+        return "promote"
+    if text in ("reject", "rejected", "fail", "failed"):
+        return "reject"
+    raise ValueError(f"gate() 결과는 'promote' 또는 'reject' 여야 합니다: {result!r}")
+
+
+def promote_message(old: str | None, new: str, f1: float | None = None) -> str:
+    """[승격] v3 → v4 champion · F1 0.91"""
+    head = f"[승격] {vtag(old)} → {vtag(new)} champion" if old and str(old) != str(new) else f"[승격] {vtag(new)} champion"
+    return head + (f"{SEP}F1 {f1:.3f}" if isinstance(f1, (int, float)) else "")
+
+
+def reject_message(ver: str, reason: str | None) -> str:
+    """[거부] v6 · F1 0.85 < 0.91"""
+    return f"[거부] {vtag(ver)}{SEP}{reason or '사유는 MLflow 버전 태그 gate_reason 참고'}"
+
+
+# ── drift_dag ──────────────────────────────────────────────────
+
+def day_file(data_dir: Path, day: str) -> Path:
+    """일차 → 파일. 5 → data/day_05.csv, drift → data/day_drift.csv (계약 train_data·drift_signal)."""
+    day = str(day).strip()
+    name = f"day_{int(day):02d}.csv" if day.isdigit() else f"day_{day}.csv"
+    return Path(data_dir) / name
+
+
+def day_label(day: str) -> str:
+    return f"{int(day)}일차" if str(day).isdigit() else f"day_{day}"
+
+
+def next_drift_day(activity: list[tuple[str, datetime | None]], checked: set[str], data_dir: Path,
+                   now: datetime, quiet: timedelta) -> tuple[str, Path] | None:
+    """송신이 끝난(마지막 판정 뒤 quiet 만큼 조용한) 일차 중 아직 드리프트를 재지 않은 가장 이른 것.
+
+    "일차를 마칠 때" 검사한다 (기획서 5-5). 파일이 없는 일차는 건너뛴다.
+    """
+    for day, last_ts in activity:
+        if day in checked or last_ts is None or now - last_ts < quiet:
+            continue
+        path = day_file(data_dir, day)
+        if path.exists():
+            return day, path
+    return None
+
+
+def drift_message(day: str, share, threshold: float) -> str:
+    """[드리프트] day_drift · 드리프트 열 비율 0.28 ≥ 0.25 → 재학습 시작"""
+    share_text = f"{float(share):.3f}" if isinstance(share, (int, float)) else "?"
+    return f"[드리프트] {day_label(day)}{SEP}드리프트 열 비율 {share_text} ≥ {threshold:g} → 재학습 시작"
