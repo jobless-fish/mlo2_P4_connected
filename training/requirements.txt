@@ -1,0 +1,11 @@
+# ① 데이터·모델 — Python 3.11 기준 (팀 공통 명세서 14장)
+# 모델을 만드는 쪽(①)과 불러오는 쪽(②④, Airflow 이미지)은 scikit-learn·mlflow 버전이 같아야 한다.
+# 전체 의존성 고정 목록: training/requirements.lock.txt
+mlflow==3.18.1
+scikit-learn==1.9.1
+pandas==2.3.3
+# 함께 고정 (pip 이 고른 버전, 위 셋과 호환 확인)
+numpy==2.5.5
+scipy==1.18.1
+matplotlib==3.11.2
+pyarrow==26.0.1

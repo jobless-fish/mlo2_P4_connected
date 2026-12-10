@@ -1,0 +1,16 @@
+# 생성물·개인 환경 (팀 공통 명세서 15장)
+.venv/
+__pycache__/
+*.pyc
+.env
+*.log
+*.zip
+*.npz
+data/
+db/
+reports/
+tmp/
+storage/
+mlruns/
+mlartifacts/
+mlflow.db
