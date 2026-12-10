@@ -182,21 +182,24 @@ def send_test(s: cfg.Settings | None = None) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """설정 한 줄 요약(비밀 제외)과 시험 결과를 JSON 으로 출력한다 (팀 공통 명세서 15장)."""
     import argparse
 
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    logging.basicConfig(level=logging.INFO, format=cfg.LOG_FORMAT)
     p = argparse.ArgumentParser(description="③ 자동화 알림 도구")
     p.add_argument("--test", action="store_true", help="Slack #pipeline·메일 두 곳에 시험 메시지를 보낸다")
     a = p.parse_args(argv)
-    print(cfg.S.summary())
-    if not a.test:
-        return 0
-    r = send_test()
-    print(f"보낸 곳: {r['sent_to']}  (기록: {cfg.S.ops_db})")
-    if r["sent_to"] != "slack#pipeline,email":
-        print("두 곳 중 빠진 곳이 있습니다. .env 의 SLACK_WEBHOOK_PIPELINE(또는 SLACK_WEBHOOK_URL)·SMTP_HOST 를 확인하세요.")
-        return 1
-    return 0
+    out: dict = {"settings": cfg.S.summary(), "ops_db": str(cfg.S.ops_db)}
+    code = 0
+    if a.test:
+        r = send_test()
+        out["sent_to"] = r["sent_to"]
+        out["ok"] = r["sent_to"] == "slack#pipeline,email"
+        if not out["ok"]:
+            out["hint"] = "두 곳 중 빠진 곳이 있습니다. .env 의 SLACK_WEBHOOK_PIPELINE(또는 SLACK_WEBHOOK_URL)·SMTP_HOST 를 확인하세요."
+            code = 1
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return code
 
 
 if __name__ == "__main__":

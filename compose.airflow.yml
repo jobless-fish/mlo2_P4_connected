@@ -44,6 +44,12 @@ x-airflow-common:
     ROLLBACK_RATE: ${ROLLBACK_RATE:-}
     ROLLBACK_CYCLES: ${ROLLBACK_CYCLES:-}
     DRIFT_SHARE_THRESHOLD: ${DRIFT_SHARE_THRESHOLD:-}
+    NODAY_AS: ${NODAY_AS:-}
+    NODAY_MIN_ROWS: ${NODAY_MIN_ROWS:-}
+    # 팀 공통 명세서 12장: 전원 1 (MLflow 3.18 안내 로그 끄기)
+    MLFLOW_DISABLE_AGENT_HINT: '1'
+    # 운영 DB 는 컨테이너 안에서 항상 /opt/project/db/ops.db (아래 ./db 붙임).
+    # .env 의 OPS_DB·DB_PATH 는 내 PC 경로라서 컨테이너로 넘기지 않는다.
   volumes:
     - ./dags:/opt/project/dags
     - ./data:/opt/project/data

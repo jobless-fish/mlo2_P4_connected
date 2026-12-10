@@ -66,10 +66,11 @@ def as_bool(value) -> bool | None:
 def connect(path: Path | str) -> sqlite3.Connection:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(str(path), timeout=30)
+    # 팀 공통 명세서 8-1: 모든 연결은 WAL · busy_timeout=5000 · timeout=5 (잠겨도 5초 안에 포기 → 태스크 재시도가 맡는다)
+    con = sqlite3.connect(str(path), timeout=5)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")  # 여러 서비스가 같은 파일을 동시에 읽고 쓴다
-    con.execute("PRAGMA busy_timeout=30000")
+    con.execute("PRAGMA busy_timeout=5000")
     return con
 
 

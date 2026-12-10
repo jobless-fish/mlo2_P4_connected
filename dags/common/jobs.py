@@ -291,7 +291,8 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     import json
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")  # 명세서 12장: MLflow 3.18 안내 로그 끄기
+    logging.basicConfig(level=logging.INFO, format=cfg.LOG_FORMAT)
     p = argparse.ArgumentParser(description="③ 자동화 작업을 Airflow 없이 실행")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("monitor", help="감시 한 주기")

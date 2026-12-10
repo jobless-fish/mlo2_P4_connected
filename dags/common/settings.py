@@ -15,6 +15,7 @@ DEMO_MODE=1 이면 시연용 짧은 주기를 쓴다.
 - ② 송신기는 --file 로 보낸 변형 배치(data/day_drift.csv)를 day 없이(NULL) 저장한다 (part2-api 1차 구현).
   day 없는 판정이 NODAY_MIN_ROWS 건 이상 모이면 그 묶음을 NODAY_AS 일차("drift")로 보고 드리프트 검사한다.
   Swagger 로 몇 건 시험한 판정은 이 수에 못 미쳐서 검사 대상이 되지 않는다.
+- 운영 DB 경로는 OPS_DB(③) → DB_PATH(②) → db/ops.db 순서로 찾는다 (팀 공통 명세서 12장·16장 #7).
 """
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 
 ALERT_KINDS = ("anomaly", "pipeline", "rollback", "drift", "model")
 KST = timezone(timedelta(hours=9), "KST")  # 사람이 읽는 문구의 시각
+LOG_FORMAT = "%(asctime)s %(levelname)s %(message)s"  # 팀 공통 명세서 15장 (CLI 결과는 JSON 으로 print)
 
 
 def _flag(name: str, default: bool = False) -> bool:
@@ -58,6 +60,20 @@ def _text(name: str, default: str = "") -> str:
 
 def _sec(name: str, default: int) -> timedelta:
     return timedelta(seconds=_int(name, default))
+
+
+def _db_path(root: Path) -> Path:
+    """운영 DB 경로. ③ 은 OPS_DB, ② 는 DB_PATH 를 쓴다 (명세서 16장 #7 합의 전까지 둘 다 받는다).
+
+    OPS_DB 가 먼저, 없으면 DB_PATH, 둘 다 없으면 <저장소>/db/ops.db.
+    상대 경로(② 기본값 db/ops.db 등)는 작업 폴더가 아니라 저장소 루트 기준으로 푼다:
+    Airflow 는 /opt/airflow 에서 돌기 때문에 작업 폴더 기준이면 다른 파일을 열게 된다.
+    """
+    raw = _text("OPS_DB") or _text("DB_PATH")
+    if not raw:
+        return root / "db" / "ops.db"
+    path = Path(raw).expanduser()
+    return path if path.is_absolute() else root / path
 
 
 @dataclass(frozen=True)
@@ -131,7 +147,7 @@ def load() -> Settings:
     s = Settings(
         demo=demo,
         project_dir=root,
-        ops_db=Path(_text("OPS_DB") or root / "db" / "ops.db"),
+        ops_db=_db_path(root),
         data_dir=Path(_text("DATA_DIR") or root / "data"),
         api_url=_text("API_URL", "http://api:8000").rstrip("/"),
         http_timeout=_num("HTTP_TIMEOUT_SEC", 5),

@@ -6,11 +6,16 @@ WBS 완료 기준과 맞춘 시험
 - 3.4 API 를 멈추면 실패 알림 1건                      → MonitorTests.test_api_down_one_failure_alert
 - 3.5 나쁜 모델 투입 후 2주기 안에 롤백, 이전 버전으로 판정 → MonitorTests.test_bad_model_rolls_back_in_two_cycles
 - 기획서 7-6 변형 배치 → 드리프트 감지 → 재학습 → 승격/거부 알림 → DriftTests
+- 팀 공통 명세서 8-1 DB 연결 · 12장 DB 경로 변수 · 15장 CLI JSON → test_connect_pragmas, test_db_path_order,
+  test_send_test_reaches_both
 """
 from __future__ import annotations
 
+import contextlib
 import email
 import email.policy
+import io
+import json
 import os
 import sys
 import unittest
@@ -86,6 +91,29 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaises(ValueError):  # 롤백 기준이 알림 기준보다 낮으면 안 된다
             cfg.reload()
 
+    def test_db_path_order(self):
+        """명세서 16장 #7: OPS_DB(③) → DB_PATH(②) → db/ops.db. 상대 경로는 저장소 루트 기준."""
+        keys = ("PROJECT_DIR", "OPS_DB", "DB_PATH")
+        old = {k: os.environ.get(k) for k in keys}
+        root = Path("/srv/hdfs-ops")
+        try:
+            os.environ["PROJECT_DIR"] = str(root)
+            os.environ.pop("OPS_DB", None)
+            os.environ.pop("DB_PATH", None)
+            self.assertEqual(cfg.reload().ops_db, root / "db" / "ops.db")
+            os.environ["DB_PATH"] = "db/ops.db"  # ② 기본값 그대로 → Airflow 작업 폴더가 아니라 저장소 기준
+            self.assertEqual(cfg.reload().ops_db, root / "db" / "ops.db")
+            os.environ["DB_PATH"] = "/data/shared.db"
+            self.assertEqual(cfg.reload().ops_db, Path("/data/shared.db"))
+            os.environ["OPS_DB"] = "/data/ops.db"  # 둘 다 있으면 ③ 이름이 먼저
+            self.assertEqual(cfg.reload().ops_db, Path("/data/ops.db"))
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
     def test_shared_webhook_and_secret_not_in_summary(self):
         os.environ["SLACK_WEBHOOK_URL"] = "https://hooks.slack.test/T000/SECRET"
         s = cfg.reload()
@@ -101,6 +129,12 @@ class OpsDbTests(Base):
         self.assertIsNone(opsdb.parse_ts("어제"))
         self.assertEqual([opsdb.as_bool(x) for x in (1, "0", "true", "Anomaly", "Fail", "normal", "?", None)],
                          [True, False, True, True, True, False, None, None])
+
+    def test_connect_pragmas(self):
+        """명세서 8-1: 모든 연결은 WAL · busy_timeout=5000."""
+        with opsdb.opened(self.w.db) as con:
+            self.assertEqual(con.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            self.assertEqual(con.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
 
     def test_buckets_mixed_timestamps_and_versions(self):
         self.w.add_predictions(T0 - FIVE, 100, 2, "3", ts_format="z")
@@ -188,7 +222,12 @@ class NotifyTests(Base):
         r = notify.send_test()
         self.assertEqual(r["sent_to"], "slack#pipeline,email")
         self.assertIn("[시험] 알림 연결 확인", self.w.slack.texts("pipeline")[0])
-        self.assertEqual(notify.main(["--test"]), 0)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(notify.main(["--test"]), 0)
+        out = json.loads(buf.getvalue())  # 명세서 15장: CLI 결과는 JSON
+        self.assertEqual((out["sent_to"], out["ok"]), ("slack#pipeline,email", True))
+        self.assertNotIn(self.w.slack.url, buf.getvalue())  # 웹훅 주소는 출력에도 없다
 
     def test_same_run_only_once(self):
         a = notify.notify("anomaly", "[이상] 첫 번째", tag="구간 A")

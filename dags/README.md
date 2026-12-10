@@ -54,7 +54,8 @@ python dags/common/jobs.py train
 docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project/dags/common/notify.py --test
 ```
 
-`보낸 곳: slack#pipeline,email` 이 나오면 Slack #pipeline 과 MailHog 두 곳에 도착한 것이다. 빠진 곳이 있으면 `.env` 의
+결과는 JSON 으로 나온다(팀 공통 명세서 15장). `"sent_to": "slack#pipeline,email"`, `"ok": true` 면 Slack #pipeline 과
+MailHog 두 곳에 도착한 것이다. 빠진 곳이 있으면 `"hint"` 대로 `.env` 의
 `SLACK_WEBHOOK_PIPELINE`(또는 `SLACK_WEBHOOK_URL`)·`SMTP_HOST` 를 확인한다. 모든 알림은 `db/ops.db` 의 `alerts` 표에도 남는다.
 
 | 종류(kind) | 보낼 곳 | 문구 예 |
@@ -76,6 +77,7 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 | 같은 알림 반복 | 같은 실행·같은 종류는 1번 | + 같은 제목은 3분에 1번 | ALERT_COOLDOWN_SEC |
 | 드리프트 검사 | 10분마다, 송신이 5분 멈춘 일차 | 1분마다, 20초 멈춘 일차 | DRIFT_EVERY_SEC, DRIFT_QUIET_SEC |
 | day 없는 판정 묶음 | 100건 이상이면 `drift` 일차로 검사 | 같음 | NODAY_AS (`off` 면 끔), NODAY_MIN_ROWS |
+| 운영 DB | `OPS_DB` → ② 의 `DB_PATH` → `db/ops.db` (상대 경로는 저장소 기준). Airflow 컨테이너 안은 항상 `/opt/project/db/ops.db` | 같음 | OPS_DB, DB_PATH |
 
 - 알림 기준은 WBS 수정안대로 4% 다 (기획서 처음 값 5%). 5일차(5.31%)는 넘고 1일차(3.97%)는 넘지 않는다. Day 4 에 실제 결과를 보고 `.env` 만 고친다.
 - 집계 구간은 실행 구간(5분)에 고정한다. 같은 실행을 다시 돌려도 결과와 알림이 같다 (멱등성).
@@ -98,7 +100,8 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 
 - **① training**
   - `train.run(model_type)` 은 새 버전 번호를 돌려준다. `registry.gate(ver)` 는 `"promote"` 또는 `"reject"` 를 돌려주고 사유는 버전 태그 `gate_reason` 에 남긴다 (③ 이 읽어 `[거부]` 알림에 넣는다). `rollback()` 은 되돌린 버전을 돌려준다.
-  - **요청**: `make_bad_model()` 이 나쁜 버전을 champion 으로 지정하기 **전에 지금 champion 을 previous 로 옮겨** 주세요. 기획서 p.8 뼈대대로면 previous 가 그대로라서, 롤백하면 원래 champion(v6)이 아니라 그 전 버전(v5)으로 돌아갑니다.
+  - `make_bad_model()` 은 나쁜 버전을 champion 으로 지정하기 **전에 지금 champion 을 previous 로 옮긴다** (이슈 #1 요청 → 팀 공통 명세서 5-6 에 반영). 그래야 롤백하면 원래 champion(v6)으로 돌아간다.
+  - 승격 알림의 F1 은 학습 run 지표 `f1` 을 읽는다 (명세서 5-3. ① 이 지금 쓰는 `valid_f1` 은 `f1` 으로 바꾸기로 함).
 - **② API** (part2-api 1차 구현 06e9cc9 과 맞춰 봄)
   - `GET /health` 는 정상이면 200, 모델이 없으면 503. `POST /reload` 응답에 `{"model_version": "4", "changed": true, …}`, `GET /model` 응답에 `version`. ③ 은 /reload 뒤 버전이 맞는지 확인하고, 다르면 오류로 재시도한다. /reload 가 실패하면 ② 는 503 을 돌려주고 이전 모델을 계속 쓰며, ③ 은 재시도한다.
   - `predictions.ts` 는 UTC `YYYY-MM-DD HH:MM:SS` (시간대 표시 없음). ③ 은 시간대가 없으면 UTC 로 읽는다.
@@ -111,6 +114,22 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
   - `alerts` 표 열: `ts, kind, message, sent_to` (③ 은 표가 없으면 같은 열로 만든다).
   - DAG 상태: Airflow 2.x REST API `/api/v1/dags/{id}/dagRuns` (basic auth). 지금 대시보드처럼 파일로 올릴 때는
     `python dags/common/export.py --out reports/automation` → `alerts.csv`·`dag_runs.csv` (대시보드의 '알림 이력'·'DAG 실행 상태' 형식).
+
+### 팀 공통 명세서 v1.0 과 맞춤 (12.10)
+
+① 이 정리한 팀 공통 명세서(기준 part3-automation@9b70307)와 대조했다. 확정 항목은 맞췄고, '합의 필요'(16장)는 고치지 않았다.
+
+| 명세서 | 맞춘 내용 |
+|---|---|
+| 8-1 DB 연결 | `PRAGMA journal_mode=WAL`, `busy_timeout=5000`, `timeout=5` (전에는 30초). 잠기면 태스크 재시도가 맡는다 |
+| 12장 환경 변수 | `MLFLOW_DISABLE_AGENT_HINT=1` (compose·`.env` 예시, `jobs.py` 직접 실행 때도 기본 1) |
+| 15장 로그·CLI | 로그 형식 `%(asctime)s %(levelname)s %(message)s`, `notify.py` 결과도 JSON |
+| 16장 #7 DB 경로 | 통일 전까지 `OPS_DB` 와 ② 의 `DB_PATH` 둘 다 받는다 (위 3절) |
+| compose | `.env` 의 `NODAY_AS`·`NODAY_MIN_ROWS` 가 컨테이너까지 전달되도록 추가 |
+
+명세서에 보탤 것(이슈 #1 댓글): 드리프트 배치는 `predictions.day` 가 NULL 로 들어오고(② `--file`, day 열은 INTEGER),
+③ 이 이를 `"drift"` 일차로 묶는다(위 3절). '합의 필요' 중 ③ 이 걸린 것은 #8 시각 형식뿐이다: 합의되면 alerts.ts 쓰는 곳만
+바꾸면 되고, 읽을 때는 이미 두 형식을 다 읽는다.
 
 ## 6. 시험
 
