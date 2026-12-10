@@ -1,0 +1,9 @@
+# ② API 컨테이너용. 버전은 Day 1 공통 약속에서 팀 requirements.txt와 맞춘다.
+# (아래는 이 코드를 검증한 버전)
+fastapi==0.166.0
+uvicorn[standard]==0.54.0
+pydantic==2.13.5
+mlflow==3.18.1
+scikit-learn==1.9.1
+pandas
+joblib
