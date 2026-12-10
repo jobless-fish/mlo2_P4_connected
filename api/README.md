@@ -101,3 +101,24 @@ $env:MLFLOW_TRACKING_URI="http://127.0.0.1:5000"
   (로컬 `./mlruns` 경로로 저장하면 다른 컨테이너에서 경로를 못 찾는다.)
 - 지금 대시보드는 파일 등록 방식이라 `streamer/export_csv.py`로 만든 CSV를 등록하면 된다. 열 이름이 예시와 같다.
 - `.gitignore`에 `db/`, `mlruns/`, `mlartifacts/`, `mlflow.db`, `reports/part2/` 추가를 제안한다.
+
+## Day 4 실측 (`streamer/measure.py`)
+
+```
+python streamer/measure.py                 # day 1~10, /predict/batch, DB에 안 남김 (약 25초)
+python streamer/measure.py --mode single   # 송신기처럼 1건씩 (응답시간 측정용, predictions 기록됨)
+```
+
+결과는 `reports/part2/measure.csv`·`measure.md`. 알림·롤백 기준은 ③과 같은 환경 변수(ALERT_RATE, ALERT_MIN_ANOMALIES, ROLLBACK_RATE)를 읽는다.
+
+2026-12-10 실측: ① part1-model 3454f38 랜덤 포레스트 champion v1 (기준값 0.5), 로컬 MLflow + 이 API
+
+| 일차 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 전체 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 실제 이상 | 3.97% | 3.63% | 1.50% | 2.97% | 5.32% | 2.14% | 1.21% | 0.90% | 1.32% | 1.73% | 2.47% |
+| 판정 이상 | 3.87% | 3.63% | 1.50% | 2.99% | 5.31% | 1.93% | 0.93% | 0.69% | 1.18% | 1.73% | 2.38% |
+| recall | 0.974 | 1.000 | 0.997 | 1.000 | 0.998 | 0.904 | 0.767 | 0.772 | 0.894 | 1.000 | 0.962 |
+
+- precision 전체 0.999, f1 0.980, 230,025건 실패 0
+- 알림 기준 4%: 5일차만 울림 (1일차 3.87%는 아슬아슬하게 안 울림) · 정상 모델이 롤백 기준 15%에 걸리는 날 없음
+- 7·8일차 recall이 0.77로 떨어짐 → 뒤로 갈수록 놓치는 이상이 늘어남 (④ 성능 관측·재학습 근거)
