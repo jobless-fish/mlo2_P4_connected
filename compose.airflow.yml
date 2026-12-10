@@ -29,6 +29,7 @@ x-airflow-common:
     AIRFLOW__WEBSERVER__BASE_URL: ${AIRFLOW_BASE_URL:-http://localhost:8080}
     AIRFLOW__API__AUTH_BACKENDS: 'airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session'
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: 'true'
+    AIRFLOW__WEBSERVER__WORKERS: ${AIRFLOW_WEB_WORKERS:-4}   # 메모리 4GB 서버는 2
     _PIP_ADDITIONAL_REQUIREMENTS: ${AIRFLOW_PIP_EXTRA:-}
     # ③ 설정 (dags/common/settings.py)
     PYTHONPATH: /opt/project
