@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>HDFS 로그 장애 감지 MLOps · 팀 공통 명세서 v1.1</title>
+<title>HDFS 로그 장애 감지 MLOps · 팀 공통 명세서 v1.2</title>
 <meta name="description" content="5개 파트(데이터·모델, API·송신, 자동화, 드리프트, 대시보드)가 공유하는 이름, 데이터, 함수 계약, API, DB, 환경 변수, 버전, 협업 규칙">
 <style>
   @page { size: A4; margin: 13mm 13mm 14mm 13mm; }
@@ -40,7 +40,7 @@
 
 <section class="first">
   <p class="small">MLOps 4차 프로젝트 · 주제 C 시스템 로그 장애 · 팀 저장소 jobless-fish/mlo2_P4_connected</p>
-  <h1>팀 공통 명세서 v1.1</h1>
+  <h1>팀 공통 명세서 v1.2</h1>
   <p style="font-size:11pt;margin-bottom:10px">5개 파트가 같은 이름·형식·함수 약속으로 연결되도록 정한 규칙 모음</p>
 
   <table class="meta">
@@ -48,7 +48,7 @@
     <tr><td>기준 코드</td><td>
       <code>part2-api@06e9cc9</code> (API·송신), <code>part3-automation@9b70307</code> (자동화), <code>part5-dashboard@b0e12b3</code> (대시보드),
       <code>part1-model</code> (① v1.1 계약 반영), ④ 드리프트 미착수. 기획서: 파트별 상세기획서 v1</td></tr>
-    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영</td></tr>
+    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.2: ① Python 3.13 기준</td></tr>
     <tr><td>상태 표시</td><td>
       <span class="tag ok">확정</span> 구현과 문서가 일치, 모든 파트가 따름 &nbsp;
       <span class="tag todo">수정 예정</span> 명세가 정답이며 해당 파트가 코드를 맞출 예정 &nbsp;
@@ -475,7 +475,7 @@ CREATE TABLE IF NOT EXISTS drift (             -- ④ 씀 → ③·⑤  (열은 
   <h2 style="margin-top:14px">14. 버전 고정</h2>
   <table>
     <tr><th style="width:120px">구성</th><th style="width:150px">버전</th><th>근거 / 상태</th></tr>
-    <tr><td>Python</td><td><b>3.11</b></td><td>모든 Docker 이미지(python:3.11-slim, airflow 2.10.5-python3.11). ① 로컬 확인은 3.13 → 3.11 재확인 필요</td></tr>
+    <tr><td>Python</td><td><b>① 3.13</b> / 컨테이너 3.11</td><td>① 개발·검증은 3.13.15. Docker 이미지(python:3.11-slim, airflow 2.10.5-python3.11)는 3.11 — Airflow 2.10 은 3.13 미지원이므로 ① 코드는 3.11 문법 호환 유지 <span class="tag ask">합의 필요</span></td></tr>
     <tr><td>mlflow</td><td>3.18.1</td><td>①② 일치 <span class="tag ok">확정</span></td></tr>
     <tr><td>scikit-learn</td><td><b>1.9.1</b> (제안)</td><td>①② 1.9.1 적용 <span class="tag ask">④·Airflow 이미지 확인 필요</span> — 모델을 만든 쪽과 불러오는 쪽(①②④, Airflow 이미지)이 반드시 같아야 skops 로드 가능</td></tr>
     <tr><td>pandas</td><td><b>2.3.3</b> (제안)</td><td>①⑤ 2.3.3 적용, ② 미고정 <span class="tag ask">합의 필요</span></td></tr>
@@ -518,7 +518,7 @@ CREATE TABLE IF NOT EXISTS drift (             -- ④ 씀 → ③·⑤  (열은 
     <tr><td>11</td><td>대시보드 방식</td><td>⑤ 파일 업로드 방식 / 기획서 실시간 조회(ops.db·MLflow 직접 읽기)</td><td>팀 결정. 업로드 유지 시 각 파트 내보내기 스크립트 필수</td><td>⑤ 전원</td></tr>
     <tr><td>12</td><td>시연용 나쁜 모델</td><td>기획서 threshold 0.02 → RF 에서 효과 없음</td><td>정답 섞은 모델 강제 배포(①), 5-6 참고</td><td>①③</td></tr>
     <tr><td>13</td><td>MLflow 서버</td><td>compose 에 mlflow 서비스 아직 없음, ②는 로컬 서버로 검증</td><td>⑤ 통합 compose 에 13장 명령으로 추가</td><td>⑤①②</td></tr>
-    <tr><td>14</td><td>Python 버전 확인</td><td>① 로컬 3.13 에서만 확인</td><td>3.11 에서 ① 재확인</td><td>①</td></tr>
+    <tr><td>14</td><td>Python 버전</td><td>① 3.13 기준, 컨테이너 이미지 3.11</td><td>팀 로컬 개발은 3.13 통일 여부 결정, 컨테이너는 Airflow 지원 범위(≤3.12) 유지</td><td>전원</td></tr>
   </table>
 
   <h2 style="margin-top:14px">부록 B. 파트별 연결 체크리스트</h2>
@@ -534,13 +534,13 @@ CREATE TABLE IF NOT EXISTS drift (             -- ④ 씀 → ③·⑤  (열은 
 
 <section>
   <h2>부록 A. 핵심 상수 (기계 판독용 YAML)</h2>
-<pre><code>spec_version: "1.1"
+<pre><code>spec_version: "1.2"
 spec_date: "2026-12-10"
 repository: "jobless-fish/mlo2_P4_connected"
 branches: {main: main, part1: part1-model, part2: part2-api, part3: part3-automation,
            part4: part4-drift, part5: part5-dashboard}
 commit_message: "[이름] 요약"
-python: "3.11"
+python: {part1: "3.13", containers: "3.11"}
 
 data:
   raw_matrix: "HDFS_v1/preprocessed/Event_occurrence_matrix.csv"
