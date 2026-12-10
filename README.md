@@ -1,25 +1,57 @@
-# MLOps C주제: IT 운영 시스템 로그 장애
+# 파트별 데이터 대시보드
 
-운영팀이 분산시스템 로그의 이상 징후를 판단하도록 돕고, 장애 감지 모델의 학습·버전 관리·API 제공·모니터링·복구를 연결한 MLOps 운영 흐름을 QA 관점에서 검증한다.
+각 파트의 결과 파일을 등록하고, 열의 의미를 지정해 같은 서버에서 조회하는 Streamlit 대시보드다.
 
-현재 단계는 데이터 확인과 구현·QA 기준 정리다. 모델 학습과 MLOps 기능 구현·운영 성능 검증은 아직 수행하지 않았다.
+이 브랜치는 대시보드의 설치·실행·데이터 등록·조회 기능을 관리한다.
 
-대시보드의 별도 진행 상태: 파트별 4개 메뉴와 파일 종류·열 연결 설정, 서버 저장을 지원하는 Streamlit 틀을 추가했다. 실행과 서버 배포 구성은 [대시보드 가이드](dashboard/README.md)를 참고한다. 외부 서버 배포와 다른 파트 서비스 연동은 아직 하지 않았다.
+## 메뉴
 
-팀원은 대시보드 가이드의 **공통 설치 → 실행 → ①~④ 본인 파트 → ⑤ 공용 통합** 순서로 읽는다. 공용 URL에서 등록·조회만 할 때는 Docker·WSL 설치가 필요 없다. 직접 실행하는 Windows 개발 환경은 계획서의 Docker Desktop(WSL2) 기준을 따른다.
+| 메뉴 | 등록하는 데이터 |
+| --- | --- |
+| 데이터·모델 | 학습·분할 데이터, 모델 실험 지표, 모델 변경 이력 |
+| API·송신 | 판정 결과, 정답 |
+| 자동화 | 알림 이력, DAG 실행 상태 |
+| 드리프트 | 분포 변화와 성능 관측 결과 |
 
-- [프로젝트 가이드](docs/PROJECT_GUIDE.md): 주제 요구사항, 전달받은 강사 의견, 범위, 분석·QA 기준
-- [MLOps 구현·검증 기준](docs/MLOPS_REQUIREMENTS.md): 사용자 제공 7개 구현 항목, 산출물, 완료 증거와 실패 시나리오
-- [데이터 확인](docs/DATA_REVIEW.md): 파일 구조, 라벨 단위, 전체 집계 및 해석 주의점
-- [진행 기록](docs/STATUS.md): 완료 사항과 다음 작업
-- [원본 검사 결과](reports/data_inventory.json): 재현 가능한 체크섬·전체 로그 집계
+## 이용 방법 선택
 
-원본은 각자 [Zenodo 지정 v8](https://zenodo.org/records/8196385)에서 `HDFS_v1.zip`, `BGL.zip`을 받는다. 다운로드한 ZIP을 기본 Downloads 폴더에 둔 뒤 아래 명령으로 검사한다. Python 표준 라이브러리만 사용하고 대용량 로그를 풀지 않는다.
+- **공용 화면에 자료를 올리거나 조회:** 실행 담당자가 전달한 URL을 연다. Docker·WSL 설치가 필요 없다.
+- **내 Windows PC에서 직접 실행:** [가상화 환경 설치](docs/INSTALLATION.md)를 따라 WSL2 기반 Docker Desktop을 준비한다.
+- **파일 등록:** [대시보드 사용 설명서](dashboard/README.md)의 공통 절차와 본인 메뉴를 확인한다.
+- **공용 실행·유지 관리:** [운영 설명서](docs/OPERATIONS.md)를 확인한다.
+- **열과 값 확인:** [데이터 형식 안내](docs/DATA_FORMATS.md)를 확인한다.
+
+## 설치 완료 후 빠른 실행
+
+저장소 루트에서 PowerShell로 실행한다.
 
 ```powershell
-python scripts/inspect_data.py
-# 다운로드 위치가 다를 때
-python scripts/inspect_data.py --source-dir 'D:/datasets'
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
+docker compose -f compose.dashboard.yml up --build -d
+docker compose -f compose.dashboard.yml ps
 ```
 
-원본 및 임시 PDF 렌더는 Git에서 제외한다. 출처와 논문을 결과물에 표기하며, 데이터 복사본 배포 시 원문의 라이선스 고지를 보존한다.
+기본 접속 주소는 `http://localhost:8501`이다. 현재 접속 포트가 사용 중이면 `.env`의 `DASHBOARD_PORT`를 변경한다.
+
+## 저장과 기능 범위
+
+원본 파일과 이름·종류·열 연결 설정은 서버에 저장된다. Docker 실행에서는 영구 볼륨을 사용한다. 각자 다른 PC에서 실행하면 자료도 서로 다른 저장소에 쌓인다. 공동 자료는 같은 공용 URL에 등록한다.
+
+현재 CSV/JSON 등록·검증·조회와 일부 기본 그래프를 제공한다. 다른 서비스의 자동 수집, 파일 간 자동 조인, 모델 변경, DAG 실행, 알림 발송, 사용자별 권한은 제공하지 않는다. 등록한 데이터의 상태를 보여주며 외부 서비스의 현재 상태를 직접 확인하지 않는다.
+
+## 폴더
+
+```text
+dashboard/                 화면, 데이터 종류, 파싱·저장 코드
+dashboard/examples/        등록 형식 확인용 가상 CSV
+docs/                      설치·데이터 형식·운영 설명서
+tests/                     저장·검증 테스트
+compose.dashboard.yml      대시보드 실행 구성
+.env.example               공유 가능한 설정 예시
+```
+
+개발 환경 저장 테스트:
+
+```powershell
+python -m unittest discover -s tests -p test_dashboard_storage.py -v
+```

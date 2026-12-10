@@ -124,12 +124,11 @@ def render_dataset(metadata, records):
         if metrics:
             st.bar_chart(frame.set_index('model_name')[metrics])
     elif kind == 'drift':
-        st.caption('데이터 드리프트 열 비율 · 기획 기준 0.25 (팀 환경에서 재검증 필요)')
+        st.caption('선택한 파일의 데이터 드리프트 열 비율')
         if frame['day'].duplicated().any():
             st.info('같은 일차의 검사 기록이 여러 개 있어 표로 표시합니다.')
         else:
             values = frame.set_index('day')[['drift_share']].copy()
-            values['기획 기준'] = 0.25
             st.line_chart(values)
     elif kind == 'dag_runs':
         st.caption('파일에 담긴 실행 상태입니다. Airflow의 현재 상태를 직접 조회하지 않습니다.')
