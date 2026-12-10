@@ -9,8 +9,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-os.environ.setdefault("MLFLOW_DISABLE_AGENT_HINT", "1")
-
 # ---------------------------------------------------------------------------
 # 경로 — 저장소 루트 기준. Airflow 컨테이너에서는 PROJECT_DIR=/opt/project
 # ---------------------------------------------------------------------------
@@ -40,7 +38,6 @@ SEQ_COLUMN = "seq"                  # 원본 행 번호 = 시간 순서
 LABEL_COLUMN = "label"              # 0 = 정상, 1 = 이상
 DAY_COLUMN = "day"
 FEATURES: list[str] = [f"E{i}" for i in range(1, 30)]   # E1 ~ E29, 모델 입력 순서
-FEATURE_COLUMNS = FEATURES          # 이전 이름 (호환용)
 FORBIDDEN_FEATURES = {RAW_TYPE_COLUMN, RAW_LABEL_COLUMN, RAW_ID_COLUMN,
                       ID_COLUMN, SEQ_COLUMN, LABEL_COLUMN, DAY_COLUMN, "anomaly_type"}
 

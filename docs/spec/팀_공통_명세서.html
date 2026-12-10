@@ -301,7 +301,7 @@
   <h3>6-2. ① → ②·④ <span class="tag ok">① 반영</span></h3>
   <table>
     <tr><th style="width:250px">이름</th><th>규칙</th></tr>
-    <tr><td><code>training.features.FEATURES</code></td><td><code>["E1", ..., "E29"]</code> — 모델 입력 순서. ②의 <code>api/features.py</code>가 이 이름으로 import 예정 (① 제공, 이전 이름 <code>FEATURE_COLUMNS</code>도 유지)</td></tr>
+    <tr><td><code>training.features.FEATURES</code></td><td><code>["E1", ..., "E29"]</code> — 모델 입력 순서. ②의 <code>api/features.py</code>가 이 이름으로 import 예정 (① 제공)</td></tr>
     <tr><td><code>training.features.to_xy(df)</code></td><td><code>(X: E1~E29 int64 DataFrame, y: label int64)</code></td></tr>
     <tr><td><code>training.features.assert_no_leakage(cols)</code></td><td>금지 열이 있으면 <code>ValueError</code></td></tr>
     <tr><td><code>training.registry.load_champion()</code></td><td><code>(model, model_version: str, threshold: float)</code>, champion 없으면 <code>LookupError</code> (④ 개념 드리프트용. ②는 자체 로더 사용)</td></tr>
@@ -508,7 +508,7 @@ CREATE TABLE IF NOT EXISTS drift (             -- ④ 씀 → ③·⑤  (열은 
     <tr><td>1</td><td>① 함수 반환값 <span class="tag ok">① 반영</span></td><td>①은 dict 반환, ③은 버전 문자열·"promote"/"reject" 기대. <code>reject(ver)</code> 인자 수 불일치</td><td>6-1 계약대로 ① 수정</td><td>①③</td></tr>
     <tr><td>2</td><td>MLflow 지표 이름 <span class="tag ok">① 반영</span></td><td>① <code>valid_f1</code>, ③·⑤는 <code>f1</code></td><td>접두사 없는 이름으로 ① 수정</td><td>①③⑤</td></tr>
     <tr><td>3</td><td>①의 폴더 구조 <span class="tag ok">① 반영</span></td><td>① 로컬은 <code>part1_data_model/common/config.py</code></td><td>루트 <code>training/</code>, <code>data_prep/</code>, 설정은 <code>training/config.py</code></td><td>①③</td></tr>
-    <tr><td>4</td><td>특징 목록 이름 <span class="tag ok">① 반영</span></td><td>② <code>FEATURES</code>, ① <code>FEATURE_COLUMNS</code></td><td>①이 <code>FEATURES</code> 제공</td><td>①②</td></tr>
+    <tr><td>4</td><td>특징 목록 이름 <span class="tag ok">① 반영</span></td><td>①② 모두 <code>FEATURES</code></td><td>①이 <code>FEATURES</code> 제공</td><td>①②</td></tr>
     <tr><td>5</td><td>scikit-learn <span class="tag ok">① 반영</span></td><td>①② 1.9.1</td><td>1.9.1 통일, ① 재학습</td><td>①②④</td></tr>
     <tr><td>6</td><td>pandas</td><td>①⑤ 2.3.3 / ② 미고정</td><td>2.3.3 통일</td><td>전원</td></tr>
     <tr><td>7</td><td>DB 경로 변수</td><td>② <code>DB_PATH</code>, ③ <code>OPS_DB</code></td><td>하나로 통일(예: <code>OPS_DB</code>), 그 전엔 둘 다 설정</td><td>②③⑤</td></tr>

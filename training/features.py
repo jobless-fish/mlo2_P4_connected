@@ -11,7 +11,6 @@ import pandas as pd
 from training import config as C
 
 FEATURES: list[str] = C.FEATURES
-FEATURE_COLUMNS = FEATURES          # 이전 이름 (호환용)
 
 
 def assert_no_leakage(columns: Iterable[str]) -> None:
