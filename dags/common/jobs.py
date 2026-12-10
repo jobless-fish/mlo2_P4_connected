@@ -12,12 +12,16 @@ Airflow 가 Day 1~2 에 안 뜨면 같은 일을 순수 Python 으로 돌린다 
     python dags/common/jobs.py drift [--day drift]
     python dags/common/jobs.py train [--model-type random_forest]
     python dags/common/jobs.py bad-model     # 시연 6단계: 나쁜 모델 강제 투입 + /reload
+    python dags/common/jobs.py cleanup       # 24시간 운영: 오래된 판정·정답·Airflow 로그 정리
+    python dags/common/jobs.py export        # 24시간 운영: 운영 요약을 Cloudflare D1 에 올리기
 """
 from __future__ import annotations
 
 import importlib
 import logging
 import os
+import shutil
+import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -29,8 +33,8 @@ if __package__ in (None, ""):  # 파일을 직접 실행할 때
 from common import api, checks  # noqa: E402
 from common import settings as cfg  # noqa: E402
 from common.notify import notify  # noqa: E402
-from common.opsdb import (Bucket, buckets, day_activity, drift_checked_days, drift_row, iso,  # noqa: E402
-                          latest_version, opened, parse_ts, utcnow)
+from common.opsdb import (Bucket, buckets, day_activity, drift_checked_at, drift_row, iso,  # noqa: E402
+                          latest_version, opened, parse_ts, prune_before, rows_after, utcnow)
 
 log = logging.getLogger("hdfs.jobs")
 
@@ -216,8 +220,11 @@ def pick_day(conf: dict | None = None, now: datetime | None = None) -> dict | No
             raise FileNotFoundError(f"검사할 파일이 없습니다: {path}")
         return {"day": day, "path": str(path)}
     with opened(s.ops_db) as con:
-        found = checks.next_drift_day(day_activity(con, s.noday_as, s.noday_min), drift_checked_days(con),
-                                      s.data_dir, now or utcnow(), s.drift_quiet)
+        def fresh(day: str, at) -> bool:   # 24시간 재생: 잰 뒤에 그 일차가 다시 충분히 들어왔는가
+            return rows_after(con, day, at, s.recheck_min, s.noday_as)
+
+        found = checks.next_drift_day(day_activity(con, s.noday_as, s.noday_min), drift_checked_at(con),
+                                      s.data_dir, now or utcnow(), s.drift_quiet, fresh)
     return None if found is None else {"day": found[0], "path": str(found[1])}
 
 
@@ -244,9 +251,71 @@ def drift_once(conf: dict | None = None, now: datetime | None = None) -> dict | 
         return None
     result = run_drift(target)
     if result["detected"]:
-        notify_drift(result, tag=f"검사 {result['day']} {iso(utcnow())}")
-        result["train"] = train_flow(tag=f"재학습 {result['day']}")
+        # 24시간 재생에서는 같은 일차가 바퀴마다 다시 감지된다: 검사 시각을 꼬리표에 넣어 바퀴마다 따로 알린다
+        stamp = iso(now or utcnow())
+        notify_drift(result, tag=f"검사 {result['day']} {stamp}")
+        result["train"] = train_flow(tag=f"재학습 {result['day']} {stamp}")
     return result
+
+
+# ── cleanup_dag · export_dag (24시간 운영) ──────────────────────
+
+def prune_ops_db(now: datetime | None = None) -> dict:
+    """predictions·labels 를 KEEP_DAYS 일만 남긴다. alerts·drift 는 작아서 그대로 둔다."""
+    s = cfg.S
+    if s.keep_days <= 0:
+        return {"skipped": "KEEP_DAYS=0 (지우지 않음)"}
+    cutoff = (now or utcnow()) - timedelta(days=s.keep_days)
+    with opened(s.ops_db) as con:
+        out = {table: prune_before(con, table, cutoff) for table in ("predictions", "labels")}
+    log.info("운영 DB 정리 (%s 이전): %s", iso(cutoff), out)
+    return {"before": iso(cutoff), "deleted": out}
+
+
+def prune_airflow_logs(now: datetime | None = None) -> dict:
+    """Airflow 작업 로그 파일을 AIRFLOW_LOG_KEEP_DAYS 일만 남긴다 (1분마다 도는 감시가 하루 수천 개를 만든다)."""
+    s = cfg.S
+    root = s.airflow_log_dir
+    if s.log_keep_days <= 0 or not root.is_dir():
+        return {"skipped": "로그 폴더 없음" if s.log_keep_days > 0 else "AIRFLOW_LOG_KEEP_DAYS=0"}
+    cutoff = ((now or utcnow()) - timedelta(days=s.log_keep_days)).timestamp()
+    files = 0
+    for path in sorted(root.rglob("*"), reverse=True):   # 깊은 것부터: 파일을 지운 뒤 빈 폴더도 지운다
+        try:
+            if path.is_file() and path.stat().st_mtime < cutoff:
+                path.unlink()
+                files += 1
+            elif path.is_dir() and path != root and not any(path.iterdir()):
+                path.rmdir()
+        except OSError as error:   # 다른 작업이 쓰는 중인 파일 등은 다음 날 다시
+            log.info("로그 정리 건너뜀 %s: %s", path, error)
+    return {"deleted_files": files}
+
+
+def airflow_db_clean(now: datetime | None = None) -> dict:
+    """Airflow 메타DB 의 옛 실행 기록을 지운다 (airflow db clean). Airflow 밖에서는 건너뛴다."""
+    s = cfg.S
+    exe = shutil.which("airflow")
+    if not s.airflow_db_clean or s.log_keep_days <= 0 or exe is None:
+        return {"skipped": "airflow 명령 없음" if exe is None else "꺼짐"}
+    cutoff = (now or utcnow()) - timedelta(days=s.log_keep_days)
+    cmd = [exe, "db", "clean", "--clean-before-timestamp", iso(cutoff), "--skip-archive", "--yes"]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+    if r.returncode != 0:
+        raise RuntimeError(f"airflow db clean 실패 ({r.returncode}): {(r.stderr or r.stdout)[-300:]}")
+    return {"before": iso(cutoff), "ok": True}
+
+
+def cleanup(now: datetime | None = None) -> dict:
+    """cleanup_dag 와 같은 일 (Airflow 없이 돌릴 때)."""
+    return {"ops_db": prune_ops_db(now), "airflow_logs": prune_airflow_logs(now), "airflow_db": airflow_db_clean(now)}
+
+
+def export_d1(now: datetime | None = None) -> dict:
+    """운영 요약을 Cloudflare D1 에 올린다 (d1.py). 설정이 없으면 건너뛴다."""
+    from common import d1
+
+    return d1.export(now=now)
 
 
 # ── Airflow 없이 돌리기 ─────────────────────────────────────────
@@ -301,6 +370,8 @@ def main(argv: list[str] | None = None) -> int:
     t = sub.add_parser("train", help="학습 → 게이트 → 승격/거부")
     t.add_argument("--model-type", default="random_forest")
     sub.add_parser("bad-model", help="시연용 나쁜 모델 강제 투입 + /reload")
+    sub.add_parser("cleanup", help="24시간 운영: 오래된 판정·정답·Airflow 로그 정리")
+    sub.add_parser("export", help="24시간 운영: 운영 요약을 Cloudflare D1 에 올리기")
     sub.add_parser("loop", help="순수 Python 스케줄러 (Airflow 대신)")
     a = p.parse_args(argv)
     if a.cmd == "monitor":
@@ -311,6 +382,10 @@ def main(argv: list[str] | None = None) -> int:
         out = train_flow(a.model_type)
     elif a.cmd == "bad-model":
         out = bad_model()
+    elif a.cmd == "cleanup":
+        out = cleanup()
+    elif a.cmd == "export":
+        out = export_d1()
     else:
         loop()
         return 0

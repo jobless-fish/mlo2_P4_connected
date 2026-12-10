@@ -2,6 +2,7 @@
 
 Airflow DAG 3개로 운영을 자동화한다. 5분마다 판정 결과를 점검해 알림을 보내고, 작업이 실패하면 재시도한 뒤 알리고,
 경보가 폭증하면 이전 모델로 되돌린다. 재학습은 버튼이나 드리프트 신호로 시작된다. (기획서 5장, WBS 3.1~3.7)
+24시간 운영(`ALWAYS_ON=1`, 아래 7절)에서는 정리·D1 요약 DAG 2개와 재생 스크립트가 더해진다.
 
 ## 파일
 
@@ -10,6 +11,10 @@ Airflow DAG 3개로 운영을 자동화한다. 5분마다 판정 결과를 점�
 | `dags/monitor_dag.py` | 5분마다: API 상태 확인 → 집계 → 알림 → 경보 급증 시 롤백 |
 | `dags/train_dag.py` | 수동·트리거: 학습 → 게이트 → 승격/거부 → API 다시 로드 → 결과 알림 |
 | `dags/drift_dag.py` | ④와 함께: 드리프트 검사 → 감지되면 알림 + train_dag 실행 |
+| `dags/cleanup_dag.py` | 24시간: 매일 오래된 판정·정답(7일)·Airflow 로그와 실행 기록(3일) 정리 |
+| `dags/export_dag.py` | 24시간(선택): 10분마다 운영 요약을 Cloudflare D1 에 올림 |
+| `dags/common/replay.py` | 24시간: 지금 시각의 재생 칸(1~10일차·변형 배치)을 골라 ② 송신기로 보냄 (k3s CronJob 이 매시 실행) |
+| `dags/common/d1.py` | D1 HTTP API 로 요약 4표(ops_hourly·ops_alerts·ops_drift·ops_status) 올리기 |
 | `dags/common/notify.py` | `send_slack()` `send_email()` `log_alert()` `on_failure()` · 시험 명령 |
 | `dags/common/settings.py` | 기준값·시연 모드 한곳 (모두 `.env` 로 바꿀 수 있음) |
 | `dags/common/jobs.py` | DAG 태스크의 실제 일. Airflow 없이도 실행 (`loop` 은 순수 Python 스케줄러) |
@@ -138,7 +143,7 @@ python -m unittest discover -s tests -p "test_automation*.py" -v
 ```
 
 - `test_automation.py`: Airflow 없이 판단·알림·롤백·드리프트·재학습·내보내기 (가짜 API·Slack·SMTP·①·④).
-- `test_automation_airflow.py`: Airflow 2.10.5 가 깔려 있으면 DAG 3개를 `dag.test()` 로 실제로 돌린다 (없으면 건너뜀).
+- `test_automation_airflow.py`: Airflow 2.10.5 가 깔려 있으면 DAG 5개를 `dag.test()` 로 실제로 돌린다 (없으면 건너뜀).
   - 설치: `pip install "apache-airflow==2.10.5" --constraint https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.11.txt`
 
 ### ② 실제 코드와 연동 점검 (12.10, WBS 3.6 미리 보기)
@@ -155,3 +160,49 @@ python -m unittest discover -s tests -p "test_automation*.py" -v
 - `predictions.ts`(시간대 없는 UTC)·`model_version`·`/reload`·`/health` 503 모두 ③ 과 맞았다.
 - mlflow 3.18.1·scikit-learn 1.9.1·pandas 를 Airflow 2.10.5(Python 3.11)에 넣어도 Airflow 핵심 패키지(SQLAlchemy 1.4 등)는 그대로이고, 위 시험 42개가 그대로 통과했다.
 - ①④ 의 실제 코드가 나오면 같은 순서로 다시 확인한다 (WBS 3.6, 12.18).
+
+## 7. 24시간 운영 (k3s + compose + D1)
+
+발표 뒤에도 파이프라인이 계속 돌아가게 하는 구성이다. 데이터는 많지 않게(1시간에 648건), 대신 시연의 모든 장면이 하루에 두 번 자연스럽게 일어난다.
+
+| 어디서 | 무엇이 | 왜 거기서 |
+|---|---|---|
+| k3s (서버 한 대) | ② API · MLflow · ⑤ 대시보드 (Deployment + NodePort 30800·30500·30851), 재생 CronJob(매시 정각), ops.db 표 만들기 Job | 늘 떠 있어야 하는 서비스: 죽으면 다시 띄우고, 매시 재생은 쿠버의 CronJob 이 맡는다 |
+| docker compose (같은 서버) | ③ Airflow + PostgreSQL + MailHog/Mailpit (`compose.airflow.yml`) | Airflow 공식 배포 방식 그대로. `API_URL=http://host.docker.internal:30800` 로 k3s 서비스에 붙는다 |
+| Cloudflare D1 (선택) | 시간별 요약·알림·드리프트 결과·지금 상태 | 서버가 꺼져도 남는 작은 바깥 사본. 허브는 이것만 읽어도 운영 현황을 보여 줄 수 있다 |
+| 뷰엉이 허브 | 운영 대시보드 탭 (지금처럼 터널) | 보는 곳. 팀원은 허브 로그인만 하면 된다 |
+
+저장소는 서버의 한 폴더(예: `/srv/hdfs-ops`)에 두고 `db/ data/ reports/ mlruns/` 를 k3s(hostPath)와 compose(붙이기)가 같이 쓴다.
+
+### 재생 (dags/common/replay.py)
+
+1시간이 한 칸이다. 칸 번호 = 지금 시각 ÷ 1시간, 칸마다 `REPLAY_ITEMS`(기본 `1-10,drift`)를 차례로 돈다 → 11시간에 한 바퀴, 하루 두 바퀴 남짓.
+
+- 한 칸에 초당 0.2건 × 3600초 × 0.9 = **648건**을 ② 송신기(`streamer/send.py --rate 0.2`)로 보낸다. 정답은 60초 뒤 (`--label-delay 60`).
+- 일차 칸은 `day_XX.csv` 에서 바퀴마다 다른 648줄을 잘라 `--day N` 으로, 변형 배치 칸은 `day_drift.csv` 를 `--file` 로(day 없음) 보낸다.
+  같은 블록은 약 32바퀴(2주) 뒤에야 다시 나오고, 그 전에 7일 보관 정리로 지워진다.
+- 지금 칸·다음 3칸·다음 변형 배치 시각을 `reports/replay/state.json` 에 쓴다 (⑤ 대시보드·D1 이 읽는다).
+
+```bash
+python dags/common/replay.py --plan      # 보내지 않고 지금 칸만 보기
+python dags/common/replay.py             # 지금 칸 보내기 (k3s CronJob 이 매시 정각에 이것을 실행)
+```
+
+### 하루에 일어나는 일
+
+| 장면 | 언제 | 무엇을 보면 되나 |
+|---|---|---|
+| 준실시간 감시 | 1분마다 | 판정 12건/분은 알림 기준(이상 10건)에 못 미쳐 조용하다. 이상이 많은 일차에서만 알림 (같은 알림은 30분에 한 번) |
+| 드리프트 → 재학습 | 변형 배치 칸이 끝나고 5~15분 뒤 (하루 2번, 모델 버전이 하루 2개씩 는다) | `[드리프트]` → train_dag → `[승격]` 또는 `[거부]`. 같은 일차도 새 판정이 100건 쌓이면 다시 잰다 |
+| 나쁜 모델 → 롤백 | 사람이 `python dags/common/jobs.py bad-model` 할 때 | 다음 1~2분 감시에서 `[롤백] … champion vN → vM` |
+| 정리 | 매일 03:30 (한국) | cleanup_dag: 판정·정답 7일, Airflow 로그·실행 기록 3일 |
+| D1 요약 | 10분마다 (설정했을 때) | export_dag: ops_hourly·ops_alerts·ops_drift·ops_status |
+
+### D1 설정 (선택)
+
+1. Cloudflare 대시보드에서 D1 데이터베이스를 하나 만들고(이름 예: `hdfs-ops`) ID 를 적어 둔다.
+2. API 토큰을 만든다: 권한은 **Account → D1 → Edit** 하나만.
+3. 서버의 `.env` 에 `CF_ACCOUNT_ID`·`D1_DATABASE_ID`·`CF_API_TOKEN` 을 넣고 `docker compose -f compose.airflow.yml up -d` 로 다시 띄운다.
+   표는 첫 실행 때 만들어진다. 토큰은 `.env` 에만 두고 깃·채팅·로그에 남기지 않는다 (③ 코드도 오류 문구에서 토큰을 가린다).
+4. 손으로 한 번 올려 보기: `docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project/dags/common/jobs.py export`
+

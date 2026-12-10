@@ -7,7 +7,11 @@
 #   docker compose -f compose.airflow.yml up -d                # Airflow UI localhost:8080, 메일함 localhost:8025
 #
 # 저장소 폴더를 컨테이너의 /opt/project 로 붙인다: dags/ data/ db/ training/ monitoring/ reports/ mlruns/
-# 설정은 .env 에서 읽는다 (dags/automation.env.example 참고). 비밀(Slack 웹훅)은 .env 에만 둔다.
+# 설정은 .env 에서 읽는다 (dags/automation.env.example 참고). 비밀(Slack 웹훅·CF_API_TOKEN)은 .env 에만 둔다.
+#
+# 24시간 운영 서버 (k3s 한 대 + 이 compose): ②API·MLflow·⑤대시보드·재생은 k3s, Airflow 만 여기서 돈다.
+#   .env 에 ALWAYS_ON=1, API_URL=http://host.docker.internal:30800, MLFLOW_TRACKING_URI=http://host.docker.internal:30500
+#   ARM 서버(오라클 무료 등)는 MAILHOG_IMAGE=axllent/mailpit:v1.21 (MailHog 는 amd64 이미지만 있다)
 
 x-airflow-common:
   &airflow-common
@@ -46,6 +50,19 @@ x-airflow-common:
     DRIFT_SHARE_THRESHOLD: ${DRIFT_SHARE_THRESHOLD:-}
     NODAY_AS: ${NODAY_AS:-}
     NODAY_MIN_ROWS: ${NODAY_MIN_ROWS:-}
+    MONITOR_EVERY_SEC: ${MONITOR_EVERY_SEC:-}
+    ALERT_COOLDOWN_SEC: ${ALERT_COOLDOWN_SEC:-}
+    DRIFT_EVERY_SEC: ${DRIFT_EVERY_SEC:-}
+    # 24시간 운영 (ALWAYS_ON=1): 1분 감시 · 매일 정리(cleanup_dag) · D1 요약(export_dag)
+    ALWAYS_ON: ${ALWAYS_ON:-0}
+    KEEP_DAYS: ${KEEP_DAYS:-}
+    AIRFLOW_LOG_KEEP_DAYS: ${AIRFLOW_LOG_KEEP_DAYS:-}
+    AIRFLOW_DB_CLEAN: ${AIRFLOW_DB_CLEAN:-}
+    DRIFT_RECHECK_MIN_ROWS: ${DRIFT_RECHECK_MIN_ROWS:-}
+    CF_ACCOUNT_ID: ${CF_ACCOUNT_ID:-}
+    D1_DATABASE_ID: ${D1_DATABASE_ID:-}
+    CF_API_TOKEN: ${CF_API_TOKEN:-}
+    D1_EXPORT_EVERY_SEC: ${D1_EXPORT_EVERY_SEC:-}
     # 팀 공통 명세서 12장: 전원 1 (MLflow 3.18 안내 로그 끄기)
     MLFLOW_DISABLE_AGENT_HINT: '1'
     # 운영 DB 는 컨테이너 안에서 항상 /opt/project/db/ops.db (아래 ./db 붙임).
@@ -136,7 +153,7 @@ services:
       - .:/sources
 
   mailhog:
-    image: mailhog/mailhog:v1.0.1
+    image: ${MAILHOG_IMAGE:-mailhog/mailhog:v1.0.1}   # ARM: axllent/mailpit:v1.21 (같은 1025·8025)
     ports:
       - "${MAILHOG_BIND_ADDRESS:-127.0.0.1}:${MAILHOG_PORT:-8025}:8025"
     restart: always

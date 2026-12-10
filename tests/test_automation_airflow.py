@@ -1,4 +1,4 @@
-"""③ DAG 3개를 실제 Airflow 로 한 번씩 돌려 보는 시험 (dag.test). Airflow 가 없으면 건너뛴다.
+"""③ DAG 5개를 실제 Airflow 로 한 번씩 돌려 보는 시험 (dag.test). Airflow 가 없으면 건너뛴다.
 
     pip install "apache-airflow==2.10.5" --constraint \
       https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.11.txt
@@ -44,7 +44,8 @@ class AirflowDagTests(unittest.TestCase):
         from common import settings as cfg
 
         cls.w = World(demo=False)
-        os.environ.update({"TASK_RETRIES": "1", "TASK_RETRY_DELAY_SEC": "1", "TASK_RETRY_MAX_DELAY_SEC": "1"})
+        os.environ.update({"TASK_RETRIES": "1", "TASK_RETRY_DELAY_SEC": "1", "TASK_RETRY_MAX_DELAY_SEC": "1",
+                           "AIRFLOW_DB_CLEAN": "0", "AIRFLOW_LOG_DIR": str(cls.w.dir / "airflow-logs")})
         cfg.reload()
         logging.getLogger("airflow").setLevel(logging.WARNING)
         from airflow.models import DagBag
@@ -57,7 +58,8 @@ class AirflowDagTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.w.close()
-        for k in ("TASK_RETRIES", "TASK_RETRY_DELAY_SEC", "TASK_RETRY_MAX_DELAY_SEC"):
+        for k in ("TASK_RETRIES", "TASK_RETRY_DELAY_SEC", "TASK_RETRY_MAX_DELAY_SEC", "AIRFLOW_DB_CLEAN",
+                  "AIRFLOW_LOG_DIR"):
             os.environ.pop(k, None)
 
     def setUp(self):
@@ -69,9 +71,11 @@ class AirflowDagTests(unittest.TestCase):
     def states(self, dr) -> dict:
         return {ti.task_id: ti.state for ti in dr.get_task_instances()}
 
-    def test_three_dags_load_without_errors(self):
+    def test_five_dags_load_without_errors(self):
         self.assertEqual(self.bag.import_errors, {})
-        self.assertEqual(sorted(self.bag.dag_ids), ["drift_dag", "monitor_dag", "train_dag"])
+        self.assertEqual(sorted(self.bag.dag_ids), ["cleanup_dag", "drift_dag", "export_dag", "monitor_dag", "train_dag"])
+        for dag_id in ("cleanup_dag", "export_dag"):   # 24시간 운영(ALWAYS_ON=1)·D1 설정이 없으면 손 실행만
+            self.assertEqual(type(self.bag.get_dag(dag_id).timetable).__name__, "NullTimetable", dag_id)
         monitor = self.bag.get_dag("monitor_dag")
         self.assertEqual(monitor.timetable.summary, "*/5 * * * *")
         self.assertFalse(monitor.catchup)
@@ -149,6 +153,24 @@ class AirflowDagTests(unittest.TestCase):
         dr = self.bag.get_dag("drift_dag").test()
         st = self.states(dr)
         self.assertEqual((st["pick_day"], st["run_drift"], st["trigger_train"]), ("success", "skipped", "skipped"), st)
+
+    def test_cleanup_dag_prunes_old_rows(self):
+        import pendulum
+
+        t0 = pendulum.datetime(*T0_ARGS, tz="UTC").add(days=20)
+        self.w.add_predictions(t0 - timedelta(days=10), 30, 0, "3", ts_format="naive")
+        self.w.add_predictions(t0 - timedelta(days=1), 5, 0, "3", ts_format="naive")
+        dr = self.bag.get_dag("cleanup_dag").test(execution_date=t0)
+        st = self.states(dr)
+        self.assertEqual(set(st.values()), {"success"}, st)
+        out = dr.get_task_instance("prune_ops_db").xcom_pull(task_ids="prune_ops_db")
+        self.assertEqual(out["deleted"]["predictions"], 30)
+        self.assertIn("skipped", dr.get_task_instance("airflow_db_clean").xcom_pull(task_ids="airflow_db_clean"))
+
+    def test_export_dag_without_d1_skips(self):
+        dr = self.bag.get_dag("export_dag").test()
+        self.assertEqual(self.states(dr), {"export_d1": "success"})
+        self.assertIn("skipped", dr.get_task_instance("export_d1").xcom_pull(task_ids="export_d1"))
 
 
 if __name__ == "__main__":

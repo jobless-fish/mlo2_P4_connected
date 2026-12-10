@@ -70,8 +70,21 @@ def make_bad_model():
 
 FAKE_DRIFT = '''
 import json, os, sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+def _stamp(con):
+    # ④ 처럼 UTC 'YYYY-MM-DD HH:MM:SS'. 시험 데이터는 미래 시각(12-17)이라, 실제처럼 "판정이 다 들어온 뒤에 잰" 시각으로 맞춘다
+    now = datetime.now(timezone.utc)
+    row = con.execute("SELECT ts FROM predictions ORDER BY rowid DESC LIMIT 1").fetchone()
+    try:
+        last = datetime.fromisoformat(str(row[0]).replace("Z", "+00:00")) if row else None
+    except ValueError:
+        last = None
+    if last is not None:
+        last = last if last.tzinfo else last.replace(tzinfo=timezone.utc)
+        now = max(now, last + timedelta(seconds=1))
+    return now.strftime("%Y-%m-%d %H:%M:%S")
 
 def run_drift(day, current_path):
     d = json.loads(Path(os.environ["FAKE_STATE"]).read_text())
@@ -80,12 +93,36 @@ def run_drift(day, current_path):
     detected = share >= 0.25
     con = sqlite3.connect(os.environ["OPS_DB"])
     con.execute("INSERT INTO drift (ts, day, drift_share, detected, report_path) VALUES (?,?,?,?,?)",
-                (datetime.now(timezone.utc).isoformat(timespec="seconds"), str(day), share, int(detected),
-                 f"reports/drift_{day}.html"))
+                (_stamp(con), str(day), share, int(detected), f"reports/drift_{day}.html"))
     con.commit(); con.close()
     d.setdefault("log", []).append(["drift", str(day)])
     Path(os.environ["FAKE_STATE"]).write_text(json.dumps(d))
     return detected
+'''
+
+FAKE_SENDER = '''
+# 가짜 ② streamer/send.py: 받은 인자·환경·보낼 파일 내용을 send_log.json 에 적는다 (API 는 부르지 않는다)
+import argparse, csv, json, os, sys
+from pathlib import Path
+
+ap = argparse.ArgumentParser()
+src = ap.add_mutually_exclusive_group(required=True)
+src.add_argument("--day", type=int)
+src.add_argument("--file")
+ap.add_argument("--data-dir", default="data")
+ap.add_argument("--rate", type=float, default=10.0)
+ap.add_argument("--api", default="http://localhost:8000")
+ap.add_argument("--label-delay", type=float, default=30.0)
+a = ap.parse_args()
+path = Path(a.file) if a.file else Path(a.data_dir) / f"day_{a.day:02d}.csv"
+with path.open(newline="", encoding="utf-8") as f:
+    rows = list(csv.DictReader(f))
+log = Path(os.environ["FAKE_SEND_LOG"])
+calls = json.loads(log.read_text()) if log.exists() else []
+calls.append({"argv": sys.argv[1:], "ops_db": os.environ.get("OPS_DB"), "db_path": os.environ.get("DB_PATH"),
+              "cwd": os.getcwd(), "file": path.name, "blocks": [r["block_id"] for r in rows]})
+log.write_text(json.dumps(calls))
+sys.exit(int(os.environ.get("FAKE_SEND_EXIT", "0")))
 '''
 
 SCHEMA = """
@@ -225,6 +262,65 @@ class FakeApi(_Server):
         super().__init__(H)
 
 
+class FakeD1(_Server):
+    """Cloudflare D1 HTTP API 흉내: POST /client/v4/accounts/{acc}/d1/database/{db}/query 의 SQL 을 sqlite3 로 실행.
+    받은 요청(경로·Authorization·본문)을 모두 남긴다. echo_token=True 면 오류 응답에 토큰을 일부러 되돌려 준다."""
+
+    def __init__(self, account: str = "acc123", database: str = "db456", token: str = "tok-SECRET-789"):
+        self.account, self.database, self.token = account, database, token
+        self.con = sqlite3.connect(":memory:", check_same_thread=False)
+        self.con.row_factory = sqlite3.Row
+        self.lock = threading.Lock()
+        self.calls: list[dict] = []
+        self.fail: tuple[int, str] | None = None
+        d1 = self
+
+        class H(BaseHTTPRequestHandler):
+            def _json(self, code, body):
+                raw = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_POST(self):
+                raw = self.rfile.read(int(self.headers["Content-Length"])).decode("utf-8")
+                d1.calls.append({"path": self.path, "auth": self.headers.get("Authorization"), "body": raw})
+                if self.path != f"/client/v4/accounts/{d1.account}/d1/database/{d1.database}/query":
+                    return self._json(404, {"success": False, "errors": [{"code": 7404, "message": "not found"}]})
+                if self.headers.get("Authorization") != f"Bearer {d1.token}" or d1.fail:
+                    code, msg = d1.fail or (401, "Authentication error")
+                    return self._json(code, {"success": False, "errors": [{"code": 10000, "message": msg}]})
+                body = json.loads(raw)
+                try:
+                    with d1.lock:
+                        cur = d1.con.execute(body["sql"], body.get("params") or [])
+                        rows = [dict(r) for r in cur.fetchall()] if cur.description else []
+                        d1.con.commit()
+                except sqlite3.Error as error:
+                    return self._json(400, {"success": False, "errors": [{"code": 7500, "message": str(error)}]})
+                self._json(200, {"success": True, "errors": [], "messages": [],
+                                 "result": [{"results": rows, "success": True, "meta": {"changes": cur.rowcount}}]})
+
+            def log_message(self, *a):
+                pass
+
+        super().__init__(H)
+
+    @property
+    def base(self) -> str:
+        return f"{self.url}/client/v4"
+
+    def env(self) -> dict:
+        return {"CF_ACCOUNT_ID": self.account, "D1_DATABASE_ID": self.database, "CF_API_TOKEN": self.token,
+                "CF_API_BASE": self.base}
+
+    def rows(self, sql: str, *params) -> list[dict]:
+        with self.lock:
+            return [dict(r) for r in self.con.execute(sql, params)]
+
+
 class World:
     """임시 프로젝트 폴더 + 가짜 서버 전부. env 를 바꾸고 settings 를 다시 읽는다."""
 
@@ -300,9 +396,22 @@ class World:
         con.close()
         return rows
 
-    def write_day_file(self, day: str):
+    def write_day_file(self, day: str, rows: int = 1):
         from common.checks import day_file  # noqa: import 경로는 시험 파일이 맞춘다
-        day_file(self.dir / "data", day).write_text("block_id,seq,E1,label\nb1,1,0,0\n")
+        body = "".join(f"b{day}_{i},{i},0,0\n" for i in range(rows))
+        day_file(self.dir / "data", day).write_text("block_id,seq,E1,label\n" + body)
+
+    def add_sender(self) -> Path:
+        """가짜 ② 송신기(streamer/send.py). 부른 기록은 send_log.json."""
+        (self.dir / "streamer").mkdir(exist_ok=True)
+        (self.dir / "streamer" / "send.py").write_text(FAKE_SENDER)
+        self.send_log = self.dir / "send_log.json"
+        self._old.setdefault("FAKE_SEND_LOG", os.environ.get("FAKE_SEND_LOG"))
+        os.environ["FAKE_SEND_LOG"] = str(self.send_log)
+        return self.send_log
+
+    def sent(self) -> list[dict]:
+        return json.loads(self.send_log.read_text()) if self.send_log.exists() else []
 
     def close(self):
         for k, v in self._old.items():

@@ -117,15 +117,21 @@ def day_label(day: str) -> str:
     return f"{int(day)}일차" if str(day).isdigit() else f"day_{day}"
 
 
-def next_drift_day(activity: list[tuple[str, datetime | None]], checked: set[str], data_dir: Path,
-                   now: datetime, quiet: timedelta) -> tuple[str, Path] | None:
+def next_drift_day(activity: list[tuple[str, datetime | None]], checked, data_dir: Path,
+                   now: datetime, quiet: timedelta, fresh=None) -> tuple[str, Path] | None:
     """송신이 끝난(마지막 판정 뒤 quiet 만큼 조용한) 일차 중 아직 드리프트를 재지 않은 가장 이른 것.
 
     "일차를 마칠 때" 검사한다 (기획서 5-5). 파일이 없는 일차는 건너뛴다.
+    checked 가 {일차: 마지막으로 잰 시각} 이면, 잰 뒤에 그 일차가 다시 들어온 경우(24시간 재생의 다음 바퀴)
+    fresh(일차, 잰 시각) 가 참일 때(새 판정이 충분할 때) 다시 잰다. 집합이면 한 번 잰 일차는 다시 재지 않는다.
     """
     for day, last_ts in activity:
-        if day in checked or last_ts is None or now - last_ts < quiet:
+        if last_ts is None or now - last_ts < quiet:
             continue
+        if day in checked:
+            at = checked.get(day) if isinstance(checked, dict) else None
+            if at is None or last_ts <= at or fresh is None or not fresh(day, at):
+                continue
         path = day_file(data_dir, day)
         if path.exists():
             return day, path

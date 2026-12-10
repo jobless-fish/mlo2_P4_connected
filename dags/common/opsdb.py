@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+PRUNE_COLUMNS = {"predictions": "ts", "labels": "arrived_ts"}   # 24시간 운영에서 오래된 것을 지우는 표(큰 것만)
+
 TRUE_WORDS = {"1", "true", "t", "yes", "y", "anomaly", "fail"}
 FALSE_WORDS = {"0", "false", "f", "no", "n", "normal", "success"}
 
@@ -210,6 +212,59 @@ def drift_checked_days(con: sqlite3.Connection) -> set[str]:
     if not has_table(con, "drift"):
         return set()
     return {str(r[0]) for r in con.execute("SELECT DISTINCT day FROM drift WHERE day IS NOT NULL")}
+
+
+def drift_checked_at(con: sqlite3.Connection) -> dict[str, datetime | None]:
+    """일차 → 마지막으로 드리프트를 잰 시각. 24시간 운영에서 같은 일차가 다음 바퀴에 다시 들어오면 다시 재려고."""
+    if not has_table(con, "drift"):
+        return {}
+    out: dict[str, datetime | None] = {}
+    for r in con.execute("SELECT day, ts FROM drift WHERE day IS NOT NULL"):
+        day, ts = str(r[0]), parse_ts(r[1])
+        old = out.get(day)
+        out[day] = ts if old is None or (ts is not None and ts > old) else old
+    return out
+
+
+def rows_after(con: sqlite3.Connection, day: str, since: datetime | None, need: int, noday_as: str = "") -> bool:
+    """그 일차의 판정이 since 뒤에 need 건 이상 새로 들어왔는가 (뒤에서 need 번째 판정의 시각으로 본다)."""
+    if since is None or not has_table(con, "predictions"):
+        return False
+    if noday_as and day == noday_as:
+        cond, args = "(day IS NULL OR day = '' OR CAST(day AS TEXT) = ?)", (day,)
+    else:
+        cond, args = "CAST(day AS TEXT) = ?", (str(day),)
+    row = con.execute(f"SELECT ts FROM predictions WHERE {cond} ORDER BY rowid DESC LIMIT 1 OFFSET ?",
+                      (*args, max(need, 1) - 1)).fetchone()
+    ts = parse_ts(row[0]) if row else None
+    return ts is not None and ts > since
+
+
+def prune_before(con: sqlite3.Connection, table: str, cutoff: datetime, chunk: int = 5000) -> int:
+    """cutoff 보다 오래된 줄을 앞에서부터 지운다 (24시간 운영의 보관 기간). 지운 줄 수.
+
+    표는 넣은 순서가 시간 순서라 앞에서부터 읽다가 처음으로 새 줄(또는 시각을 못 읽는 줄)을 만나면 멈춘다.
+    시각 형식이 섞여 있어도(② 'YYYY-MM-DD HH:MM:SS', ISO) 파이썬에서 읽어 비교한다. 다른 서비스가 오래 기다리지 않게 조금씩 지운다.
+    """
+    col = PRUNE_COLUMNS[table]               # 정해진 표만 (이름을 밖에서 받지 않는다)
+    if not has_table(con, table):
+        return 0
+    deleted = 0
+    while True:
+        rows = con.execute(f"SELECT rowid, {col} FROM {table} ORDER BY rowid LIMIT ?", (chunk,)).fetchall()
+        last_old = None
+        stopped = False
+        for r in rows:
+            ts = parse_ts(r[1])
+            if ts is None or ts >= cutoff:
+                stopped = True
+                break
+            last_old = r[0]
+        if last_old is not None:
+            deleted += con.execute(f"DELETE FROM {table} WHERE rowid <= ?", (last_old,)).rowcount
+            con.commit()
+        if stopped or last_old is None or len(rows) < chunk:
+            return deleted
 
 
 def drift_row(con: sqlite3.Connection, day: str) -> dict | None:
