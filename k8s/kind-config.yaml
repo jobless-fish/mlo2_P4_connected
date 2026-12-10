@@ -1,0 +1,17 @@
+# kind(쿠버네티스 연습용 클러스터) 설정: 노드 1대.
+# 노드가 1대라 SQLite(ops.db) 파일을 compose 와 같이 쓸 수 있다.
+#
+# [고칠 곳] hostPath 를 내 PC 의 저장소/db 절대 경로로 바꾼다.
+#   WSL2 에서 실행 권장. 예) /home/junbeom/mlo2_P4_connected/db
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: hdfs
+nodes:
+  - role: control-plane
+    extraMounts:
+      - hostPath: /CHANGE/ME/mlo2_P4_connected/db   # 저장소의 db 폴더 (compose 의 ./db 와 같은 곳)
+        containerPath: /data/db
+    extraPortMappings:
+      - containerPort: 30001     # k8s/api.yaml 의 nodePort
+        hostPort: 8001           # 내 PC 에서 http://localhost:8001 (compose API 8000, Airflow 8080 과 안 겹침)
+        listenAddress: 127.0.0.1

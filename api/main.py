@@ -13,6 +13,7 @@ Swagger 문서: http://localhost:8000/docs
 """
 
 import logging
+import socket
 import time
 from contextlib import asynccontextmanager
 
@@ -28,6 +29,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 log = logging.getLogger("api")
 
 state = ModelState()
+HOSTNAME = socket.gethostname()  # 쿠버네티스에서는 파드 이름. 어느 파드가 응답했는지 X-Served-By 로 보여 준다
 
 
 @asynccontextmanager
@@ -51,10 +53,12 @@ app = FastAPI(
 
 @app.middleware("http")
 async def add_process_time(request, call_next):
-    """응답시간 측정 (요구사항 R3 완료 증거). 응답 헤더 X-Process-Time-ms로 돌려준다."""
+    """응답시간 측정 (요구사항 R3 완료 증거). 응답 헤더 X-Process-Time-ms로 돌려준다.
+    X-Served-By 에는 응답한 서버(쿠버네티스에서는 파드) 이름을 넣는다."""
     start = time.perf_counter()
     response = await call_next(request)
     response.headers["X-Process-Time-ms"] = f"{(time.perf_counter() - start) * 1000:.2f}"
+    response.headers["X-Served-By"] = HOSTNAME
     return response
 
 

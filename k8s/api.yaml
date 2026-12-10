@@ -1,0 +1,77 @@
+# ② API 를 쿠버네티스에 올리는 시연용 설정 (MLflow·Airflow·대시보드는 compose 그대로).
+#   적용: kubectl apply -f k8s/api.yaml
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hdfs-api-config
+data:
+  # kind 노드를 compose 네트워크에 붙이면 compose 의 mlflow 를 이 이름으로 부를 수 있다 (README 3단계).
+  # ⑤ compose 의 MLFLOW_SERVER_ALLOWED_HOSTS 가 mlflow:5000 을 허용하므로 이 주소를 쓴다.
+  MLFLOW_TRACKING_URI: "http://mlflow:5000"
+  MODEL_NAME: "hdfs-anomaly"
+  MODEL_ALIAS: "champion"
+  OPS_DB: "/app/db/ops.db"
+  MLFLOW_DISABLE_AGENT_HINT: "1"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hdfs-api
+  labels: {app: hdfs-api}
+spec:
+  replicas: 2                      # 파드 2개: 하나를 지워도 나머지가 요청을 받는다
+  selector:
+    matchLabels: {app: hdfs-api}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0            # 새 버전 배포 중에도 항상 2개가 받는다
+      maxSurge: 1
+  template:
+    metadata:
+      labels: {app: hdfs-api}
+    spec:
+      containers:
+        - name: api
+          image: hdfs-api:local    # docker build 후 kind load docker-image 로 넣는다 (README 2단계)
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef: {name: hdfs-api-config}
+          # 준비됨: /health 가 200 (모델 로드 완료)일 때만 요청을 보낸다. 모델이 없으면 503 → 요청 안 받음.
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 3
+          # 살아 있음: 프로세스가 응답하는지만 본다. /health 로 하면 MLflow 가 잠깐 끊겨도 파드를 죽이므로 쓰지 않는다.
+          livenessProbe:
+            httpGet: {path: /openapi.json, port: 8000}
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - name: ops-db
+              mountPath: /app/db
+      volumes:
+        - name: ops-db
+          hostPath:
+            path: /data/db           # kind-config.yaml extraMounts 의 containerPath
+            type: Directory
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hdfs-api
+spec:
+  type: NodePort
+  selector: {app: hdfs-api}
+  ports:
+    - port: 8000
+      targetPort: 8000
+      nodePort: 30001              # kind-config.yaml 의 containerPort
