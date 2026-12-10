@@ -7,8 +7,10 @@
 - 표 정의는 기획서 2-4와 같다. 표 생성 스크립트 담당은 ⑤지만, API가 먼저 떠도 되도록
   IF NOT EXISTS로 같은 정의를 만든다.
 
-환경 변수
-  DB_PATH  기본 db/ops.db
+환경 변수 (팀 공통 명세서 12장, 16-7)
+  OPS_DB   ③과 같은 이름. 있으면 이것을 쓴다
+  DB_PATH  예전 이름. OPS_DB가 없을 때만 쓴다
+  둘 다 없으면 db/ops.db
 """
 
 import os
@@ -38,7 +40,7 @@ CREATE INDEX IF NOT EXISTS idx_labels_block ON labels(block_id);
 
 
 def db_path() -> str:
-    return os.getenv("DB_PATH", "db/ops.db")
+    return os.getenv("OPS_DB") or os.getenv("DB_PATH") or "db/ops.db"
 
 
 def now_utc() -> str:

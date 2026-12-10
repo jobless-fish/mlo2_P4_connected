@@ -1,9 +1,11 @@
-# ② API 컨테이너용. 버전은 Day 1 공통 약속에서 팀 requirements.txt와 맞춘다.
-# (아래는 이 코드를 검증한 버전)
+# ② API 컨테이너용. 팀 공통 명세서 14장 버전과 맞춘다.
+# scikit-learn은 ①(모델을 저장하는 쪽)과 반드시 같아야 skops 모델을 불러올 수 있다 (명세서 16-5).
 fastapi==0.166.0
 uvicorn[standard]==0.54.0
 pydantic==2.13.5
 mlflow==3.18.1
 scikit-learn==1.9.1
-pandas
-joblib
+pandas==2.3.3
+numpy==2.4.6       # 2.5부터는 Python 3.12 이상 (①과 같은 값)
+joblib==1.5.2
+requests==2.32.5

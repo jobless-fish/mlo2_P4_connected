@@ -7,7 +7,8 @@ RUN pip install --no-cache-dir -r /app/api/requirements.txt
 
 COPY api/ /app/api/
 
-ENV DB_PATH=/app/db/ops.db \
+ENV OPS_DB=/app/db/ops.db \
+    MLFLOW_DISABLE_AGENT_HINT=1 \
     MODEL_NAME=hdfs-anomaly \
     MODEL_ALIAS=champion
 EXPOSE 8000

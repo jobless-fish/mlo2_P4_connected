@@ -3,11 +3,14 @@
 champion 모델로 HDFS 블록을 판정하는 FastAPI 서버와, 일차 파일을 한 건씩 보내는 송신기다.
 기준 문서: 파트별 상세기획서 4장, 수정안 #4·#5·#7.
 
-## 상태 (2026-12-10)
+## 상태 (2026-12-10, 팀 공통 명세서 v1.0 반영)
 
 | 항목 | 상태 | 근거 |
 | --- | --- | --- |
-| 엔드포인트 5개 (`/health`, `/predict`, `/predict/batch`, `/model`, `/reload`) | 구현·로컬 검증 | `tests/test_api.py` 12개 통과 |
+| 엔드포인트 5개 (`/health`, `/predict`, `/predict/batch`, `/model`, `/reload`) | 구현·로컬 검증 | `tests/` 16개 통과. ①의 `part1-model@7872902` `training/` 를 함께 두면 특징 목록 비교까지 17개 통과 |
+| 명세서 버전으로 재시험 | 로컬 검증 | Python 3.11.15 · pandas 2.3.3 · numpy 2.4.6 · scikit-learn 1.9.1 · MLflow 3.18.1에서 테스트와 MLflow→API→송신 2,000건 재확인 |
+| DB 경로 변수 (명세서 16-7) | 반영 | `OPS_DB`를 먼저 읽고, 없으면 `DB_PATH` |
+| 특징 목록 계약 (명세서 6-2) | 시험 추가 | `tests/test_features_contract.py`가 명세서 목록, 금지 열, ①의 `FEATURES`와 비교 |
 | MLflow champion 로드, 기준값 태그 읽기 | 구현·로컬 검증 | MLflow 3.18.1 서버에 임시 모델 등록 후 API가 버전 1을 로드 |
 | 무중단 교체 `/reload` | 구현·로컬 검증 | champion을 버전 2(기준값 0.0)로 바꾼 뒤 `/reload` → 버전 1→2, 모든 블록 이상 판정 |
 | 송신기 (속도, 재시도 1·2·4초, 정답 분리) | 구현·로컬 검증 | 5일차 2,000건 전송, 실패 0, 이상 판정 96건(4.80%) = 실제 이상 96건 |
@@ -25,14 +28,15 @@ champion 모델로 HDFS 블록을 판정하는 FastAPI 서버와, 일차 파일�
 | `api/main.py` | 엔드포인트 5개, 시작 시 champion 로드(lifespan), 응답시간 헤더 |
 | `api/schemas.py` | 요청·응답 스키마. E1~E29를 필드로 둬서 다른 키·음수·정답(label)을 422로 거절. Swagger 예시는 실제 블록 2개 |
 | `api/model_loader.py` | `models:/hdfs-anomaly@champion`이 가리키는 버전 번호로 로드, `threshold` 태그 읽기, 다 불러온 뒤 교체 |
-| `api/db.py` | `db/ops.db`의 `predictions`, `labels` 표 (기획서 2-4와 같은 열). WAL + busy_timeout |
-| `api/features.py` | E1~E29 순서. ①의 `training/features.py`가 나오면 거기서 import하도록 바꾼다 |
+| `api/db.py` | `db/ops.db`의 `predictions`, `labels` 표 (명세서 8-1과 같은 열). WAL + busy_timeout. 경로는 `OPS_DB` → `DB_PATH` → `db/ops.db` 순 |
+| `api/features.py` | E1~E29 순서. API 이미지는 `api/`만 담으므로 여기에 두고, ①의 목록과 같은지는 시험으로 확인한다 |
 | `api/Dockerfile`, `api/requirements.txt` | API 이미지 |
 | `streamer/send.py` | 일차 파일 → `/predict` 1건씩, 정답은 `labels` 표에 따로 |
 | `streamer/export_csv.py` | `ops.db` → 대시보드 등록용 CSV (`predictions`, `labels`, 시각은 ISO UTC `Z`) |
 | `dev/make_dev_data.py` | [임시] ①의 split.py 전까지 쓸 분할 파일 (기획서 3-2와 같은 규칙) |
 | `dev/make_dummy_model.py` | [임시] ①의 모델 전까지 쓸 모델을 MLflow에 등록하고 champion 지정 |
-| `tests/test_api.py` | 단위 테스트 12개 (MLflow 없이 동작) |
+| `tests/test_api.py` | 단위 테스트 13개 (MLflow 없이 동작) |
+| `tests/test_features_contract.py` | 특징 목록 계약 시험 4개 |
 
 ## 로컬 실행 (Windows PowerShell, 저장소 루트)
 
@@ -88,7 +92,7 @@ $env:MLFLOW_TRACKING_URI="http://127.0.0.1:5000"
     build: { context: ., dockerfile: api/Dockerfile }
     environment:
       MLFLOW_TRACKING_URI: http://mlflow:5000
-      DB_PATH: /app/db/ops.db
+      OPS_DB: /app/db/ops.db
     volumes: ["./db:/app/db"]
     ports: ["8000:8000"]
     depends_on: [mlflow]

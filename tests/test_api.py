@@ -102,3 +102,13 @@ def test_no_model_returns_503(tmp_path, monkeypatch):
     with TestClient(api.main.app) as c:
         assert c.get("/health").status_code == 503
         assert c.post("/predict", json={"block_id": "b", "counts": {}}).status_code == 503
+
+
+def test_ops_db_env_wins(monkeypatch, tmp_path):
+    """명세서 16-7: ③과 같은 OPS_DB를 먼저 읽고, 없으면 DB_PATH."""
+    from api import db
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "old.db"))
+    monkeypatch.delenv("OPS_DB", raising=False)
+    assert db.db_path() == str(tmp_path / "old.db")
+    monkeypatch.setenv("OPS_DB", str(tmp_path / "ops.db"))
+    assert db.db_path() == str(tmp_path / "ops.db")
