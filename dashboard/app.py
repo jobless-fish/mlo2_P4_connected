@@ -11,7 +11,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dashboard.catalog import FIELD_LABELS, KINDS, PARTS
 from dashboard.storage import BOOLEAN, MAX_BYTES, Registry, normalize, parse_table, validate_mapping
-from dashboard.live import read_table, read_models, read_dag_runs
+from dashboard.live import read_table, read_models, read_dag_runs, read_replay_state
 from dashboard.views import render_models, render_table_charts, render_dag_chart, evaluation_files
 
 st.set_page_config(page_title='HDFS · 파트별 데이터 허브', page_icon='📊', layout='wide')
@@ -149,6 +149,9 @@ def render_live(part):
     if st.button('지금 새로 조회', key=f'refresh_{part}') and part == 'model':
         evaluation_files.clear()
     st.caption('조회 시각(UTC): ' + datetime.now(timezone.utc).isoformat(timespec='seconds'))
+    replay = read_replay_state()
+    if replay:
+        st.info(replay)
     if part == 'model':
         try:
             rows, truncated = read_models(os.getenv('MLFLOW_TRACKING_URI', 'http://localhost:5000'))
@@ -176,7 +179,9 @@ def render_live(part):
         st.subheader(table)
         try:
             total, rows = read_table(path, table)
-            st.caption(f'전체 {total:,}행 · 최근 삽입 순 최대 1,000행 표시')
+            retained = table in ('predictions', 'labels') and os.getenv('ALWAYS_ON') == '1'
+            scope = f"보관 중 {total:,}행 · 보관 정책 {os.getenv('KEEP_DAYS', '7')}일" if retained else f'전체 {total:,}행'
+            st.caption(scope + ' · 최근 삽입 순 최대 1,000행 표시')
             if rows:
                 render_table_charts(table, rows)
                 st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)

@@ -7,3 +7,8 @@ storage
 __pycache__
 *.zip
 *.npz
+db
+reports
+mlflow
+.ops
+*.pyc

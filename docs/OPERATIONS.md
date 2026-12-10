@@ -2,6 +2,8 @@
 
 통합 실행과 운영 DB·MLflow 조회 설정은 [통합 실행 README](INTEGRATION.md)를 따른다. 아래 Compose 명령은 대시보드 단독 실행용이다.
 
+서버 한 대에서 k3s와 Airflow Compose를 함께 사용하는 구성은 [24시간 운영 안내](OPERATIONS-24H.md)를 따른다.
+
 ## 1. 실행 환경 구분
 
 | 방식 | 접속 | 저장 위치 |

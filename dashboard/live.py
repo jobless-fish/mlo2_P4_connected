@@ -1,6 +1,8 @@
 """운영 서비스 읽기 전용 조회. 연결 오류를 빈 정상 상태로 바꾸지 않는다."""
 import base64
 import json
+import os
+import re
 import sqlite3
 import tempfile
 import urllib.request
@@ -118,7 +120,11 @@ def read_evaluation_artifacts(uri, run_id, client=None, max_bytes=20 * 1024 * 10
 def read_dag_runs(url, user, password, timeout=5):
     token = base64.b64encode(f'{user}:{password}'.encode()).decode()
     rows = []
-    for dag in ('monitor_dag', 'train_dag', 'drift_dag'):
+    dags = os.getenv('AIRFLOW_DAG_IDS', 'monitor_dag,train_dag,drift_dag,export_dag,cleanup_dag').split(',')
+    dags = list(dict.fromkeys(dag.strip() for dag in dags if dag.strip()))
+    if not dags or any(not re.fullmatch(r'[A-Za-z0-9_.-]+', dag) for dag in dags):
+        raise ValueError('AIRFLOW_DAG_IDS 형식 오류')
+    for dag in dags:
         request = urllib.request.Request(
             f'{url.rstrip("/")}/api/v1/dags/{dag}/dagRuns?limit=20&order_by=-execution_date',
             headers={'Authorization': f'Basic {token}', 'Accept': 'application/json'})
@@ -129,3 +135,32 @@ def read_dag_runs(url, user, password, timeout=5):
                          'run_id': run.get('dag_run_id'),
                          'ts': display_time(run.get('end_date') or run.get('start_date') or run.get('execution_date'))})
     return rows
+
+
+def read_replay_state(path=None):
+    """③의 원자적으로 저장한 재생 상태만 읽는다. 없는/손상된 상태는 표시하지 않는다."""
+    try:
+        value = json.loads(Path(path or os.getenv('REPLAY_STATE', '/app/reports/replay/state.json')).read_text(encoding='utf-8'))
+        if not isinstance(value, dict):
+            return None
+        required = ('label', 'status', 'slot_start', 'slot_end')
+        if any(not isinstance(value.get(key), str) or not value[key] for key in required):
+            return None
+        if type(value.get('rows')) is not int or value['rows'] < 0:
+            return None
+        stamps = [datetime.fromisoformat(value[key].replace('Z', '+00:00')) for key in ('slot_start', 'slot_end')]
+        if any(stamp.tzinfo is None for stamp in stamps):
+            return None
+        start, end = [stamp.astimezone(timezone.utc) for stamp in stamps]
+        if end <= start:
+            return None
+        state = {'sending': '보내는 중', 'done': '완료', 'failed': '실패'}.get(value['status'], '상태 미확인')
+        text = f"지금: {value['label']} {value['rows']:,}건 ({start:%m-%d %H:%M}~{end:%m-%d %H:%M} UTC, {state})"
+        if value.get('next_drift_at'):
+            drift = datetime.fromisoformat(value['next_drift_at'].replace('Z', '+00:00'))
+            if drift.tzinfo is None:
+                return None
+            text += f" · 다음 변형 배치 {drift.astimezone(timezone.utc):%m-%d %H:%M} UTC"
+        return text
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+        return None

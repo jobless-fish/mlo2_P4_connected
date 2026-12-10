@@ -69,7 +69,7 @@ class LiveTests(unittest.TestCase):
                                 'execution_date': '2026-12-10T03:00:00Z'}]}
         with patch('urllib.request.urlopen', side_effect=lambda *a, **k: BytesIO(json.dumps(payload).encode())):
             rows = read_dag_runs('http://airflow:8080', 'user', 'test')
-        self.assertEqual(len(rows), 3)
+        self.assertEqual(len(rows), 5)
         self.assertEqual(rows[0]['state'], 'failed')
         with patch('urllib.request.urlopen', side_effect=ConnectionError):
             with self.assertRaises(ConnectionError):
