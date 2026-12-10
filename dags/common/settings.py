@@ -1,0 +1,296 @@
+"""③ 자동화 설정 한곳 (WBS 3.4).
+
+값은 환경 변수(.env)로 바꿀 수 있고, 없으면 아래 기본값을 쓴다.
+DEMO_MODE=1 이면 시연용 짧은 주기를 쓴다.
+ALWAYS_ON=1 이면 24시간 운영 서버(k3s 한 대 + Airflow compose)용 값을 쓴다 (아래 "24시간 운영").
+
+    from common import settings as cfg
+    cfg.S.alert_rate      # 0.04
+
+기획서 5장 + WBS 수정안 기준 (평소)
+- 5분마다 점검 (*/5 * * * *, catchup=False). 집계 구간은 실행 구간에 고정한다 (멱등성).
+- 재시도 3회, 지수 백오프 30 → 60 → 120초. 재시도를 다 쓴 뒤에만 실패 알림.
+- 알림: 구간 이상 비율 ≥ 4% 그리고 이상 10건 이상 (WBS 3.4 수정안: 5% → 4%).
+- 롤백: 경보 비율 ≥ 15% 가 2주기 연속이면 champion 을 previous 로.
+- 기준값은 Day 4 에 실제 결과를 보고 조정한다 → 코드 대신 .env 만 고치면 된다.
+- ② 송신기는 --file 로 보낸 변형 배치(data/day_drift.csv)를 day 없이(NULL) 저장한다 (part2-api 1차 구현).
+  day 없는 판정이 NODAY_MIN_ROWS 건 이상 모이면 그 묶음을 NODAY_AS 일차("drift")로 보고 드리프트 검사한다.
+  Swagger 로 몇 건 시험한 판정은 이 수에 못 미쳐서 검사 대상이 되지 않는다.
+- 운영 DB 경로는 OPS_DB(③) → DB_PATH(②) → db/ops.db 순서로 찾는다 (팀 공통 명세서 12장·16장 #7).
+
+24시간 운영 (ALWAYS_ON=1, 팀 합의 12.10: k3s 한 대, 적은 데이터로 하루 종일 도는 시연)
+- 재생: k3s CronJob 이 매시 정각 dags/common/replay.py 를 부른다. 1시간 = 1칸, 칸마다 1~10일차와 변형 배치(drift)를
+  차례로 ② 송신기로 5초에 1건(REPLAY_RATE=0.2) 보낸다. 칸이 돌 때마다 일차 파일의 다음 조각을 보낸다.
+- 감시 1분마다: 정상 판정(이상 3~5%)은 1분 12건으로는 알림 기준(이상 10건)에 닿지 않고,
+  나쁜 모델(모든 블록 경보)은 2분 안에 롤백된다. 같은 알림은 30분에 한 번.
+- 같은 일차가 다음 바퀴에 다시 들어오면(새 판정 DRIFT_RECHECK_MIN_ROWS 건 이상) 드리프트를 다시 잰다.
+- 정리(cleanup_dag, 매일 03:30 KST): predictions·labels 는 KEEP_DAYS(7)일, Airflow 로그는 AIRFLOW_LOG_KEEP_DAYS(3)일.
+  alerts·drift 는 작아서 지우지 않는다.
+- D1 요약(export_dag, 10분마다): CF_ACCOUNT_ID·D1_DATABASE_ID·CF_API_TOKEN 이 있을 때만. 토큰은 비밀이라 .env 에만.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from datetime import timedelta, timezone
+from pathlib import Path
+
+# dags/common/settings.py → 저장소 루트
+_ROOT = Path(__file__).resolve().parents[2]
+
+ALERT_KINDS = ("anomaly", "pipeline", "rollback", "drift", "model")
+KST = timezone(timedelta(hours=9), "KST")  # 사람이 읽는 문구의 시각
+LOG_FORMAT = "%(asctime)s %(levelname)s %(message)s"  # 팀 공통 명세서 15장 (CLI 결과는 JSON 으로 print)
+
+
+def _flag(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _num(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return float(default)
+    try:
+        return float(raw)
+    except ValueError as error:
+        raise ValueError(f"환경 변수 {name} 는 숫자여야 합니다: {raw!r}") from error
+
+
+def _int(name: str, default: int) -> int:
+    return int(_num(name, default))
+
+
+def _text(name: str, default: str = "") -> str:
+    raw = os.getenv(name)
+    return default if raw is None or raw.strip() == "" else raw.strip()
+
+
+def _sec(name: str, default: int) -> timedelta:
+    return timedelta(seconds=_int(name, default))
+
+
+def _db_path(root: Path) -> Path:
+    """운영 DB 경로. ③ 은 OPS_DB, ② 는 DB_PATH 를 쓴다 (명세서 16장 #7 합의 전까지 둘 다 받는다).
+
+    OPS_DB 가 먼저, 없으면 DB_PATH, 둘 다 없으면 <저장소>/db/ops.db.
+    상대 경로(② 기본값 db/ops.db 등)는 작업 폴더가 아니라 저장소 루트 기준으로 푼다:
+    Airflow 는 /opt/airflow 에서 돌기 때문에 작업 폴더 기준이면 다른 파일을 열게 된다.
+    """
+    raw = _text("OPS_DB") or _text("DB_PATH")
+    if not raw:
+        return root / "db" / "ops.db"
+    path = Path(raw).expanduser()
+    return path if path.is_absolute() else root / path
+
+
+@dataclass(frozen=True)
+class Settings:
+    demo: bool
+    project_dir: Path
+    ops_db: Path
+    data_dir: Path
+    api_url: str
+    http_timeout: float
+    model_name: str
+    # 감시 (monitor_dag)
+    monitor_every: timedelta
+    alert_rate: float
+    alert_min: int
+    alert_cooldown: timedelta
+    # 재시도·실패 콜백
+    retries: int
+    retry_delay: timedelta
+    retry_max_delay: timedelta
+    # 자동 롤백
+    rollback_rate: float
+    rollback_cycles: int
+    # 드리프트 (drift_dag)
+    drift_every: timedelta | None
+    drift_quiet: timedelta
+    drift_threshold: float
+    noday_as: str        # day 없이 들어온 판정 묶음을 이 일차로 본다 ("" 이면 보지 않음)
+    noday_min: int       # 그 묶음이 이 건수 이상일 때만
+    # 알림 보낼 곳
+    slack_alerts: str
+    slack_pipeline: str
+    smtp_host: str
+    smtp_port: int
+    mail_from: str
+    mail_to: tuple[str, ...]
+    # 24시간 운영
+    always_on: bool = False
+    keep_days: int = 7              # predictions·labels 를 남기는 날 수 (0 이면 지우지 않음)
+    log_keep_days: int = 3          # Airflow 작업 로그를 남기는 날 수 (0 이면 지우지 않음)
+    airflow_log_dir: Path = Path("/opt/airflow/logs")
+    airflow_db_clean: bool = True   # cleanup_dag 가 'airflow db clean' 으로 Airflow 메타DB 의 옛 실행 기록도 지운다
+    recheck_min: int = 100          # 이미 잰 일차에 새 판정이 이만큼 쌓이면 드리프트를 다시 잰다
+    # Cloudflare D1 (운영 요약 바깥 사본)
+    d1_account: str = ""
+    d1_database: str = ""
+    d1_token: str = ""              # 비밀: 로그·요약·기록에 남기지 않는다
+    d1_api: str = "https://api.cloudflare.com/client/v4"
+    d1_every: timedelta = timedelta(minutes=10)
+    # 재생 (k3s CronJob → replay.py → ② 송신기)
+    replay_slot: timedelta = timedelta(hours=1)
+    replay_rate: float = 0.2
+    replay_fill: float = 0.9        # 칸 길이의 이만큼만 보낸다 (다음 칸 전에 끝나도록)
+    replay_items: tuple[str, ...] = tuple(str(i) for i in range(1, 11)) + ("drift",)
+    replay_label_delay: float = 60.0
+
+    @property
+    def d1_on(self) -> bool:
+        return bool(self.d1_account and self.d1_database and self.d1_token)
+
+    @property
+    def export_every(self) -> timedelta | None:
+        """export_dag 스케줄: D1 설정이 없으면 돌지 않는다(손 실행만)."""
+        return self.d1_every if self.d1_on else None
+
+    @property
+    def cleanup_schedule(self) -> str | None:
+        """cleanup_dag 스케줄: 24시간 운영일 때만 매일 03:30 KST(18:30 UTC). 아니면 손 실행만."""
+        return "30 18 * * *" if self.always_on else None
+
+    @property
+    def replay_rows(self) -> int:
+        """한 칸에 보낼 건수: 칸 길이 × 초당 건수 × fill."""
+        return max(1, int(self.replay_slot.total_seconds() * self.replay_rate * self.replay_fill))
+
+    @property
+    def schedule(self):
+        """monitor_dag 스케줄: 분 단위로 나누어떨어지면 cron(*/5 * * * *), 아니면 간격."""
+        sec = int(self.monitor_every.total_seconds())
+        if sec % 60 == 0 and 60 % (sec // 60) == 0:
+            return f"*/{sec // 60} * * * *" if sec > 60 else "* * * * *"
+        return self.monitor_every
+
+    def summary(self) -> str:
+        """비밀(웹훅 주소)은 빼고 한 줄로."""
+        sec = lambda t: int(t.total_seconds())  # noqa: E731
+        mode = "시연" if self.demo else "24시간" if self.always_on else "평소"
+        return (f"모드={mode} · 감시 {sec(self.monitor_every)}초마다"
+                f" · 알림 {self.alert_rate * 100:g}% 이상·이상 {self.alert_min}건 이상"
+                f" · 재시도 {self.retries}회 {sec(self.retry_delay)}초부터(최대 {sec(self.retry_max_delay)}초)"
+                f" · 롤백 {self.rollback_cycles}주기 연속 {self.rollback_rate * 100:g}% 이상"
+                f" · API {self.api_url} · DB {self.ops_db}"
+                f" · Slack #alerts {'켜짐' if self.slack_alerts else '꺼짐'}"
+                f" · Slack #pipeline {'켜짐' if self.slack_pipeline else '꺼짐'}"
+                f" · 메일 {f'{self.smtp_host}:{self.smtp_port}' if self.smtp_host else '꺼짐'}"
+                f" · D1 {'켜짐' if self.d1_on else '꺼짐'}"
+                + (f" · 보관 {self.keep_days}일" if self.always_on else ""))
+
+
+def replay_items(text: str) -> tuple[str, ...]:
+    """"1-10,drift" → ("1", …, "10", "drift"). 숫자 범위와 이름을 쉼표로 섞어 쓴다."""
+    out: list[str] = []
+    for part in (x.strip() for x in text.split(",")):
+        if not part:
+            continue
+        a, sep, b = part.partition("-")
+        if sep and a.strip().isdigit() and b.strip().isdigit():
+            lo, hi = int(a), int(b)
+            if lo > hi:
+                raise ValueError(f"REPLAY_ITEMS 범위가 거꾸로입니다: {part!r}")
+            out.extend(str(i) for i in range(lo, hi + 1))
+        elif part.isdigit() or part.replace("_", "").isalnum():
+            out.append(str(int(part)) if part.isdigit() else part)
+        else:
+            raise ValueError(f"REPLAY_ITEMS 는 1-10,drift 처럼 씁니다: {part!r}")
+    if not out:
+        raise ValueError("REPLAY_ITEMS 가 비었습니다")
+    return tuple(out)
+
+
+def load() -> Settings:
+    demo = _flag("DEMO_MODE")
+    always = _flag("ALWAYS_ON")
+    root = Path(_text("PROJECT_DIR") or _ROOT)
+    if demo:
+        # 30초 주기, 재시도 10초 뒤 1번, 쿨다운 3분.
+        #   API 를 멈추면 1분 안에 실패 알림 1건 (WBS 3.4): 다음 주기까지 ≤30초 + 대기 5초×2 + 10초
+        #   나쁜 모델을 넣으면 2주기(약 1분) 안에 롤백 (WBS 3.5)
+        d = dict(every=30, cooldown=180, retries=1, retry_delay=10, retry_max=10, drift_every=60, quiet=20)
+    elif always:
+        # 24시간: 1분마다 감시(적은 데이터로도 나쁜 모델은 2분 안에 롤백), 같은 알림은 30분에 한 번,
+        #   재시도는 짧게 2번 (다음 감시가 1분 뒤라 오래 기다리지 않는다)
+        d = dict(every=60, cooldown=1800, retries=2, retry_delay=15, retry_max=30, drift_every=600, quiet=300)
+    else:
+        d = dict(every=300, cooldown=0, retries=3, retry_delay=30, retry_max=120, drift_every=600, quiet=300)
+    drift_every = _int("DRIFT_EVERY_SEC", d["drift_every"])
+    shared_hook = _text("SLACK_WEBHOOK_URL")  # 채널을 나누지 않을 때 하나만 넣어도 된다
+    s = Settings(
+        demo=demo,
+        project_dir=root,
+        ops_db=_db_path(root),
+        data_dir=Path(_text("DATA_DIR") or root / "data"),
+        api_url=_text("API_URL", "http://api:8000").rstrip("/"),
+        http_timeout=_num("HTTP_TIMEOUT_SEC", 5),
+        model_name=_text("MODEL_NAME", "hdfs-anomaly"),
+        monitor_every=_sec("MONITOR_EVERY_SEC", d["every"]),
+        alert_rate=_num("ALERT_RATE", 0.04),
+        alert_min=_int("ALERT_MIN_ANOMALIES", 10),
+        alert_cooldown=_sec("ALERT_COOLDOWN_SEC", d["cooldown"]),
+        retries=_int("TASK_RETRIES", d["retries"]),
+        retry_delay=_sec("TASK_RETRY_DELAY_SEC", d["retry_delay"]),
+        retry_max_delay=_sec("TASK_RETRY_MAX_DELAY_SEC", d["retry_max"]),
+        rollback_rate=_num("ROLLBACK_RATE", 0.15),
+        rollback_cycles=_int("ROLLBACK_CYCLES", 2),
+        drift_every=timedelta(seconds=drift_every) if drift_every > 0 else None,
+        drift_quiet=_sec("DRIFT_QUIET_SEC", d["quiet"]),
+        drift_threshold=_num("DRIFT_SHARE_THRESHOLD", 0.25),
+        noday_as="" if _text("NODAY_AS", "drift").lower() in ("off", "none", "-") else _text("NODAY_AS", "drift"),
+        noday_min=_int("NODAY_MIN_ROWS", 100),
+        slack_alerts=_text("SLACK_WEBHOOK_ALERTS") or shared_hook,
+        slack_pipeline=_text("SLACK_WEBHOOK_PIPELINE") or shared_hook,
+        smtp_host=_text("SMTP_HOST", "mailhog"),
+        smtp_port=_int("SMTP_PORT", 1025),
+        mail_from=_text("ALERT_EMAIL_FROM", "airflow@hdfs-ops.local"),
+        mail_to=tuple(x.strip() for x in _text("ALERT_EMAIL_TO", "team@hdfs-ops.local").split(",") if x.strip()),
+        always_on=always,
+        keep_days=_int("KEEP_DAYS", 7),
+        log_keep_days=_int("AIRFLOW_LOG_KEEP_DAYS", 3),
+        airflow_log_dir=Path(_text("AIRFLOW_LOG_DIR", "/opt/airflow/logs")),
+        airflow_db_clean=_flag("AIRFLOW_DB_CLEAN", True),
+        recheck_min=_int("DRIFT_RECHECK_MIN_ROWS", _int("NODAY_MIN_ROWS", 100)),
+        d1_account=_text("CF_ACCOUNT_ID"),
+        d1_database=_text("D1_DATABASE_ID"),
+        d1_token=_text("CF_API_TOKEN"),
+        d1_api=_text("CF_API_BASE", "https://api.cloudflare.com/client/v4").rstrip("/"),
+        d1_every=_sec("D1_EXPORT_EVERY_SEC", 600),
+        replay_slot=_sec("REPLAY_SLOT_SEC", 3600),
+        replay_rate=_num("REPLAY_RATE", 0.2),
+        replay_fill=_num("REPLAY_FILL", 0.9),
+        replay_items=replay_items(_text("REPLAY_ITEMS", "1-10,drift")),
+        replay_label_delay=_num("REPLAY_LABEL_DELAY_SEC", 60),
+    )
+    for name, value in (("ALERT_RATE", s.alert_rate), ("ROLLBACK_RATE", s.rollback_rate),
+                        ("DRIFT_SHARE_THRESHOLD", s.drift_threshold)):
+        if not 0 < value <= 1:
+            raise ValueError(f"{name} 는 0 보다 크고 1 이하인 비율이어야 합니다 (4% → 0.04): {value}")
+    if s.rollback_rate <= s.alert_rate:
+        raise ValueError("ROLLBACK_RATE 는 ALERT_RATE 보다 커야 합니다 (롤백은 알림보다 훨씬 나쁜 경우)")
+    if s.monitor_every.total_seconds() < 30:
+        raise ValueError("MONITOR_EVERY_SEC 는 30초 이상이어야 합니다")
+    if s.rollback_cycles < 1 or s.retries < 0 or s.alert_min < 1 or s.noday_min < 1:
+        raise ValueError("ROLLBACK_CYCLES·ALERT_MIN_ANOMALIES·NODAY_MIN_ROWS 는 1 이상, TASK_RETRIES 는 0 이상이어야 합니다")
+    if s.keep_days < 0 or s.log_keep_days < 0 or s.recheck_min < 1:
+        raise ValueError("KEEP_DAYS·AIRFLOW_LOG_KEEP_DAYS 는 0 이상, DRIFT_RECHECK_MIN_ROWS 는 1 이상이어야 합니다")
+    if not (s.replay_rate > 0 and 0 < s.replay_fill <= 1 and s.replay_slot.total_seconds() >= 60):
+        raise ValueError("REPLAY_RATE 는 0 보다 크고, REPLAY_FILL 은 0~1, REPLAY_SLOT_SEC 는 60 이상이어야 합니다")
+    if s.d1_every.total_seconds() < 60:
+        raise ValueError("D1_EXPORT_EVERY_SEC 는 60 이상이어야 합니다")
+    return s
+
+
+S = load()
+
+
+def reload() -> Settings:
+    """환경 변수를 다시 읽는다 (테스트·명령줄에서 사용). 다른 모듈은 settings.S 를 그때그때 읽는다."""
+    global S
+    S = load()
+    return S

@@ -1,0 +1,206 @@
+"""알림 한곳 (WBS 3.2, 기획서 5-1·5-6): Slack 웹훅 · MailHog 메일 · ops.db `alerts` 기록 · 실패 콜백.
+
+    from common.notify import notify
+    notify("anomaly", "[이상] 최근 5분 2,000건 중 112건(5.6%) · 모델 v3 · 예: blk_…", tag="구간 14:00~14:05")
+
+종류별 보낼 곳 (기획서 5-6)
+    anomaly  이상 감지      Slack #alerts + 메일
+    pipeline 파이프라인 실패 Slack #pipeline + 메일
+    rollback 롤백          Slack #alerts + #pipeline + 메일
+    model    승격·거부      Slack #pipeline
+    drift    드리프트       Slack #alerts
+
+중복 알림 방지
+- tag: 같은 종류에 같은 tag(실행·구간)가 이미 alerts 에 있으면 다시 보내지 않는다 → "같은 DAG 실행·같은 종류 알림은 1번만".
+- cooldown: 같은 종류·같은 제목(첫 " · " 앞)이 쿨다운 안에 있으면 건너뛴다. 시연 모드 기본 3분 (API 를 멈춘 동안 30초마다 알림이 쌓이지 않게).
+보내기에 실패해도 기록은 남기고, 실제로 간 곳을 sent_to 에 적는다 (아무 데도 못 가면 "-").
+Slack 웹훅 주소는 비밀이라 로그·기록에 남기지 않는다.
+
+시험 (WBS 3.2 완료 기준 "테스트 메시지가 두 곳에 도착"):
+    python dags/common/notify.py --test
+"""
+from __future__ import annotations
+
+import json
+import logging
+import smtplib
+import sqlite3
+import sys
+import urllib.request
+from datetime import datetime, timedelta
+from email.message import EmailMessage
+from pathlib import Path
+
+if __package__ in (None, ""):  # 파일을 직접 실행할 때
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from common import settings as cfg  # noqa: E402
+from common.opsdb import connect, ensure_alerts, iso, utcnow  # noqa: E402
+
+log = logging.getLogger("hdfs.notify")
+SEP = " · "
+ROUTES = {
+    "anomaly": ("alerts", "email"),
+    "pipeline": ("pipeline", "email"),
+    "rollback": ("alerts", "pipeline", "email"),
+    "model": ("pipeline",),
+    "drift": ("alerts",),
+}
+
+
+def send_slack(text: str, channel: str = "alerts", s: cfg.Settings | None = None) -> bool:
+    """Slack Incoming Webhook 으로 보낸다. channel 은 alerts 또는 pipeline (웹훅이 채널마다 하나)."""
+    s = s or cfg.S
+    url = s.slack_alerts if channel == "alerts" else s.slack_pipeline
+    if not url:
+        return False
+    body = json.dumps({"text": text}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST",
+                                 headers={"Content-Type": "application/json; charset=utf-8"})
+    try:
+        with urllib.request.urlopen(req, timeout=s.http_timeout) as res:
+            if 200 <= res.status < 300:
+                return True
+            log.warning("Slack #%s 전송 실패: 응답 %s", channel, res.status)
+    except Exception as error:  # 오류 문구에 웹훅 주소가 섞일 수 있어 종류만 남긴다
+        log.warning("Slack #%s 전송 실패: %s", channel, type(error).__name__)
+    return False
+
+
+def send_email(subject: str, text: str, s: cfg.Settings | None = None) -> bool:
+    """SMTP 로 보낸다. 시연·개발에서는 MailHog(1025)가 받고 localhost:8025 에서 본다."""
+    s = s or cfg.S
+    if not s.smtp_host or not s.mail_to:
+        return False
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = s.mail_from
+    msg["To"] = ", ".join(s.mail_to)
+    msg.set_content(text)
+    try:
+        with smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=s.http_timeout) as smtp:
+            smtp.send_message(msg)
+        return True
+    except Exception as error:
+        log.warning("메일 전송 실패 (%s:%s): %s", s.smtp_host, s.smtp_port, error)
+        return False
+
+
+def log_alert(con: sqlite3.Connection, kind: str, message: str, sent_to: str, ts: datetime | None = None) -> None:
+    """alerts 표에 한 줄 (⑤ 대시보드가 읽는다)."""
+    ensure_alerts(con)
+    with con:
+        con.execute("INSERT INTO alerts (ts, kind, message, sent_to) VALUES (?,?,?,?)",
+                    (iso(ts or utcnow()), kind, message, sent_to))
+
+
+def already_sent(con: sqlite3.Connection, kind: str, tag: str) -> bool:
+    return con.execute("SELECT 1 FROM alerts WHERE kind=? AND instr(message, ?) > 0 LIMIT 1",
+                       (kind, tag)).fetchone() is not None
+
+
+def in_cooldown(con: sqlite3.Connection, kind: str, key: str, cooldown: timedelta,
+                now: datetime | None = None) -> bool:
+    if cooldown.total_seconds() <= 0:
+        return False
+    since = iso((now or utcnow()) - cooldown)
+    return con.execute("SELECT 1 FROM alerts WHERE kind=? AND ts>=? AND substr(message, 1, ?)=? LIMIT 1",
+                       (kind, since, len(key), key)).fetchone() is not None
+
+
+def notify(kind: str, message: str, *, tag: str | None = None, cooldown: timedelta | None = None,
+           cooldown_key: str | None = None, con: sqlite3.Connection | None = None,
+           s: cfg.Settings | None = None) -> dict:
+    """알림을 보내고 alerts 에 기록한다. 중복이면 보내지 않고 skipped 에 이유를 적어 돌려준다."""
+    s = s or cfg.S
+    if kind not in ROUTES:
+        raise ValueError(f"알림 종류는 {', '.join(cfg.ALERT_KINDS)} 중 하나여야 합니다: {kind!r}")
+    message = " ".join(str(message).split())  # 한 줄로
+    if not message:
+        raise ValueError("알림 내용이 비었습니다")
+    if tag and tag not in message:
+        message = f"{message}{SEP}{tag}"
+    own = con is None
+    con = con or connect(s.ops_db)
+    try:
+        ensure_alerts(con)
+        if tag and already_sent(con, kind, tag):
+            log.info("같은 실행에서 이미 보낸 알림이라 건너뜀: [%s] %s", kind, tag)
+            return {"kind": kind, "message": message, "sent_to": "", "skipped": "같은 실행"}
+        key = cooldown_key or message.split(SEP, 1)[0]
+        if cooldown is not None and in_cooldown(con, kind, key, cooldown):
+            log.info("쿨다운 중이라 건너뜀: [%s] %s", kind, key)
+            return {"kind": kind, "message": message, "sent_to": "", "skipped": "쿨다운"}
+        text = f"(시연) {message}" if s.demo else message
+        sent = []
+        for route in ROUTES[kind]:
+            if route == "email":
+                if send_email(f"[HDFS 운영] {message.split(SEP, 1)[0]}", text, s):
+                    sent.append("email")
+            elif send_slack(text, route, s):
+                sent.append(f"slack#{route}")
+        sent_to = ",".join(sent) or "-"
+        log_alert(con, kind, message, sent_to)
+        log.info("알림 [%s] %s → %s", kind, message, sent_to)
+        return {"kind": kind, "message": message, "sent_to": sent_to, "skipped": ""}
+    finally:
+        if own:
+            con.close()
+
+
+def on_failure(context: dict) -> None:
+    """Airflow on_failure_callback: 재시도를 다 쓰고도 실패한 작업만 #pipeline + 메일로 한 번 알린다 (기획서 5-2).
+
+    문구: [실패] monitor_dag.check_api_health · 1회 재시도 후 실패 · 원인 · 로그 링크 · 실행 monitor_dag/<run_id>
+    """
+    ti = context.get("task_instance") or context.get("ti")
+    dag_id = getattr(ti, "dag_id", None) or getattr(context.get("dag"), "dag_id", "?")
+    task_id = getattr(ti, "task_id", "?")
+    run_id = getattr(ti, "run_id", None) or getattr(context.get("dag_run"), "run_id", "?")
+    retries = getattr(ti, "max_tries", None)
+    if retries is None:
+        retries = getattr(getattr(ti, "task", None), "retries", "?")
+    error = context.get("exception")
+    reason = f"{type(error).__name__}: {error}" if error else "원인 미상"
+    reason = " ".join(reason.split())
+    if len(reason) > 200:
+        reason = reason[:200] + "…"
+    parts = [f"[실패] {dag_id}.{task_id}", f"{retries}회 재시도 후 실패", reason]
+    url = getattr(ti, "log_url", "")
+    if url:
+        parts.append(f"로그 {url}")
+    try:
+        notify("pipeline", SEP.join(parts), tag=f"실행 {dag_id}/{run_id}",
+               cooldown=cfg.S.alert_cooldown, cooldown_key=parts[0])
+    except Exception:  # 콜백 안의 오류가 원래 실패를 가리지 않게
+        log.exception("실패 알림을 보내지 못했습니다")
+
+
+def send_test(s: cfg.Settings | None = None) -> dict:
+    stamp = utcnow().astimezone(cfg.KST).strftime("%m-%d %H:%M:%S")
+    return notify("pipeline", f"[시험] 알림 연결 확인{SEP}Slack 과 메일 두 곳에 도착하면 정상입니다{SEP}{stamp} KST", s=s)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """설정 한 줄 요약(비밀 제외)과 시험 결과를 JSON 으로 출력한다 (팀 공통 명세서 15장)."""
+    import argparse
+
+    logging.basicConfig(level=logging.INFO, format=cfg.LOG_FORMAT)
+    p = argparse.ArgumentParser(description="③ 자동화 알림 도구")
+    p.add_argument("--test", action="store_true", help="Slack #pipeline·메일 두 곳에 시험 메시지를 보낸다")
+    a = p.parse_args(argv)
+    out: dict = {"settings": cfg.S.summary(), "ops_db": str(cfg.S.ops_db)}
+    code = 0
+    if a.test:
+        r = send_test()
+        out["sent_to"] = r["sent_to"]
+        out["ok"] = r["sent_to"] == "slack#pipeline,email"
+        if not out["ok"]:
+            out["hint"] = "두 곳 중 빠진 곳이 있습니다. .env 의 SLACK_WEBHOOK_PIPELINE(또는 SLACK_WEBHOOK_URL)·SMTP_HOST 를 확인하세요."
+            code = 1
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
