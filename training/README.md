@@ -14,7 +14,7 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 | ③ 계약 (명세서 6-1) | 구현·검증 | `tests/test_part1_contract.py` — 반환 타입·별칭 이동·지표 이름 |
 | 대시보드 내보내기 (`training/export.py`) | 구현·검증 | `reports/part1/experiments.csv`, `model_history.csv` |
 | ③ 실제 DAG 와 연결 | 미검증 | ③ 은 가짜 ① 로 시험함. 통합 때 `dags/common/jobs.py train`, `bad-model` 로 확인 |
-| Python 3.13 | 검증 | 3.13.15 가상환경에서 계약 시험·데모 통과 |
+| Python 3.11 | 검증 | 3.11.18 가상환경에서 계약 시험·데모 통과 |
 
 ## 파일
 
@@ -32,11 +32,10 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 
 ## 설치 (Windows PowerShell, 저장소 루트)
 
-① 은 **Python 3.13** 기준입니다. 단, Airflow 이미지(`apache/airflow:2.10.5-python3.11`)는 3.11 이라
-① 코드는 3.11 에서도 돌도록 3.12+ 전용 문법을 쓰지 않습니다.
+팀 기준은 **Python 3.11** 입니다 (API·대시보드 `python:3.11-slim`, Airflow `2.10.5-python3.11` 과 같음).
 
 ```powershell
-py -3.13 -m venv .venv            # ① 기준 버전 Python 3.13
+py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python install 3.11 → uv venv --python 3.11 .venv)
 .venv\Scripts\python -m pip install --upgrade pip
 .venv\Scripts\python -m pip install -r training\requirements.txt
 ```
