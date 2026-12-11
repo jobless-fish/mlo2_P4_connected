@@ -48,7 +48,7 @@
     <tr><td>기준 코드</td><td>
       <code>part2-api@06e9cc9</code> (API·송신), <code>part3-automation@9b70307</code> (자동화), <code>part5-dashboard@b0e12b3</code> (대시보드),
       <code>part1-model</code> (① v1.1 계약 반영), ④ 드리프트 미착수. 기획서: 파트별 상세기획서 v1</td></tr>
-    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.3: Python 전부 3.11 로 통일 (① 3.11.18 검증). 12/10: 16장 #6·#7 반영 표시, 14장 pandas 확정 (② fde1433), 16장 #12 나쁜 모델 기본값 threshold 0.0 으로 변경(합의)</td></tr>
+    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.3: Python 전부 3.11 로 통일 (① 3.11.18 검증). 12/10: 16장 #6·#7 반영 표시, 14장 pandas 확정 (② fde1433), 16장 #12 나쁜 모델 기본값 threshold 0.0 으로 변경(합의). 2-2 폴더 구조에 ② <code>k8s/</code> 추가 (② fe3b952). 12/11: <code>k8s/</code> 는 ⑤ 운영본 기준, ② kind 시연은 <code>k8s/kind/</code> 로 분리 (api.yaml 충돌 정리). 16장 #11 대시보드 방식(실시간 조회 기본·파일 등록 보조), #13 MLflow 서버(⑤ compose, PR #8) 반영 표시</td></tr>
     <tr><td>상태 표시</td><td>
       <span class="tag ok">확정</span> 구현과 문서가 일치, 모든 파트가 따름 &nbsp;
       <span class="tag todo">수정 예정</span> 명세가 정답이며 해당 파트가 코드를 맞출 예정 &nbsp;
@@ -123,6 +123,8 @@
 ├─ api/                 ② FastAPI (main.py, schemas.py, model_loader.py, db.py, features.py, Dockerfile)
 ├─ streamer/            ② send.py, export_csv.py
 ├─ dev/                 ② 임시 데이터·모델 스크립트 (①의 결과가 나오면 사용 중지)
+├─ k8s/                 ⑤ k3s 24시간 운영 (kustomization, namespace, mlflow, api, dashboard, replay-cronjob). 필수 기능은 compose
+│  └─ kind/             ② API kind 시연 (api.yaml, kind-config.yaml, README.md)
 ├─ dags/                ③ monitor_dag.py, train_dag.py, drift_dag.py, common/(settings, jobs, notify, opsdb, api, checks, export)
 ├─ monitoring/          ④ drift.py 등 (미착수)
 ├─ dashboard/           ⑤ Streamlit 앱, Dockerfile, examples/
@@ -515,9 +517,9 @@ CREATE TABLE IF NOT EXISTS drift (             -- ④ 씀 → ③·⑤  (열은 
     <tr><td>8</td><td>시각 형식</td><td>② <code>YYYY-MM-DD HH:MM:SS</code>, ③ ISO+00:00 (둘 다 UTC)</td><td>8-2 규칙: UTC 저장, 읽는 쪽은 둘 다 파싱</td><td>②③④⑤</td></tr>
     <tr><td>9</td><td>알림 기준</td><td>③ 4% (WBS 수정안), 기획서 5%</td><td>4% 유지, Day 4 실측 후 .env 조정</td><td>③</td></tr>
     <tr><td>10</td><td>드리프트 기준</td><td>③ 0.25, 기획서 0.30, ④ 미정</td><td>④가 실측으로 정하고 .env 하나로 공유</td><td>③④</td></tr>
-    <tr><td>11</td><td>대시보드 방식</td><td>⑤ 파일 업로드 방식 / 기획서 실시간 조회(ops.db·MLflow 직접 읽기)</td><td>팀 결정. 업로드 유지 시 각 파트 내보내기 스크립트 필수</td><td>⑤ 전원</td></tr>
+    <tr><td>11</td><td>대시보드 방식 <span class="tag ok">반영</span></td><td>실시간 조회(ops.db·MLflow·Airflow 직접 읽기)가 기본, 파일 등록은 보조 (허브 결정 #12, <code>dashboard_files</code> 계약 v2)</td><td>12/11 결정 완료. 파일 등록 형식은 그대로 유지 (① <code>training.export</code> 등 내보내기 스크립트는 보조용)</td><td>⑤ 전원</td></tr>
     <tr><td>12</td><td>시연용 나쁜 모델 기본값 <span class="tag ok">반영</span></td><td>기본 <code>threshold</code> 0.0 (모든 블록 경보). 1~10일차 모두 경보 100% (12/10 ① 실측, ② API 경유). 예전 기본 <code>shuffled</code> 는 일차별 1~99%로 2·3·4·5·10일차가 15% 미달</td><td>12/10 팀 합의로 변경 완료. 계약 함수(이름·인자·반환값)는 그대로, ① <code>training/config.py</code> 설정값만 바뀜</td><td>①③</td></tr>
-    <tr><td>13</td><td>MLflow 서버</td><td>compose 에 mlflow 서비스 아직 없음, ②는 로컬 서버로 검증</td><td>⑤ 통합 compose 에 13장 명령으로 추가</td><td>⑤①②</td></tr>
+    <tr><td>13</td><td>MLflow 서버 <span class="tag ok">반영</span></td><td>⑤ 통합 compose 에 mlflow 서비스를 13장 명령 그대로 추가 (⑤ PR #8, main 머지 대기)</td><td>13장 명령으로 통일. compose 안 주소 <code>http://mlflow:5000</code></td><td>⑤①②</td></tr>
     <tr><td>14</td><td>Python 버전 <span class="tag ok">확정</span></td><td>전부 3.11 (① 3.11.18 검증)</td><td>로컬 개발도 3.11. 3.11 이 없으면 <code>uv python install 3.11</code></td><td>전원</td></tr>
   </table>
 
