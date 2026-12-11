@@ -104,6 +104,13 @@ def gate_detail(version: str, train_path=C.TRAIN_FILE) -> dict:
     판정 근거는 버전 태그 gate_reason 에 기록한다.
     """
     version = str(version)
+    model_type = get_client().get_model_version(C.MODEL_NAME, version).tags.get(C.TAG_MODEL_TYPE)
+    if model_type and model_type not in C.SERVING_MODEL_TYPES:
+        # ② API·Airflow 이미지가 못 불러오는 모델 → 채점 없이 거부 (비교 실험 전용)
+        reason = f"서빙 미지원 모델({model_type}): 비교 실험 전용, 승격 대상 아님"
+        _tag(get_client(), version, **{C.TAG_GATE_REASON: reason})
+        return {"version": version, "decision": C.GATE_REJECT, "passed": False, "reason": reason,
+                "challenger": None, "champion": None, "champion_version": _ver(get_version_by_alias(C.ALIAS_CHAMPION))}
     _, va = time_split(load_split(train_path))
     X_va, y_va = to_xy(va)
 
@@ -141,6 +148,9 @@ def promote(version: str, reason: str | None = None, gate_result: str = "passed"
     """[계약] version → champion. 기존 champion → previous, 기존 previous → archived."""
     client = get_client()
     version = str(version)
+    model_type = client.get_model_version(C.MODEL_NAME, version).tags.get(C.TAG_MODEL_TYPE)
+    if model_type and model_type not in C.SERVING_MODEL_TYPES:
+        raise ValueError(f"v{version}({model_type}) 은 ② API 가 불러올 수 없어 champion 이 될 수 없습니다")
     cur = get_version_by_alias(C.ALIAS_CHAMPION)
     cur_ver = _ver(cur)
     if cur and cur_ver != version:
@@ -227,7 +237,12 @@ def make_bad_model_detail(mode: str = C.BAD_MODEL_MODE, threshold: float = C.BAD
     else:
         raise ValueError("mode 는 shuffled 또는 threshold")
 
-    _tag(client, version, **{C.TAG_BAD_MODEL: "true", C.TAG_COPIED_FROM: champ_ver})
+    why = f"시연용 나쁜 모델 ({reason.removeprefix('시연용: ')}, champion v{champ_ver} 기반)"
+    _tag(client, version, **{C.TAG_BAD_MODEL: "true", C.TAG_COPIED_FROM: champ_ver,
+                             C.TAG_VERSION_REASON: why, C.TAG_TRIGGER: "demo",
+                             C.TAG_BASE_CHAMPION: champ_ver})
+    if mode == "threshold":   # 복사본이라 설명이 비어 있음
+        client.update_model_version(C.MODEL_NAME, version, description=f"왜 만들었나: {why}")
     would = gate_detail(version)
     promote(version, reason=reason, gate_result="forced")
     return {"bad_version": version, "mode": mode, "previous": champ_ver,

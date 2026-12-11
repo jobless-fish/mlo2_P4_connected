@@ -48,7 +48,7 @@
     <tr><td>기준 코드</td><td>
       <code>part2-api@06e9cc9</code> (API·송신), <code>part3-automation@9b70307</code> (자동화), <code>part5-dashboard@b0e12b3</code> (대시보드),
       <code>part1-model</code> (① v1.1 계약 반영), ④ 드리프트 미착수. 기획서: 파트별 상세기획서 v1</td></tr>
-    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.3: Python 전부 3.11 로 통일 (① 3.11.18 검증). 12/10: 16장 #6·#7 반영 표시, 14장 pandas 확정 (② fde1433), 16장 #12 나쁜 모델 기본값 threshold 0.0 으로 변경(합의). 2-2 폴더 구조에 ② <code>k8s/</code> 추가 (② fe3b952). 12/11: <code>k8s/</code> 는 ⑤ 운영본 기준, ② kind 시연은 <code>k8s/kind/</code> 로 분리 (api.yaml 충돌 정리). 16장 #11 대시보드 방식(실시간 조회 기본·파일 등록 보조), #13 MLflow 서버(⑤ compose, PR #8) 반영 표시. 16장 #9·9-3 알림 기준 4%·10건 확정 표시 (② Day 4 실측)</td></tr>
+    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.3: Python 전부 3.11 로 통일 (① 3.11.18 검증). 12/10: 16장 #6·#7 반영 표시, 14장 pandas 확정 (② fde1433), 16장 #12 나쁜 모델 기본값 threshold 0.0 으로 변경(합의). 2-2 폴더 구조에 ② <code>k8s/</code> 추가 (② fe3b952). 12/11: <code>k8s/</code> 는 ⑤ 운영본 기준, ② kind 시연은 <code>k8s/kind/</code> 로 분리 (api.yaml 충돌 정리). 16장 #11 대시보드 방식(실시간 조회 기본·파일 등록 보조), #13 MLflow 서버(⑤ compose, PR #8) 반영 표시. 16장 #9·9-3 알림 기준 4%·10건 확정 표시 (② Day 4 실측). 5장·16장 #15: ① 비교 모델(XGBoost·IsolationForest)·MCC·버전 사유 태그·평가 그림 추가</td></tr>
     <tr><td>상태 표시</td><td>
       <span class="tag ok">확정</span> 구현과 문서가 일치, 모든 파트가 따름 &nbsp;
       <span class="tag todo">수정 예정</span> 명세가 정답이며 해당 파트가 코드를 맞출 예정 &nbsp;
@@ -234,30 +234,40 @@
   <table>
     <tr><th style="width:150px">태그</th><th style="width:230px">값</th><th>쓰는 곳 / 읽는 곳</th></tr>
     <tr><td><code>threshold</code></td><td>"0.5" (없으면 0.5)</td><td>① 씀 / ② 판정 기준으로 읽음</td></tr>
-    <tr><td><code>model_type</code></td><td><code>logreg</code> / <code>random_forest</code></td><td>① / ⑤</td></tr>
+    <tr><td><code>model_type</code></td><td><code>logreg</code> / <code>random_forest</code> (서빙 가능) · <code>xgboost</code> / <code>isolation_forest</code> (비교 전용)</td><td>① / ⑤</td></tr>
     <tr><td><code>status</code></td><td><code>champion, previous, archived, rejected, rolled_back</code></td><td>① / ⑤</td></tr>
     <tr><td><code>gate_result</code></td><td><code>passed, rejected, forced</code></td><td>① / ⑤</td></tr>
     <tr><td><code>gate_reason</code></td><td>사유 문장</td><td>① (<b>gate() 실행 시 기록</b>) / ③ 거부 알림, ⑤</td></tr>
     <tr><td><code>bad_model</code></td><td>"true" (시연용만)</td><td>① / ⑤</td></tr>
     <tr><td><code>copied_from</code></td><td>원본 champion 버전</td><td>① (나쁜 모델) / ⑤</td></tr>
+    <tr><td><code>version_reason</code></td><td>이 버전이 생긴 이유 한 줄 (예: 새 데이터로 재학습 / 모델 종류 비교 / 같은 데이터·같은 모델 재학습 / 게이트 시험 / 시연용 나쁜 모델)</td><td>① (12/11 추가) / ⑤ 표시 예정</td></tr>
+    <tr><td><code>trigger</code></td><td><code>manual</code> / <code>airflow:&lt;dag_id&gt;</code> / <code>demo</code></td><td>① (12/11 추가) / ⑤</td></tr>
+    <tr><td><code>data_version</code></td><td>학습 파일 지문 "행수rows-해시8" (예: <code>345036rows-42765d49</code>)</td><td>① (12/11 추가) / ⑤</td></tr>
+    <tr><td><code>base_champion</code></td><td>학습할 때의 champion 버전 (없으면 <code>none</code>)</td><td>① (12/11 추가) / ⑤</td></tr>
   </table>
+  <p>버전을 나누는 기준: <b>학습·등록을 한 번 할 때마다 새 버전 번호</b>가 생깁니다 (MLflow 규칙). 같은 모델 종류라도 데이터(<code>data_version</code>)·설정·목적이 다르면 다른 버전이고, 그 이유를 <code>version_reason</code> 태그와 버전 설명(description)에 남깁니다.</p>
 
   <h3>5-3. MLflow 기록 규칙 <span class="tag ok">① 반영</span></h3>
   <ul>
-    <li><b>metrics 이름(접두사 없음)</b>: <code>precision, recall, f1, pr_auc, alerts_per_1k</code> — 검증 구간, threshold 기준. ③은 run metrics 의 <code>f1</code>을 읽어 승격 알림에 씁니다.</li>
+    <li><b>metrics 이름(접두사 없음)</b>: <code>precision, recall, f1, pr_auc, alerts_per_1k</code> — 검증 구간, threshold 기준. ③은 run metrics 의 <code>f1</code>을 읽어 승격 알림에 씁니다. 추가 기록 <code>mcc</code>(Matthews 상관계수, -1~1, 불균형에 강함, 12/11 추가) — 게이트·대시보드 등록 파일 열에는 넣지 않음</li>
     <li>params: <code>model_type, clf__*(하이퍼파라미터), threshold, shuffle_labels, split, train_rows, valid_rows, train_seq_range, valid_seq_range, n_features, random_state, sklearn_version, python_version</code></li>
-    <li>run tags: <code>model_type</code>, <code>purpose</code>(<code>train</code> / <code>gate_test</code>)</li>
-    <li>artifacts: <code>features.json</code>, <code>evaluation/confusion_matrix.png</code>, <code>evaluation/feature_importance.png|csv</code>, <code>evaluation/recall_by_anomaly_type.csv</code></li>
+    <li>run tags: <code>model_type</code>, <code>purpose</code>(<code>train</code> / <code>gate_test</code> / <code>model_comparison</code>), <code>version_reason, trigger, data_version, base_champion</code>. run 설명(description) = <code>version_reason</code></li>
+    <li>artifacts: <code>features.json</code>, <code>evaluation/confusion_matrix.png</code>, <code>evaluation/feature_importance.png|csv</code>, <code>evaluation/recall_by_anomaly_type.csv</code>, (12/11 추가) <code>evaluation/pr_curve.png</code>(PR 곡선 + threshold 별 지표), <code>evaluation/threshold_curve.csv</code>, <code>evaluation/score_distribution.png</code>(정상·이상 점수 분포)</li>
+    <li>모델 비교: <code>python -m training.compare</code> → run <code>model-comparison</code>(모델별 하위 run, 등록 없음) + <code>comparison/model_comparison.csv|png</code>, 같은 파일을 <code>reports/part1/</code> 에도 저장</li>
   </ul>
 
   <h3>5-4. 모델 후보 (① 실측, 검증 구간, threshold 0.5)</h3>
   <table>
-    <tr><th>모델</th><th>설정</th><th>정밀도</th><th>재현율</th><th>F1</th><th>PR-AUC</th><th>alerts_per_1k</th></tr>
-    <tr><td>로지스틱 회귀</td><td>log1p → StandardScaler → LR, C=1.0, max_iter=2000, class_weight=balanced</td><td>0.603</td><td>1.000</td><td>0.753</td><td>0.872</td><td>28.7</td></tr>
-    <tr><td><b>랜덤 포레스트</b></td><td>n_estimators=200, class_weight=balanced, n_jobs=-1</td><td>1.000</td><td>0.946</td><td><b>0.973</b></td><td>1.000</td><td>16.4</td></tr>
-    <tr><td>정답 섞은 LR(시험용)</td><td>학습 정답을 무작위 순열</td><td>0.030</td><td>0.642</td><td>0.058</td><td>0.048</td><td>368.4</td></tr>
+    <tr><th>모델</th><th>왜 후보인가</th><th>설정</th><th>정밀도</th><th>재현율</th><th>F1</th><th>PR-AUC</th><th>MCC</th><th>alerts_per_1k</th></tr>
+    <tr><td>로지스틱 회귀</td><td>기준선 (가장 단순)</td><td>log1p → StandardScaler → LR, C=1.0, max_iter=2000, class_weight=balanced</td><td>0.603</td><td>1.000</td><td>0.753</td><td>0.872</td><td>0.772</td><td>28.7</td></tr>
+    <tr><td><b>랜덤 포레스트</b></td><td>운영 champion</td><td>n_estimators=200, class_weight=balanced, n_jobs=-1</td><td>1.000</td><td>0.946</td><td><b>0.973</b></td><td>1.000</td><td>0.972</td><td>16.4</td></tr>
+    <tr><td>XGBoost (비교 전용)</td><td>부스팅 계열이 RF 보다 나은지</td><td>n_estimators=300, max_depth=6, learning_rate=0.1, hist</td><td>0.983</td><td>0.991</td><td>0.987</td><td>1.000</td><td>0.987</td><td>17.4</td></tr>
+    <tr><td>IsolationForest (비교 전용)</td><td>정답 없는 비지도 방식의 한계</td><td>n_estimators=200, contamination=auto, 점수를 0~1 로 변환</td><td>0.046</td><td>0.905</td><td>0.087</td><td>0.670</td><td>0.158</td><td>340.9</td></tr>
+    <tr><td>정답 섞은 LR(시험용)</td><td>게이트가 막는지 시험</td><td>학습 정답을 무작위 순열</td><td>0.030</td><td>0.642</td><td>0.058</td><td>0.048</td><td>-</td><td>368.4</td></tr>
   </table>
-  <p>기본 학습 모델은 <code>random_forest</code>. RF 는 이상 유형 1 의 재현율이 0.58 로 가장 낮음(분석 포인트). XGBoost 는 선택 사항, 미실시.</p>
+  <p>기본 학습 모델은 <code>random_forest</code>. RF 는 이상 유형 1 의 재현율이 0.58 로 가장 낮음(분석 포인트).
+  12/11 비교(<code>python -m training.compare</code>): XGBoost 가 F1 0.987 로 RF(0.973)보다 높지만 ① RF 는 정밀도 1.000(오경보 0건)이고 PR-AUC 도 같아서 차이는 threshold 0.5 에서 놓친 재현율 차이, ② xgboost 는 ② API·Airflow 이미지에 없는 라이브러리라 <b>비교 전용</b>으로 두고 champion 은 RF 유지.
+  IsolationForest 는 정답 없이 찾으면 F1 0.09 수준 → 정답 라벨을 쓰는 지도학습을 택한 근거. 비교 전용 모델은 게이트가 채점 없이 거부하고 <code>promote()</code> 도 막음 (16장 #15).</p>
 
   <h3>5-5. 검증 게이트 <span class="tag ok">확정</span></h3>
   <p>같은 검증 구간(학습 구간 뒤 20%)에서 challenger 와 현재 champion 을 <b>둘 다 다시 채점</b>해 비교합니다. 둘 다 만족하면 <code>promote</code>.</p>
@@ -521,6 +531,7 @@ CREATE TABLE IF NOT EXISTS drift (             -- ④ 씀 → ③·⑤  (열은 
     <tr><td>12</td><td>시연용 나쁜 모델 기본값 <span class="tag ok">반영</span></td><td>기본 <code>threshold</code> 0.0 (모든 블록 경보). 1~10일차 모두 경보 100% (12/10 ① 실측, ② API 경유). 예전 기본 <code>shuffled</code> 는 일차별 1~99%로 2·3·4·5·10일차가 15% 미달</td><td>12/10 팀 합의로 변경 완료. 계약 함수(이름·인자·반환값)는 그대로, ① <code>training/config.py</code> 설정값만 바뀜</td><td>①③</td></tr>
     <tr><td>13</td><td>MLflow 서버 <span class="tag ok">반영</span></td><td>⑤ 통합 compose 에 mlflow 서비스를 13장 명령 그대로 추가 (⑤ PR #8, main 머지 대기)</td><td>13장 명령으로 통일. compose 안 주소 <code>http://mlflow:5000</code></td><td>⑤①②</td></tr>
     <tr><td>14</td><td>Python 버전 <span class="tag ok">확정</span></td><td>전부 3.11 (① 3.11.18 검증)</td><td>로컬 개발도 3.11. 3.11 이 없으면 <code>uv python install 3.11</code></td><td>전원</td></tr>
+    <tr><td>15</td><td>비교 모델·MCC·버전 사유 태그 <span class="tag ok">① 반영</span></td><td>① 이 <code>xgboost</code>·<code>isolation_forest</code>(비교 전용), 지표 <code>mcc</code>, 버전 태그 <code>version_reason·trigger·data_version·base_champion</code>, 평가 그림 3종 추가 (5장). 비교 전용 모델은 게이트 자동 거부, <code>promote()</code> 는 <code>ValueError</code>. xgboost 는 <code>training/requirements-extra.txt</code> 에만 (팀 이미지 영향 없음)</td><td>계약 함수 이름·인자·반환값 그대로. ⑤ 대시보드에 새 태그·지표·그림 표시는 추후 요청</td><td>①⑤</td></tr>
   </table>
 
   <h2 style="margin-top:14px">부록 B. 파트별 연결 체크리스트</h2>
@@ -569,10 +580,13 @@ model:
   load: "alias -> version -> models:/hdfs-anomaly/{version}"
   flavor: sklearn
   skops_trusted_types: ["sklearn.tree._tree.Tree"]
-  tags: [threshold, model_type, status, gate_result, gate_reason, bad_model, copied_from]
+  tags: [threshold, model_type, status, gate_result, gate_reason, bad_model, copied_from, version_reason, trigger, data_version, base_champion]
+  serving_model_types: [logreg, random_forest]
+  compare_only_model_types: [xgboost, isolation_forest]
   status_values: [champion, previous, archived, rejected, rolled_back]
   gate_result_values: [passed, rejected, forced]
   metrics: [precision, recall, f1, pr_auc, alerts_per_1k]
+  extra_metrics: [mcc]
   default_threshold: 0.5
   default_model_type: random_forest
   gate: {f1_not_below_champion: true, f1_tolerance: 0.0, max_alerts_per_1k: 40}

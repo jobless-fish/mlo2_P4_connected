@@ -6,12 +6,17 @@
 실행 예 (저장소 루트):
     python -m training.train --model logreg
     python -m training.train --model random_forest --promote   # 게이트 → 승격/거부까지
+    python -m training.train --model xgboost --reason "부스팅 비교"   # 비교 전용 (게이트가 자동 거부)
+
+모델 비교(등록 없이 같은 구간에서 4종 비교): python -m training.compare
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
+import os
 import platform
 import tempfile
 from pathlib import Path
@@ -24,6 +29,7 @@ import mlflow  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import sklearn  # noqa: E402
+from mlflow.exceptions import MlflowException  # noqa: E402
 from mlflow.models import infer_signature  # noqa: E402
 from mlflow.tracking import MlflowClient  # noqa: E402
 from sklearn.ensemble import RandomForestClassifier  # noqa: E402
@@ -32,6 +38,8 @@ from sklearn.metrics import (  # noqa: E402
     ConfusionMatrixDisplay,
     average_precision_score,
     confusion_matrix,
+    matthews_corrcoef,
+    precision_recall_curve,
     precision_recall_fscore_support,
 )
 from sklearn.pipeline import Pipeline  # noqa: E402
@@ -46,10 +54,17 @@ DEFAULT_PARAMS = {
     "logreg": {"C": 1.0, "max_iter": 2000, "class_weight": "balanced"},
     "random_forest": {"n_estimators": 200, "min_samples_leaf": 1,
                       "class_weight": "balanced", "n_jobs": -1},
+    "xgboost": {"n_estimators": 300, "max_depth": 6, "learning_rate": 0.1,
+                "tree_method": "hist", "eval_metric": "aucpr", "n_jobs": -1},
+    "isolation_forest": {"n_estimators": 200, "contamination": "auto", "n_jobs": -1},
 }
 # MLflow 3.18 은 sklearn 모델을 skops 로 저장한다. 트리 모델의 Tree 객체는 신뢰 지정이 필요하며,
 # 우리가 직접 학습한 모델이므로 이 타입 하나만 신뢰한다.
-SKOPS_TRUSTED_TYPES = {"random_forest": ["sklearn.tree._tree.Tree"]}
+SKOPS_TRUSTED_TYPES = {
+    "random_forest": ["sklearn.tree._tree.Tree"],
+    "xgboost": ["xgboost.core.Booster", "xgboost.sklearn.XGBClassifier"],
+    "isolation_forest": ["training.models.IsolationForestScorer", "sklearn.tree._tree.Tree"],
+}
 
 
 def build_model(model_type: str, params: dict | None = None):
@@ -64,8 +79,17 @@ def build_model(model_type: str, params: dict | None = None):
             ("scale", StandardScaler()),
             ("clf", LogisticRegression(random_state=C.RANDOM_STATE, **p)),
         ])
-    else:
+    elif model_type == "random_forest":
         est = Pipeline([("clf", RandomForestClassifier(random_state=C.RANDOM_STATE, **p))])
+    elif model_type == "xgboost":
+        try:
+            from xgboost import XGBClassifier
+        except ImportError as e:   # 팀 공용 이미지에는 없음 (training/requirements-extra.txt)
+            raise ImportError("xgboost 가 없습니다: pip install -r training/requirements-extra.txt") from e
+        est = Pipeline([("clf", XGBClassifier(random_state=C.RANDOM_STATE, **p))])
+    else:
+        from training.models import IsolationForestScorer
+        est = Pipeline([("clf", IsolationForestScorer(random_state=C.RANDOM_STATE, **p))])
     return est, p
 
 
@@ -80,6 +104,7 @@ def evaluate(y_true, proba, threshold: float = C.DEFAULT_THRESHOLD) -> dict:
         "f1": float(f1),
         "pr_auc": float(average_precision_score(y_true, proba)) if y_true.any() else 0.0,
         "alerts_per_1k": float(pred.mean() * 1000),
+        "mcc": float(matthews_corrcoef(y_true, pred)) if len(set(y_true)) > 1 else 0.0,
     }
 
 
@@ -107,6 +132,35 @@ def _log_artifacts(model, y_va, proba, threshold, valid_df) -> None:
         fig.tight_layout(); fig.savefig(tmp / "feature_importance.png", dpi=120); plt.close(fig)
         imp.to_csv(tmp / "feature_importance.csv", header=["importance"])
 
+        # threshold 를 바꾸면 precision·recall·경보량이 어떻게 변하는지 (threshold 근거 자료)
+        y_arr, p_arr = np.asarray(y_va), np.asarray(proba)
+        if 0 < y_arr.sum() < len(y_arr):
+            prec, rec, thr = precision_recall_curve(y_arr, p_arr)
+            fig, axes = plt.subplots(1, 2, figsize=(10, 4))
+            axes[0].plot(rec, prec)
+            cur = evaluate(y_arr, p_arr, threshold)
+            axes[0].scatter([cur["recall"]], [cur["precision"]], color="red", zorder=3,
+                            label=f"threshold={threshold}")
+            axes[0].set(xlabel="recall", ylabel="precision", title="precision-recall curve")
+            axes[0].legend(loc="lower left")
+            grid = np.round(np.linspace(0.05, 0.95, 19), 2)
+            rows = pd.DataFrame([{"threshold": t, **evaluate(y_arr, p_arr, t)} for t in grid])
+            for col in ("precision", "recall", "f1"):
+                axes[1].plot(rows.threshold, rows[col], label=col)
+            axes[1].axvline(threshold, color="red", linestyle="--")
+            axes[1].set(xlabel="threshold", title="metrics by threshold"); axes[1].legend()
+            fig.tight_layout(); fig.savefig(tmp / "pr_curve.png", dpi=120); plt.close(fig)
+            rows.to_csv(tmp / "threshold_curve.csv", index=False)
+
+            # 정상·이상 블록의 점수 분포: 둘이 잘 갈라질수록 좋은 모델
+            fig, ax = plt.subplots(figsize=(6, 4))
+            bins = np.linspace(0, 1, 41)
+            ax.hist(p_arr[y_arr == 0], bins=bins, alpha=0.6, label="normal", log=True)
+            ax.hist(p_arr[y_arr == 1], bins=bins, alpha=0.6, label="anomaly", log=True)
+            ax.axvline(threshold, color="red", linestyle="--")
+            ax.set(xlabel="anomaly score", ylabel="blocks (log)", title="score distribution"); ax.legend()
+            fig.tight_layout(); fig.savefig(tmp / "score_distribution.png", dpi=120); plt.close(fig)
+
         # 놓친 이상 블록을 이상 유형(Type)별로 집계 — 분석 전용, 학습에는 쓰지 않음
         if C.ANOMALY_TYPE_FILE.exists():
             types = pd.read_csv(C.ANOMALY_TYPE_FILE)
@@ -121,16 +175,53 @@ def _log_artifacts(model, y_va, proba, threshold, valid_df) -> None:
         mlflow.log_artifacts(str(tmp), artifact_path="evaluation")
 
 
+def data_version(path) -> str:
+    """학습 파일 지문: "행수-해시8". 같은 값이면 같은 데이터로 학습한 것."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    with open(path, "rb") as f:
+        rows = sum(1 for _ in f) - 1
+    return f"{rows}rows-{h.hexdigest()[:8]}"
+
+
+def _trigger() -> str:
+    """누가 학습을 시작했나. Airflow 태스크 안이면 DAG 이름, 아니면 manual."""
+    dag = os.getenv("AIRFLOW_CTX_DAG_ID")
+    return f"airflow:{dag}" if dag else os.getenv("TRAIN_TRIGGER", "manual")
+
+
+def _version_reason(model_type, shuffle_labels, data_ver, base, base_tags, reason) -> str:
+    """새 버전이 생긴 이유를 한 줄로. reason 을 주면 앞에 붙인다."""
+    if shuffle_labels:
+        auto = "게이트 시험: 정답을 섞어 학습한 나쁜 모델"
+    elif base is None:
+        auto = "첫 학습 (비교할 champion 없음)"
+    elif model_type not in C.SERVING_MODEL_TYPES:
+        auto = f"모델 비교 실험 ({model_type}, 서빙 미지원 → 승격 대상 아님)"
+    elif base_tags.get(C.TAG_DATA_VERSION) and base_tags[C.TAG_DATA_VERSION] != data_ver:
+        auto = f"새 데이터로 재학습 (champion v{base} 데이터 {base_tags[C.TAG_DATA_VERSION]} → {data_ver})"
+    elif base_tags.get(C.TAG_MODEL_TYPE) != model_type:
+        auto = f"모델 종류 비교 (champion v{base} {base_tags.get(C.TAG_MODEL_TYPE)} → {model_type})"
+    else:
+        auto = f"같은 데이터·같은 모델 재학습 (champion v{base} 와 비교)"
+    return f"{reason} — {auto}" if reason else auto
+
+
 def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict | None = None,
                        threshold: float = C.DEFAULT_THRESHOLD, shuffle_labels: bool = False,
-                       train_path=C.TRAIN_FILE, run_name: str | None = None) -> dict:
+                       train_path=C.TRAIN_FILE, run_name: str | None = None,
+                       reason: str | None = None) -> dict:
     """학습·기록·등록 후 challenger 지정. 자세한 결과를 돌려준다.
 
-    반환: {"run_id", "version"(str), "model_type", "threshold", "metrics"}
+    반환: {"run_id", "version"(str), "model_type", "threshold", "metrics", "version_reason"}
     shuffle_labels=True 는 게이트 시험용 '나쁜 모델'(정답을 섞어 학습)이다.
+    reason 은 사람이 남기는 메모 (예: "Day 4 드리프트 후 재학습"). 자동 사유 앞에 붙는다.
     """
     mlflow.set_tracking_uri(C.MLFLOW_TRACKING_URI)
     mlflow.set_experiment(C.EXPERIMENT_NAME)
+    client = MlflowClient()
 
     df = load_split(train_path)
     tr, va = time_split(df)
@@ -139,11 +230,19 @@ def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict |
     if shuffle_labels:
         y_tr = pd.Series(np.random.default_rng(C.RANDOM_STATE).permutation(y_tr.values), index=y_tr.index)
 
+    data_ver = data_version(train_path)
+    try:
+        base_mv = client.get_model_version_by_alias(C.MODEL_NAME, C.ALIAS_CHAMPION)
+        base, base_tags = str(base_mv.version), dict(base_mv.tags or {})
+    except MlflowException:
+        base, base_tags = None, {}
+    why = _version_reason(model_type, shuffle_labels, data_ver, base, base_tags, reason)
+
     model, used_params = build_model(model_type, params)
     run_name = run_name or f"{model_type}{'-shuffled' if shuffle_labels else ''}"
 
-    with mlflow.start_run(run_name=run_name) as r:
-        log.info("학습 시작: %s (train=%d, valid=%d)", run_name, len(tr), len(va))
+    with mlflow.start_run(run_name=run_name, description=why) as r:
+        log.info("학습 시작: %s (train=%d, valid=%d) — %s", run_name, len(tr), len(va), why)
         model.fit(X_tr, y_tr)
         proba = model.predict_proba(X_va)[:, 1]
         metrics = evaluate(y_va, proba, threshold)
@@ -158,8 +257,10 @@ def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict |
             "n_features": len(FEATURES), "random_state": C.RANDOM_STATE,
             "sklearn_version": sklearn.__version__, "python_version": platform.python_version(),
         })
-        mlflow.log_metrics(metrics)                     # precision, recall, f1, pr_auc, alerts_per_1k
-        mlflow.set_tags({"model_type": model_type, "purpose": "gate_test" if shuffle_labels else "train"})
+        mlflow.log_metrics(metrics)                     # precision, recall, f1, pr_auc, alerts_per_1k, mcc
+        mlflow.set_tags({"model_type": model_type, "purpose": "gate_test" if shuffle_labels else "train",
+                         C.TAG_VERSION_REASON: why, C.TAG_TRIGGER: _trigger(),
+                         C.TAG_DATA_VERSION: data_ver, C.TAG_BASE_CHAMPION: base or "none"})
         mlflow.log_dict({"features": FEATURES}, "features.json")
         _log_artifacts(model, y_va, proba, threshold, va)
 
@@ -171,14 +272,25 @@ def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict |
                                         **({"skops_trusted_types": trusted} if trusted else {}))
         version = str(info.registered_model_version)
 
-    client = MlflowClient()
-    for key, value in {C.TAG_THRESHOLD: threshold, C.TAG_MODEL_TYPE: model_type}.items():
-        client.set_model_version_tag(C.MODEL_NAME, version, key, str(value))
+    _tag_new_version(client, version, why, threshold=threshold, model_type=model_type,
+                     data_ver=data_ver, base=base, metrics=metrics)
     client.set_registered_model_alias(C.MODEL_NAME, C.ALIAS_CHALLENGER, version)
 
     log.info("등록 완료: v%s %s", version, json.dumps(metrics))
     return {"run_id": r.info.run_id, "version": version, "model_type": model_type,
-            "threshold": threshold, "metrics": metrics}
+            "threshold": threshold, "metrics": metrics, "version_reason": why}
+
+
+def _tag_new_version(client, version, why, *, threshold, model_type, data_ver, base, metrics) -> None:
+    """버전 태그 + MLflow 화면에 보이는 버전 설명(description)."""
+    tags = {C.TAG_THRESHOLD: threshold, C.TAG_MODEL_TYPE: model_type, C.TAG_VERSION_REASON: why,
+            C.TAG_TRIGGER: _trigger(), C.TAG_DATA_VERSION: data_ver, C.TAG_BASE_CHAMPION: base or "none"}
+    for key, value in tags.items():
+        client.set_model_version_tag(C.MODEL_NAME, version, key, str(value))
+    summary = " · ".join(f"{k} {metrics[k]:.4f}" for k in ("f1", "precision", "recall", "pr_auc", "mcc"))
+    client.update_model_version(C.MODEL_NAME, version, description=(
+        f"왜 만들었나: {why}\n모델: {model_type} (threshold {threshold})\n"
+        f"데이터: {data_ver}\n검증: {summary} · 1,000건당 경보 {metrics['alerts_per_1k']:.1f}"))
 
 
 def run(model_type: str = C.DEFAULT_MODEL_TYPE) -> str:
@@ -192,9 +304,11 @@ def main(argv=None):
     p.add_argument("--threshold", type=float, default=C.DEFAULT_THRESHOLD)
     p.add_argument("--shuffle-labels", action="store_true", help="게이트 시험용 나쁜 모델")
     p.add_argument("--promote", action="store_true", help="학습 후 검증 게이트 → 승격/거부")
+    p.add_argument("--reason", help="버전을 만드는 이유 메모 (자동 사유 앞에 붙음)")
     args = p.parse_args(argv)
 
-    res = train_and_register(args.model, threshold=args.threshold, shuffle_labels=args.shuffle_labels)
+    res = train_and_register(args.model, threshold=args.threshold, shuffle_labels=args.shuffle_labels,
+                             reason=args.reason)
     if args.promote:
         from training.registry import evaluate_and_promote
         res["gate"] = evaluate_and_promote(res["version"])

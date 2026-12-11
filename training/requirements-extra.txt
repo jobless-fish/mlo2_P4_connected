@@ -1,0 +1,2 @@
+# 비교 실험 전용 (팀 공용 이미지에는 넣지 않음). python -m training.compare 에서 xgboost 비교할 때만 설치
+xgboost==3.2.0
