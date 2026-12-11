@@ -1,0 +1,77 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mlflow
+  template:
+    metadata:
+      labels:
+        app: mlflow
+    spec:
+      containers:
+      - name: mlflow
+        image: hdfs-mlflow:team
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 5000
+        env:
+        - name: MLFLOW_DISABLE_AGENT_HINT
+          value: '1'
+        - name: MLFLOW_SERVER_ALLOWED_HOSTS
+          value: mlflow:5000,localhost:5000,127.0.0.1:5000,host.docker.internal:30500,localhost:30500
+        resources:
+          requests:
+            memory: 256Mi
+            cpu: 100m
+          limits:
+            memory: 768Mi
+        volumeMounts:
+        - name: mlflow
+          mountPath: /mlflow
+        workingDir: /mlflow
+        livenessProbe:
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
+          httpGet:
+            path: /health
+            port: 5000
+            httpHeaders:
+            - name: Host
+              value: localhost:5000
+        readinessProbe:
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
+          httpGet:
+            path: /health
+            port: 5000
+            httpHeaders:
+            - name: Host
+              value: localhost:5000
+      volumes:
+      - name: mlflow
+        hostPath:
+          path: /srv/hdfs-ops/mlflow
+          type: Directory
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+spec:
+  type: NodePort
+  selector:
+    app: mlflow
+  ports:
+  - port: 5000
+    targetPort: 5000
+    nodePort: 30500

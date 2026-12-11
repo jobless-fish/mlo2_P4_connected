@@ -1,0 +1,97 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: replay
+  namespace: hdfs
+spec:
+  schedule: 0 * * * *
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app: replay
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 3500
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app: replay
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: replay
+            image: hdfs-api:team
+            imagePullPolicy: Never
+            workingDir: /opt/project
+            command:
+            - sh
+            - -c
+            - umask 0002; exec python dags/common/replay.py
+            env:
+            - name: PROJECT_DIR
+              value: /opt/project
+            - name: OPS_DB
+              value: /opt/project/db/ops.db
+            - name: DB_PATH
+              value: /opt/project/db/ops.db
+            - name: API_URL
+              value: http://api:8000
+            - name: REPLAY_ITEMS
+              value: 1-10,drift
+            - name: REPLAY_RATE
+              value: '0.2'
+            - name: MLFLOW_DISABLE_AGENT_HINT
+              value: '1'
+            resources:
+              requests:
+                memory: 128Mi
+                cpu: 50m
+              limits:
+                memory: 512Mi
+            volumeMounts:
+            - name: dags
+              mountPath: /opt/project/dags
+              readOnly: true
+            - name: streamer
+              mountPath: /opt/project/streamer
+              readOnly: true
+            - name: apicode
+              mountPath: /opt/project/api
+              readOnly: true
+            - name: data
+              mountPath: /opt/project/data
+              readOnly: true
+            - name: db
+              mountPath: /opt/project/db
+            - name: reports
+              mountPath: /opt/project/reports
+          volumes:
+          - name: dags
+            hostPath:
+              path: /srv/hdfs-ops/dags
+              type: Directory
+          - name: streamer
+            hostPath:
+              path: /srv/hdfs-ops/streamer
+              type: Directory
+          - name: apicode
+            hostPath:
+              path: /srv/hdfs-ops/api
+              type: Directory
+          - name: data
+            hostPath:
+              path: /srv/hdfs-ops/data
+              type: Directory
+          - name: db
+            hostPath:
+              path: /srv/hdfs-ops/db
+              type: Directory
+          - name: reports
+            hostPath:
+              path: /srv/hdfs-ops/reports
+              type: DirectoryOrCreate

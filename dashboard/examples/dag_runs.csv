@@ -1,0 +1,2 @@
+dag_id,state,run_id,ts,try_number,reason
+monitor_dag,success,EXAMPLE_run_1,2026-12-10T00:00:00Z,1,형식 확인용 가상 실행

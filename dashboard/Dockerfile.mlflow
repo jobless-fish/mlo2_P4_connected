@@ -1,0 +1,6 @@
+FROM python:3.11-slim
+COPY dashboard/requirements.mlflow.txt /tmp/requirements.mlflow.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.mlflow.txt && pip check
+WORKDIR /mlflow
+EXPOSE 5000
+CMD ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000", "--backend-store-uri", "sqlite:///mlflow.db", "--artifacts-destination", "./mlartifacts"]

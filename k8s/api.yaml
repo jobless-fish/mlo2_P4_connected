@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      containers:
+      - name: api
+        image: hdfs-api:team
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8000
+        env:
+        - name: MLFLOW_TRACKING_URI
+          value: http://mlflow:5000
+        - name: MLFLOW_DISABLE_AGENT_HINT
+          value: '1'
+        - name: OPS_DB
+          value: /app/db/ops.db
+        - name: DB_PATH
+          value: /app/db/ops.db
+        - name: MODEL_NAME
+          value: hdfs-anomaly
+        - name: MODEL_ALIAS
+          value: champion
+        resources:
+          requests:
+            memory: 384Mi
+            cpu: 100m
+          limits:
+            memory: 1Gi
+        volumeMounts:
+        - name: db
+          mountPath: /app/db
+        - name: data
+          mountPath: /app/data
+          readOnly: true
+        command:
+        - sh
+        - -c
+        - umask 0002; exec uvicorn api.main:app --host 0.0.0.0 --port 8000
+        livenessProbe:
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
+          tcpSocket:
+            port: 8000
+        readinessProbe:
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 6
+          tcpSocket:
+            port: 8000
+      volumes:
+      - name: db
+        hostPath:
+          path: /srv/hdfs-ops/db
+          type: Directory
+      - name: data
+        hostPath:
+          path: /srv/hdfs-ops/data
+          type: Directory
+      initContainers:
+      - name: ops-init
+        image: hdfs-dashboard:team
+        imagePullPolicy: Never
+        securityContext:
+          runAsUser: 0
+          runAsGroup: 0
+        workingDir: /app
+        env:
+        - name: OPS_DB
+          value: /app/db/ops.db
+        command:
+        - sh
+        - -c
+        - umask 0002; python -m dashboard.ops_schema && chmod 664 /app/db/ops.db
+        volumeMounts:
+        - name: db
+          mountPath: /app/db
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+spec:
+  type: NodePort
+  selector:
+    app: api
+  ports:
+  - port: 8000
+    targetPort: 8000
+    nodePort: 30800
