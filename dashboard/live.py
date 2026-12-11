@@ -12,6 +12,7 @@ from pathlib import Path
 TABLES = {'predictions', 'labels', 'alerts', 'drift'}
 MODEL_NAME = 'hdfs-anomaly'
 METRICS = ('precision', 'recall', 'f1', 'pr_auc', 'alerts_per_1k')
+DEFAULT_DAG_IDS = ('monitor_dag', 'train_dag', 'drift_dag', 'export_dag', 'cleanup_dag')
 
 
 def display_time(value):
@@ -143,6 +144,7 @@ def read_models(uri, client=None, limit=100):
             'purpose': run_tags.get('purpose'),
             'alias': ', '.join(key for key, value in aliases.items() if str(value) == str(version.version)),
             'model_type': tags.get('model_type'), 'status': tags.get('status'),
+            'bad_model': tags.get('bad_model'),
             'threshold': tags.get('threshold'), 'gate_result': tags.get('gate_result'),
             'reason': tags.get('gate_reason'),
             'ts': datetime.fromtimestamp(stamp / 1000, timezone.utc).isoformat() if stamp else None,
@@ -179,14 +181,18 @@ def read_evaluation_artifacts(uri, run_id, client=None, max_bytes=20 * 1024 * 10
     return result
 
 
-def read_dag_runs(url, user, password, timeout=5):
-    token = base64.b64encode(f'{user}:{password}'.encode()).decode()
-    rows = []
-    dags = os.getenv('AIRFLOW_DAG_IDS', 'monitor_dag,train_dag,drift_dag,export_dag,cleanup_dag').split(',')
+def dag_ids(value=None):
+    dags = (os.getenv('AIRFLOW_DAG_IDS', ','.join(DEFAULT_DAG_IDS)) if value is None else value).split(',')
     dags = list(dict.fromkeys(dag.strip() for dag in dags if dag.strip()))
     if not dags or any(not re.fullmatch(r'[A-Za-z0-9_.-]+', dag) for dag in dags):
         raise ValueError('AIRFLOW_DAG_IDS 형식 오류')
-    for dag in dags:
+    return dags
+
+
+def read_dag_runs(url, user, password, timeout=5):
+    token = base64.b64encode(f'{user}:{password}'.encode()).decode()
+    rows = []
+    for dag in dag_ids():
         request = urllib.request.Request(
             f'{url.rstrip("/")}/api/v1/dags/{dag}/dagRuns?limit=20&order_by=-execution_date',
             headers={'Authorization': f'Basic {token}', 'Accept': 'application/json'})

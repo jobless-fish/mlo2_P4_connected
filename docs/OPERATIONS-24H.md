@@ -33,7 +33,7 @@ ip -4 addr show docker0
 
 Docker bridge가 `172.17.0.1`인지 확인한다. 다르면 `.env`의 `AIRFLOW_BIND_ADDRESS`와 `k8s/dashboard.yaml`의 `AIRFLOW_API_URL`을 함께 맞춘 뒤 검증 결과를 남긴다. Compose는 `API_URL=http://host.docker.internal:30800`, `MLFLOW_TRACKING_URI=http://host.docker.internal:30500`을 사용한다. k3s 안에서는 서비스 이름 api·mlflow로 연결한다.
 
-`ALWAYS_ON=1`은 ③의 상시 감시·정리·내보내기를 켠다. 기본 보관 정책은 판정·정답 7일, Airflow 로그 3일이다. 대시보드의 판정·정답 행 수는 **현재 보관 중인 행 수**이며 아직 정리되지 않은 오래된 행을 포함할 수 있다. 그래프는 최근 최대 1,000행 기준이다. alerts·drift를 7일 누적으로 오해하지 않는다. 보관 정책을 바꾸면 대시보드 매니페스트의 KEEP_DAYS 표시도 맞춘다.
+`ALWAYS_ON=1`은 ③의 상시 감시·정리·내보내기를 켠다. 기본 보관 정책은 판정·정답 7일, Airflow 로그 3일이다. 대시보드의 판정·정답 행 수는 **현재 보관 중인 행 수**이며 아직 정리되지 않은 오래된 행을 포함할 수 있다. 그래프는 최근 최대 1,000행 기준이다. alerts·drift를 7일 누적으로 오해하지 않는다. 보관 정책·표시 기준을 바꾸면 `./ops.sh up`을 다시 실행한다. 같은 .env에서 Airflow와 대시보드로 전달된다.
 
 ## 4. 데이터 준비
 
@@ -58,7 +58,9 @@ curl -s http://127.0.0.1:30800/model
 
 install은 Docker가 없으면 안내 후 중단한다. k3s 설치 옵션은 지시서의 `--write-kubeconfig-mode 644 --disable traefik`을 사용한다. 이 파일에는 클러스터 관리자 자격 증명이 있으므로 서버 계정 접근을 제한한다. DB·reports에는 그룹 0과 기본 ACL을 설정하고 저장 폴더도 UID 1000이 기록할 수 있게 한다.
 
-up은 이미지 네 개를 빌드한다. API·MLflow·대시보드 이미지는 변경된 ID만 k3s에 넣고 해당 Deployment를 재시작한다. 비밀번호 변경은 대시보드를 재시작해 반영한다. 중간 실패는 실패 코드로 끝나며 다시 up으로 시도할 수 있다. API의 DB 초기화는 initContainer가 한다. SQLite 공유와 `/reload` 일관성을 위해 세 Deployment는 각각 파드 1개, Recreate 전략이다. 짧은 중단을 감수하는 구성이다.
+up은 이미지 네 개를 빌드한다. API·MLflow·대시보드 이미지는 변경된 ID만 k3s에 넣고 해당 Deployment를 재시작한다. 비밀번호 또는 공유 표시 설정 변경은 대시보드를 재시작해 반영한다. 중간 실패는 실패 코드로 끝나며 다시 up으로 시도할 수 있다. API의 DB 초기화는 initContainer가 한다. SQLite 공유와 `/reload` 일관성을 위해 세 Deployment는 각각 파드 1개, Recreate 전략이다. 짧은 중단을 감수하는 구성이다.
+
+대시보드의 `ALWAYS_ON`, `KEEP_DAYS`, `ALERT_RATE`, `ROLLBACK_RATE`, `DRIFT_SHARE_THRESHOLD`, `AIRFLOW_DAG_IDS`는 up이 .env에서 허용한 키만 추려 `hdfs-settings` ConfigMap으로 전달한다. 비밀번호는 기존 `hdfs-env` Secret에 따로 둔다. .env 전체·Cloudflare 토큰·Slack 웹훅은 ConfigMap에 들어가지 않는다. 매니페스트만 직접 적용하는 경우 두 리소스가 먼저 있어야 하므로 최초 실행과 설정 갱신은 ops.sh를 사용한다.
 
 Airflow 스케줄러가 healthy가 된 뒤 monitor·drift·train·cleanup·export DAG를 모두 unpause한다. drift가 부른 train도 실행되어야 하므로 train을 닫아 두지 않는다. export는 D1 미설정 상태에서는 예약되지 않을 수 있다. `train`은 DAG를 요청하는 명령이며 성공·champion 생성 여부는 Airflow 실행 결과와 `/model`로 별도 확인한다.
 

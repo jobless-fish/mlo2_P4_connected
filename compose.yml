@@ -75,6 +75,9 @@ services:
       DRIFT_SHARE_THRESHOLD: ${DRIFT_SHARE_THRESHOLD:-0.25}
       ALERT_RATE: ${ALERT_RATE:-0.04}
       ROLLBACK_RATE: ${ROLLBACK_RATE:-0.15}
+      ALWAYS_ON: ${ALWAYS_ON:-0}
+      KEEP_DAYS: ${KEEP_DAYS:-7}
+      AIRFLOW_DAG_IDS: ${AIRFLOW_DAG_IDS:-monitor_dag,train_dag,drift_dag,export_dag,cleanup_dag}
       MLFLOW_DISABLE_AGENT_HINT: '1'
       MLFLOW_HTTP_REQUEST_TIMEOUT: '5'
       MLFLOW_HTTP_REQUEST_MAX_RETRIES: '0'

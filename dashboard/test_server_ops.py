@@ -7,10 +7,33 @@ import unittest
 from unittest.mock import patch
 
 from dashboard.live import read_dag_runs, read_replay_state
-from dashboard.server_ops import check, read_env, redact, sync_secret
+from dashboard.server_ops import check, read_env, redact, sync_secret, sync_public_settings, public_settings
 
 
 class ServerTests(unittest.TestCase):
+    def test_public_configmap_shares_settings_without_credentials(self):
+        env = {'KEEP_DAYS': '3', 'ALWAYS_ON': '1', 'ALERT_RATE': '0.04',
+               'ROLLBACK_RATE': '0.15', 'DRIFT_SHARE_THRESHOLD': '0.25',
+               'AIRFLOW_DAG_IDS': 'monitor_dag, export_dag',
+               'CF_API_TOKEN': 'EXAMPLE-private-token', 'DASHBOARD_PASSWORD': 'EXAMPLE-private-password'}
+        with patch('subprocess.run') as run:
+            sync_public_settings(env, ['k3s', 'kubectl'])
+        payload = json.loads(run.call_args.kwargs['input'])
+        self.assertEqual(payload['kind'], 'ConfigMap')
+        self.assertEqual(payload['data'], {'KEEP_DAYS': '3', 'ALWAYS_ON': '1',
+            'ALERT_RATE': '0.04', 'ROLLBACK_RATE': '0.15', 'DRIFT_SHARE_THRESHOLD': '0.25',
+            'AIRFLOW_DAG_IDS': 'monitor_dag,export_dag'})
+        self.assertNotIn('EXAMPLE-private', str(payload))
+
+    def test_invalid_shared_settings_do_not_reach_cluster(self):
+        for env in ({'KEEP_DAYS': '-1'}, {'ALERT_RATE': 'nan'}, {'ROLLBACK_RATE': '0.03'},
+                    {'DRIFT_SHARE_THRESHOLD': 'bad'}, {'AIRFLOW_DAG_IDS': '../secret'}):
+            with self.subTest(env=env), patch('subprocess.run') as run:
+                with self.assertRaises(ValueError):
+                    sync_public_settings(env, ['k3s', 'kubectl'])
+                run.assert_not_called()
+        self.assertEqual(public_settings({})['KEEP_DAYS'], '7')
+
     def test_replay_missing_corrupt_and_unknown(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'state.json'

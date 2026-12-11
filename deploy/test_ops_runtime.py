@@ -34,7 +34,11 @@ elif name == 'k3s':
         keys = {line.split('=')[0] for line in Path(source).read_text().splitlines()}
         assert keys == {'DASHBOARD_PASSWORD','AIRFLOW_API_USER','AIRFLOW_API_PASSWORD'}
         print('{"kind":"Secret"}')
-    elif args[-3:] == ['apply','-f','-']: sys.stdin.read()
+    elif args[-3:] == ['apply','-f','-']:
+        payload=json.loads(sys.stdin.read())
+        if payload['kind']=='ConfigMap':
+            assert set(payload['data'])=={'ALWAYS_ON','KEEP_DAYS','ALERT_RATE','ROLLBACK_RATE','DRIFT_SHARE_THRESHOLD','AIRFLOW_DAG_IDS'}
+            Path('.ops/public.json').write_text(json.dumps(payload['data']))
     elif 'rollout' in args and 'status' in args and Path('.ops/fail-rollout').exists(): sys.exit(1)
 elif name == 'curl':
     print('503' if any('30800' in a for a in args) else '200')
@@ -86,6 +90,12 @@ class RuntimeTests(unittest.TestCase):
         (ROOT / '.env').write_text(env)
         _, calls = self.run_ops('up')
         self.assertEqual([c[4] for c in calls if 'restart' in c], ['deployment/dashboard'])
+        env = (ROOT / '.env').read_text().replace('KEEP_DAYS=7', 'KEEP_DAYS=3')
+        (ROOT / '.env').write_text(env)
+        _, calls = self.run_ops('up')
+        self.assertEqual([c[4] for c in calls if 'restart' in c], ['deployment/dashboard'])
+        self.assertEqual(json.loads((ROOT / '.ops/public.json').read_text())['KEEP_DAYS'], '3')
+        self.assertFalse(any('import' in c for c in calls))
         (ROOT / '.ops/new-image').touch()
         (ROOT / '.ops/fail-rollout').touch()
         self.run_ops('up', success=False)
