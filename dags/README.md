@@ -20,7 +20,7 @@ Airflow DAG 3개로 운영을 자동화한다. 5분마다 판정 결과를 점�
 | `dags/common/jobs.py` | DAG 태스크의 실제 일. Airflow 없이도 실행 (`loop` 은 순수 Python 스케줄러) |
 | `dags/common/checks.py` | 알림·롤백 판단과 알림 문구 (입출력 없음) |
 | `dags/common/opsdb.py` · `api.py` | ops.db 읽고 쓰기 · ② API 호출 |
-| `dags/common/export.py` | ⑤ 대시보드에 올릴 `alerts.csv` · `dag_runs.csv` 만들기 |
+| `dags/common/export.py` | `alerts.csv` · `dag_runs.csv` 만들기 (⑤ 대시보드 파일 등록용 보조. 대시보드 기본은 직접 조회) |
 | `compose.airflow.yml` | 공식 compose 기반 Airflow 2.10.5 (LocalExecutor + PostgreSQL) + MailHog |
 | `dags/automation.env.example` | `.env` 에 붙여 넣을 ③ 설정 |
 | `tests/test_automation.py` · `test_automation_airflow.py` | 시험 (가짜 ①②④·Slack·메일로 흐름 전체) |
@@ -112,13 +112,15 @@ MailHog 두 곳에 도착한 것이다. 빠진 곳이 있으면 `"hint"` 대로 
   - `predictions.ts` 는 UTC `YYYY-MM-DD HH:MM:SS` (시간대 표시 없음). ③ 은 시간대가 없으면 UTC 로 읽는다.
   - `predictions.model_version` 은 행마다 판정에 쓴 버전이다. 롤백 판단은 이 값으로 지금 champion 의 판정만 센다.
   - `day` 는 일차 번호(int, 1 이상)이고 `--file` 로 보낸 변형 배치는 비어 있다 → 위 3절대로 ③ 이 `drift` 일차로 본다.
+  - 운영 API 파드는 **1개**다 (명세서 2-2: `k8s/` 는 ⑤ 운영본, ② kind 시연은 `k8s/kind/`). `/reload` 는 요청을 받은 파드 하나만 모델을 바꾸므로, 파드가 여러 개면 나머지 파드는 옛 모델로 계속 판정하고 ③ 의 버전 확인도 어느 파드가 답하느냐에 따라 달라진다. ③ 은 `/reload` 방식을 그대로 쓴다. kind 시연에서 파드 2개를 보여 줄 때는 모델 교체를 `kubectl rollout restart` 로 한다.
 - **④ monitoring**
   - `drift.run_drift(day, current_path)` 는 감지 여부(bool)를 돌려주고 `drift` 표에 같은 `day` 값으로 한 줄 남긴다. ③ 은 그 줄의 `drift_share` 를 알림에 쓴다. 일차는 숫자면 int(5), 변형 배치는 `"drift"` 로 넘긴다.
 - **⑤ 통합·대시보드**
-  - `compose.airflow.yml` 의 서비스를 전체 docker-compose.yml 로 옮긴다. 저장소는 컨테이너의 `/opt/project` 로 마운트하고 `AIRFLOW__CORE__DAGS_FOLDER=/opt/project/dags`, `PYTHONPATH=/opt/project`.
+  - ⑤ 통합 `compose.yml` 이 `compose.airflow.yml` 의 서비스를 `extends` 로 그대로 가져다 쓴다 (`--profile automation`, PR #8). 저장소는 컨테이너의 `/opt/project` 로 마운트하고 `AIRFLOW__CORE__DAGS_FOLDER=/opt/project/dags`, `PYTHONPATH=/opt/project`.
   - `alerts` 표 열: `ts, kind, message, sent_to` (③ 은 표가 없으면 같은 열로 만든다).
-  - DAG 상태: Airflow 2.x REST API `/api/v1/dags/{id}/dagRuns` (basic auth). 지금 대시보드처럼 파일로 올릴 때는
-    `python dags/common/export.py --out reports/automation` → `alerts.csv`·`dag_runs.csv` (대시보드의 '알림 이력'·'DAG 실행 상태' 형식).
+  - 대시보드는 **직접 조회가 기본**이다 (합의 #11 → 허브 결정 #12, dashboard_files 계약 v2): `alerts` 표를 읽기 전용으로 읽고, DAG 상태는 Airflow 2.x REST API `/api/v1/dags/{id}/dagRuns` (basic auth)에서 DAG 다섯 개(monitor·train·drift·export·cleanup)를 읽는다. 그래서 `compose.airflow.yml` 은 `AIRFLOW__API__AUTH_BACKENDS` 에 basic_auth 를 켜 둔다.
+  - 재생 상태 `reports/replay/state.json` 의 `label, status, slot_start, slot_end, rows, next_drift_at` 을 ⑤ 가 읽는다. 시각은 시간대가 붙은 ISO(UTC)로 쓴다.
+  - 파일 등록은 보조로 남아 있다. 파일로 올릴 때는 `python dags/common/export.py --out reports/automation` → `alerts.csv`·`dag_runs.csv` (대시보드의 '알림 이력'·'DAG 실행 상태' 형식).
 
 ### 팀 공통 명세서 v1.0 과 맞춤 (12.10)
 
