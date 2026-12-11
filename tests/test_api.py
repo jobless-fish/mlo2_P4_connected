@@ -39,6 +39,7 @@ def test_health(client):
     assert r.status_code == 200
     assert r.json() == {"status": "ok", "model_loaded": True, "model_version": "7"}
     assert "X-Process-Time-ms" in r.headers
+    assert r.headers["X-Served-By"]  # 쿠버네티스 시연: 응답한 파드 이름
 
 
 def test_predict_saves_row(client):
