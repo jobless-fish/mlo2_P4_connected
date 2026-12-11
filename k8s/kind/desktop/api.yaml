@@ -22,6 +22,7 @@ spec:
     metadata:
       labels: {app: hdfs-api-demo}
     spec:
+      terminationGracePeriodSeconds: 20
       containers:
         - name: api
           image: hdfs-api:demo     # Docker Desktop 은 내 PC 이미지를 바로 쓴다 (따로 넣는 단계 없음)
@@ -30,6 +31,9 @@ spec:
             - containerPort: 8000
           env:
             - {name: OPS_DB, value: /app/db/ops.db}
+          lifecycle:               # 종료 신호를 받아도 5초 더 받는다: 쿠버네티스가 이 파드를 목록에서 빼는 동안 들어온 요청 처리
+            preStop:
+              exec: {command: ["sleep", "5"]}
           readinessProbe:          # 모델이 올라와야(/health 200) 요청을 받는다
             httpGet: {path: /health, port: 8000}
             initialDelaySeconds: 3

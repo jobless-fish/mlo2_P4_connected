@@ -144,7 +144,21 @@ def get_kube() -> Kube:
 
 @st.cache_resource
 def get_events() -> dict:
-    return {"log": deque(maxlen=30), "seen": None}
+    return {"log": deque(maxlen=30), "seen": None, "colors": {}}
+
+
+# 파드마다 처음 본 순서대로 색을 고정한다 (빨강은 실패 전용이라 뺐다)
+PALETTE = ["#1f77b4", "#2ca02c", "#ff7f0e", "#9467bd", "#17becf", "#8c564b", "#e377c2", "#bcbd22", "#7f7f7f"]
+FAIL_COLOR = "#d62728"
+
+
+def color_of(events: dict, pod: str) -> str:
+    if pod == "실패":
+        return FAIL_COLOR
+    colors = events["colors"]
+    if pod not in colors:
+        colors[pod] = PALETTE[len(colors) % len(PALETTE)]
+    return colors[pod]
 
 
 def short(name: str) -> str:
@@ -217,16 +231,22 @@ def live() -> None:
         st.subheader("어느 파드가 답했나 (최근 1분)")
         if len(recent):
             chart_df = recent.assign(파드=recent["pod"].map(short), 시각=recent["ts"].dt.tz_localize(None))
+            # 줄 순서: 처음 나타난 순서, 실패는 맨 아래. 색: 파드마다 고정, 실패는 빨강
+            order = [p for p in dict.fromkeys(chart_df["파드"]) if p != "실패"]
+            if (chart_df["파드"] == "실패").any():
+                order.append("실패")
+            full = {short(k): k for k in recent["pod"].unique()}
+            colors = [color_of(events, full.get(p, p)) for p in order]
             chart = (
                 alt.Chart(chart_df)
-                .mark_circle(size=90)
+                .mark_circle(size=90, opacity=0.9)
                 .encode(
                     x=alt.X("시각:T", axis=alt.Axis(format="%H:%M:%S", title=None)),
-                    y=alt.Y("파드:N", title=None, sort=None),
-                    color=alt.Color("파드:N", legend=None),  # 파드마다 색, 실패도 "실패" 줄로 따로 보인다
+                    y=alt.Y("파드:N", title=None, sort=order),
+                    color=alt.Color("파드:N", legend=None, scale=alt.Scale(domain=order, range=colors)),
                     tooltip=["시각:T", "파드:N", "code:Q"],
                 )
-                .properties(height=260)
+                .properties(height=230)
             )
             st.altair_chart(chart, width="stretch")
         else:
