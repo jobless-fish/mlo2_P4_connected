@@ -24,7 +24,21 @@ curl.exe -s http://localhost:30001/health
 ```
 `{"status":"ok","model_loaded":true,"model_version":"demo"}` 가 나오면 성공.
 
-## 3. 시연
+## 3. 시연 화면 (브라우저, 추천)
+PowerShell 없이 브라우저 화면 하나로 보여 준다. 화면도 쿠버네티스 안의 파드로 뜬다 (PC 에 파이썬 필요 없음).
+```powershell
+docker build -t hdfs-demo-watch:local k8s/kind/desktop/watch
+kubectl apply -f k8s/kind/desktop/watch.yaml
+```
+브라우저에서 **http://localhost:30002**
+- 위: 준비된 파드 수 · 최근 1분 성공률 · 실패 누적 · 보낸 요청 수
+- 왼쪽 그래프: 0.5초마다 보낸 요청에 **어느 파드가 답했는지** 점으로 (파드마다 색)
+- 오른쪽: 파드 목록(이름·버전·상태·생성 시각), 사건 기록(파드 사라짐 / 새 파드 합류)
+- 버튼: **🗑️ 파드 하나 지우기**(가장 오래된 파드) · **🔄 새 버전으로 교체**(rollout restart) · ↺ 기록 초기화
+
+권한: `watch.yaml` 의 Role 은 이 시연에 필요한 것만 준다 (default 네임스페이스 파드 조회·삭제, hdfs-api-demo Deployment 조회·수정).
+
+## 3-1. PowerShell 로 보기 (예비)
 **창 A — 계속 요청 보내기** (어느 파드가 답했는지 찍힌다)
 ```powershell
 while ($true) { try { $r = Invoke-WebRequest http://localhost:30001/health -UseBasicParsing -DisableKeepAlive -TimeoutSec 2; "{0}  {1}  {2}" -f (Get-Date -Format HH:mm:ss), $r.StatusCode, $r.Headers['X-Served-By'] } catch { "{0}  실패" -f (Get-Date -Format HH:mm:ss) }; Start-Sleep -Milliseconds 500 }
@@ -50,14 +64,15 @@ kubectl rollout status deployment/hdfs-api-demo
 ## 발표용 녹화 (본 시연 완성 후, 발표 며칠 전)
 이미지가 PC 에 남아 있으면 다시 빌드할 필요 없이 2단계(배포)부터 한다.
 1. Docker Desktop 켜기 → `kubectl apply -f k8s/kind/desktop/api.yaml`
-2. PowerShell 창 2개를 **좌우로** 띄운다. 왼쪽: 3단계 창 A 반복 요청 · 오른쪽: `kubectl get pods -w`
+2. `kubectl apply -f k8s/kind/desktop/watch.yaml` 후 브라우저로 http://localhost:30002 (또는 PowerShell 창 2개를 좌우로)
 3. `Win + Alt + R` 로 녹화 시작 (Xbox Game Bar)
-4. 새 탭에서 `kubectl delete pod <이름 하나>` → 10초 → `kubectl rollout restart deployment/hdfs-api-demo`
+4. 화면의 **파드 하나 지우기** → 10초 → **새 버전으로 교체** 버튼 (PowerShell 이면 `kubectl delete pod` · `kubectl rollout restart`)
 5. `Win + Alt + R` 로 녹화 끝. 영상은 `동영상\캡처` 폴더
 
 12/11 확인 결과: 파드 삭제 시 실패 0건(남은 파드가 약 5초 혼자 받은 뒤 새 파드 합류), 롤링 업데이트 중 실패 0건.
 
 ## 정리
 ```powershell
+kubectl delete -f k8s/kind/desktop/watch.yaml
 kubectl delete -f k8s/kind/desktop/api.yaml
 ```
