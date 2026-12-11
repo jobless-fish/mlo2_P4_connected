@@ -1,0 +1,177 @@
+"""③ DAG 5개를 실제 Airflow 로 한 번씩 돌려 보는 시험 (dag.test). Airflow 가 없으면 건너뛴다.
+
+    pip install "apache-airflow==2.10.5" --constraint \
+      https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.11.txt
+    python -m unittest discover -s tests -p "test_automation_airflow.py" -v
+
+임시 폴더에 Airflow 메타DB(SQLite)를 새로 만들고, ①②④ 는 가짜(tests/automation_fakes.py)를 쓴다.
+"""
+from __future__ import annotations
+
+import importlib.util
+import logging
+import os
+import sys
+import tempfile
+import unittest
+from datetime import timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HAS_AIRFLOW = importlib.util.find_spec("airflow") is not None
+
+if HAS_AIRFLOW:  # airflow 를 import 하기 전에 설정을 정해야 한다
+    _HOME = tempfile.TemporaryDirectory()
+    os.environ.update({
+        "AIRFLOW_HOME": _HOME.name,
+        "AIRFLOW__CORE__DAGS_FOLDER": str(ROOT / "dags"),
+        "AIRFLOW__CORE__LOAD_EXAMPLES": "False",
+        "AIRFLOW__DATABASE__SQL_ALCHEMY_CONN": f"sqlite:///{_HOME.name}/airflow.db",
+        "AIRFLOW__CORE__UNIT_TEST_MODE": "False",
+    })
+    sys.path.insert(0, str(ROOT / "dags"))
+    sys.path.insert(0, str(ROOT / "tests"))
+
+T0_ARGS = (2026, 12, 17, 5, 0)
+
+
+@unittest.skipUnless(HAS_AIRFLOW, "Airflow 가 설치되어 있지 않음")
+class AirflowDagTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from automation_fakes import World
+
+        from common import settings as cfg
+
+        cls.w = World(demo=False)
+        os.environ.update({"TASK_RETRIES": "1", "TASK_RETRY_DELAY_SEC": "1", "TASK_RETRY_MAX_DELAY_SEC": "1",
+                           "AIRFLOW_DB_CLEAN": "0", "AIRFLOW_LOG_DIR": str(cls.w.dir / "airflow-logs")})
+        cfg.reload()
+        logging.getLogger("airflow").setLevel(logging.WARNING)
+        from airflow.models import DagBag
+        from airflow.utils import db
+
+        db.resetdb()
+        cls.bag = DagBag(include_examples=False)
+        cls.bag.sync_to_db()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.w.close()
+        for k in ("TASK_RETRIES", "TASK_RETRY_DELAY_SEC", "TASK_RETRY_MAX_DELAY_SEC", "AIRFLOW_DB_CLEAN",
+                  "AIRFLOW_LOG_DIR"):
+            os.environ.pop(k, None)
+
+    def setUp(self):
+        self.w.reset()
+        self.w.make_db()
+        self.w.slack.got.clear()
+        self.w.smtp.mails.clear()
+
+    def states(self, dr) -> dict:
+        return {ti.task_id: ti.state for ti in dr.get_task_instances()}
+
+    def test_five_dags_load_without_errors(self):
+        self.assertEqual(self.bag.import_errors, {})
+        self.assertEqual(sorted(self.bag.dag_ids), ["cleanup_dag", "drift_dag", "export_dag", "monitor_dag", "train_dag"])
+        for dag_id in ("cleanup_dag", "export_dag"):   # 24시간 운영(ALWAYS_ON=1)·D1 설정이 없으면 손 실행만
+            self.assertEqual(type(self.bag.get_dag(dag_id).timetable).__name__, "NullTimetable", dag_id)
+        monitor = self.bag.get_dag("monitor_dag")
+        self.assertEqual(monitor.timetable.summary, "*/5 * * * *")
+        self.assertFalse(monitor.catchup)
+        self.assertTrue(all(t.retry_exponential_backoff for t in monitor.tasks))
+        self.assertEqual(type(self.bag.get_dag("train_dag").timetable).__name__, "NullTimetable")  # 수동·트리거만
+
+    def test_monitor_alert_then_rollback(self):
+        import pendulum
+
+        t0 = pendulum.datetime(*T0_ARGS, tz="UTC")
+        self.w.patch(champion="4", previous="3", served="4")  # 나쁜 모델 v4 가 돌고 있다
+        # 손 실행은 실행 시각 바로 앞 5분이 집계 구간이다 → 앞 주기 [t0-10, t0-5), 이번 주기 [t0-5, t0)
+        self.w.add_predictions(t0 - timedelta(minutes=10), 300, 300, "4")
+        self.w.add_predictions(t0 - timedelta(minutes=5), 300, 300, "4")
+        dr = self.bag.get_dag("monitor_dag").test(execution_date=t0)
+        st = self.states(dr)
+        self.assertEqual((st["send_alert"], st["rollback"]), ("success", "success"), st)
+        self.assertEqual((self.w.read()["champion"], self.w.read()["served"]), ("3", "3"))
+        self.assertIn("champion v4 → v3", self.w.alerts("rollback")[0]["message"])
+        self.assertTrue(self.w.alerts("anomaly")[0]["message"].startswith("[이상] 최근 5분 300건 중 300건(100.0%)"))
+
+    def test_monitor_quiet_day_skips_branches(self):
+        import pendulum
+
+        t0 = pendulum.datetime(*T0_ARGS, tz="UTC").add(hours=1)
+        self.w.add_predictions(t0 - timedelta(minutes=5), 2000, 60, "3")  # 3% → 알림 없음
+        dr = self.bag.get_dag("monitor_dag").test(execution_date=t0)
+        st = self.states(dr)
+        self.assertEqual((st["aggregate"], st["send_alert"], st["rollback"]), ("success", "skipped", "skipped"), st)
+        self.assertEqual(dr.get_task_instance("aggregate").xcom_pull(task_ids="aggregate")["total"], 2000)
+        self.assertEqual(self.w.alerts(), [])
+
+    def test_monitor_api_down_retries_then_one_alert(self):
+        import pendulum
+
+        t0 = pendulum.datetime(*T0_ARGS, tz="UTC").add(hours=2)
+        self.w.patch(api_down=True)
+        dr = self.bag.get_dag("monitor_dag").test(execution_date=t0)
+        st = self.states(dr)
+        self.assertEqual(st["check_api_health"], "failed", st)
+        self.assertEqual(st["aggregate"], "upstream_failed", st)
+        ti = dr.get_task_instance("check_api_health")
+        self.assertEqual(ti.try_number, 2)  # 처음 + 재시도 1번
+        rows = self.w.alerts("pipeline")
+        self.assertEqual(len(rows), 1, [r["message"] for r in rows])
+        self.assertIn("[실패] monitor_dag.check_api_health · 1회 재시도 후 실패", rows[0]["message"])
+
+    def test_train_promote_and_reject(self):
+        dag = self.bag.get_dag("train_dag")
+        dr = dag.test(run_conf={"model_type": "random_forest"})
+        st = self.states(dr)
+        self.assertEqual((st["promote"], st["reload_api"], st["reject"]), ("success", "success", "skipped"), st)
+        self.assertEqual(self.w.read()["served"], "4")
+        self.w.patch(gate_result="reject")
+        dr = dag.test(execution_date=dr.execution_date + timedelta(minutes=1))
+        st = self.states(dr)
+        self.assertEqual((st["promote"], st["reload_api"], st["reject"]), ("skipped", "skipped", "success"), st)
+        self.assertEqual(self.w.read()["champion"], "4")
+        kinds = [r["message"][:4] for r in self.w.alerts("model")]
+        self.assertEqual(kinds, ["[승격]", "[거부]"])
+
+    def test_drift_detected_triggers_train_dag(self):
+        from airflow.models import DagRun
+
+        self.w.write_day_file("drift")
+        self.w.patch(drift_share={"drift": 0.276})
+        dr = self.bag.get_dag("drift_dag").test(run_conf={"day": "drift"})
+        st = self.states(dr)
+        self.assertEqual((st["notify_drift"], st["trigger_train"]), ("success", "success"), st)
+        runs = DagRun.find(dag_id="train_dag")
+        self.assertTrue(any((r.conf or {}).get("reason") == "drift" and r.conf.get("day") == "drift" for r in runs))
+        self.assertTrue(self.w.alerts("drift")[0]["message"].startswith("[드리프트] day_drift"))
+
+    def test_drift_nothing_to_check_short_circuits(self):
+        dr = self.bag.get_dag("drift_dag").test()
+        st = self.states(dr)
+        self.assertEqual((st["pick_day"], st["run_drift"], st["trigger_train"]), ("success", "skipped", "skipped"), st)
+
+    def test_cleanup_dag_prunes_old_rows(self):
+        import pendulum
+
+        t0 = pendulum.datetime(*T0_ARGS, tz="UTC").add(days=20)
+        self.w.add_predictions(t0 - timedelta(days=10), 30, 0, "3", ts_format="naive")
+        self.w.add_predictions(t0 - timedelta(days=1), 5, 0, "3", ts_format="naive")
+        dr = self.bag.get_dag("cleanup_dag").test(execution_date=t0)
+        st = self.states(dr)
+        self.assertEqual(set(st.values()), {"success"}, st)
+        out = dr.get_task_instance("prune_ops_db").xcom_pull(task_ids="prune_ops_db")
+        self.assertEqual(out["deleted"]["predictions"], 30)
+        self.assertIn("skipped", dr.get_task_instance("airflow_db_clean").xcom_pull(task_ids="airflow_db_clean"))
+
+    def test_export_dag_without_d1_skips(self):
+        dr = self.bag.get_dag("export_dag").test()
+        self.assertEqual(self.states(dr), {"export_d1": "success"})
+        self.assertIn("skipped", dr.get_task_instance("export_d1").xcom_pull(task_ids="export_d1"))
+
+
+if __name__ == "__main__":
+    unittest.main()

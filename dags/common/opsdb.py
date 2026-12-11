@@ -1,0 +1,276 @@
+"""운영 기록 SQLite(db/ops.db) 읽고 쓰기 — ③ 이 쓰는 부분만 (계약 ops_db).
+
+    predictions  ts, block_id, day, anomaly_prob, is_anomaly, model_version   ② 가 씀 → ③ 이 집계
+    alerts       ts, kind, message, sent_to                                    ③ 이 씀 → ⑤ 가 보여 줌
+    drift        ts, day, drift_share, detected, report_path, recall, ...      ④ 가 씀 → ③ 이 읽음
+
+표 생성 스크립트는 ⑤ 가 만든다. ③ 이 먼저 돌아도 멈추지 않게 alerts 만 없으면 같은 열로 만든다.
+시각은 UTC ISO 문자열(2026-12-17T05:00:00+00:00)로 쓴다. 읽을 때는 ISO(Z·+09:00 포함),
+시간대 없는 ISO(UTC 로 봄), 유닉스 초를 모두 받는다.
+"""
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+PRUNE_COLUMNS = {"predictions": "ts", "labels": "arrived_ts"}   # 24시간 운영에서 오래된 것을 지우는 표(큰 것만)
+
+TRUE_WORDS = {"1", "true", "t", "yes", "y", "anomaly", "fail"}
+FALSE_WORDS = {"0", "false", "f", "no", "n", "normal", "success"}
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def iso(dt: datetime) -> str:
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def parse_ts(value) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(float(value), timezone.utc)
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromtimestamp(float(text), timezone.utc)
+    except ValueError:
+        pass
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00").replace(" ", "T", 1))
+    except ValueError:
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+def as_bool(value) -> bool | None:
+    """1/0, true/false, Anomaly/Normal, Fail/Success. 알 수 없는 값은 None (정상으로 치지 않는다)."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    text = str(value).strip().lower() if value is not None else ""
+    if text in TRUE_WORDS:
+        return True
+    if text in FALSE_WORDS:
+        return False
+    return None
+
+
+def connect(path: Path | str) -> sqlite3.Connection:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # 팀 공통 명세서 8-1: 모든 연결은 WAL · busy_timeout=5000 · timeout=5 (잠겨도 5초 안에 포기 → 태스크 재시도가 맡는다)
+    con = sqlite3.connect(str(path), timeout=5)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=WAL")  # 여러 서비스가 같은 파일을 동시에 읽고 쓴다
+    con.execute("PRAGMA busy_timeout=5000")
+    return con
+
+
+@contextmanager
+def opened(path: Path | str):
+    """with opened(경로) as con: … 이 끝나면 연결을 닫는다 (sqlite3 의 with 는 닫지 않는다)."""
+    con = connect(path)
+    try:
+        yield con
+    finally:
+        con.close()
+
+
+def has_table(con: sqlite3.Connection, name: str) -> bool:
+    return con.execute("SELECT 1 FROM sqlite_master WHERE type IN ('table','view') AND name=?",
+                       (name,)).fetchone() is not None
+
+
+def ensure_alerts(con: sqlite3.Connection) -> None:
+    con.execute("CREATE TABLE IF NOT EXISTS alerts (ts TEXT NOT NULL, kind TEXT NOT NULL, "
+                "message TEXT NOT NULL, sent_to TEXT)")
+
+
+@dataclass
+class Bucket:
+    """한 집계 구간 [start, end) 의 판정 모음."""
+    start: datetime
+    end: datetime
+    total: int = 0
+    anomalies: int = 0
+    unknown: int = 0
+    by_version: dict[str, list[int]] = field(default_factory=dict)  # 버전 → [건수, 이상 건수]
+    days: set[str] = field(default_factory=set)
+    top: list[tuple[float, str]] = field(default_factory=list)       # (이상 확률, 블록) 상위 몇 개
+
+    @property
+    def rate(self) -> float:
+        return self.anomalies / self.total if self.total else 0.0
+
+    def version(self, ver: str | None) -> tuple[int, int]:
+        """그 버전의 (건수, 이상 건수). ver 가 None 이면 전체."""
+        if ver is None:
+            return self.total, self.anomalies
+        n, k = self.by_version.get(str(ver), [0, 0])
+        return n, k
+
+    def main_version(self) -> str | None:
+        if not self.by_version:
+            return None
+        return max(self.by_version.items(), key=lambda kv: kv[1][0])[0]
+
+    def add(self, block_id, prob, flag: bool, ver: str, day) -> None:
+        self.total += 1
+        self.anomalies += int(flag)
+        slot = self.by_version.setdefault(ver, [0, 0])
+        slot[0] += 1
+        slot[1] += int(flag)
+        if day is not None and str(day) != "":
+            self.days.add(str(day))
+        if flag:
+            try:
+                p = float(prob)
+            except (TypeError, ValueError):
+                p = 1.0
+            self.top.append((p, str(block_id)))
+            if len(self.top) > 20:
+                self.top.sort(reverse=True)
+                del self.top[3:]
+
+    def examples(self, n: int = 3) -> list[str]:
+        return [b for _, b in sorted(self.top, reverse=True)[:n]]
+
+
+def buckets(con: sqlite3.Connection, edges: list[tuple[datetime, datetime]], limit: int = 300_000) -> list[Bucket]:
+    """구간 여러 개를 한 번에 집계한다. 표는 넣은 순서가 시간 순서라 뒤에서부터 읽다가 가장 이른 시작 전이면 멈춘다."""
+    out = [Bucket(s, e) for s, e in edges]
+    if not out or not has_table(con, "predictions"):
+        return out
+    earliest = min(b.start for b in out)
+    cur = con.execute("SELECT ts, block_id, day, anomaly_prob, is_anomaly, model_version FROM predictions "
+                      "ORDER BY rowid DESC LIMIT ?", (limit,))
+    older_streak = 0
+    for row in cur:
+        ts = parse_ts(row["ts"])
+        if ts is None:
+            continue
+        if ts < earliest:
+            older_streak += 1
+            if older_streak >= 200:  # 시계가 조금 어긋난 줄은 넘어가고, 계속 옛날이면 멈춘다
+                break
+            continue
+        older_streak = 0
+        for b in out:
+            if b.start <= ts < b.end:
+                flag = as_bool(row["is_anomaly"])
+                if flag is None:
+                    b.unknown += 1
+                else:
+                    ver = "?" if row["model_version"] is None else str(row["model_version"])
+                    b.add(row["block_id"], row["anomaly_prob"], flag, ver, row["day"])
+    return out
+
+
+def latest_version(con: sqlite3.Connection) -> str | None:
+    if not has_table(con, "predictions"):
+        return None
+    row = con.execute("SELECT model_version FROM predictions ORDER BY rowid DESC LIMIT 1").fetchone()
+    return None if row is None or row[0] is None else str(row[0])
+
+
+def day_activity(con: sqlite3.Connection, noday_as: str = "", noday_min: int = 1) -> list[tuple[str, datetime | None]]:
+    """판정이 들어온 일차를 들어온 순서대로, 그 일차의 마지막 판정 시각과 함께.
+
+    noday_as 를 주면 day 없이(NULL·빈 값) 들어온 판정도 noday_min 건 이상일 때 그 일차로 친다.
+    ② 송신기가 --file data/day_drift.csv 로 보낸 변형 배치는 day 가 비어 있기 때문이다.
+    """
+    if not has_table(con, "predictions"):
+        return []
+    spans: dict[str, list[int]] = {}   # 일차 → [처음 rowid, 마지막 rowid]
+    for r in con.execute("SELECT day, MIN(rowid) AS first, MAX(rowid) AS last FROM predictions "
+                         "WHERE day IS NOT NULL AND day <> '' GROUP BY day"):
+        spans[str(r["day"])] = [r["first"], r["last"]]
+    if noday_as:
+        r = con.execute("SELECT COUNT(*) AS n, MIN(rowid) AS first, MAX(rowid) AS last FROM predictions "
+                        "WHERE day IS NULL OR day = ''").fetchone()
+        if r["n"] and r["n"] >= noday_min:
+            old = spans.get(noday_as)
+            spans[noday_as] = [min(old[0], r["first"]), max(old[1], r["last"])] if old else [r["first"], r["last"]]
+    out = []
+    for day, (_, last) in sorted(spans.items(), key=lambda kv: kv[1][0]):
+        ts = con.execute("SELECT ts FROM predictions WHERE rowid=?", (last,)).fetchone()
+        out.append((day, parse_ts(ts[0]) if ts else None))
+    return out
+
+
+def drift_checked_days(con: sqlite3.Connection) -> set[str]:
+    if not has_table(con, "drift"):
+        return set()
+    return {str(r[0]) for r in con.execute("SELECT DISTINCT day FROM drift WHERE day IS NOT NULL")}
+
+
+def drift_checked_at(con: sqlite3.Connection) -> dict[str, datetime | None]:
+    """일차 → 마지막으로 드리프트를 잰 시각. 24시간 운영에서 같은 일차가 다음 바퀴에 다시 들어오면 다시 재려고."""
+    if not has_table(con, "drift"):
+        return {}
+    out: dict[str, datetime | None] = {}
+    for r in con.execute("SELECT day, ts FROM drift WHERE day IS NOT NULL"):
+        day, ts = str(r[0]), parse_ts(r[1])
+        old = out.get(day)
+        out[day] = ts if old is None or (ts is not None and ts > old) else old
+    return out
+
+
+def rows_after(con: sqlite3.Connection, day: str, since: datetime | None, need: int, noday_as: str = "") -> bool:
+    """그 일차의 판정이 since 뒤에 need 건 이상 새로 들어왔는가 (뒤에서 need 번째 판정의 시각으로 본다)."""
+    if since is None or not has_table(con, "predictions"):
+        return False
+    if noday_as and day == noday_as:
+        cond, args = "(day IS NULL OR day = '' OR CAST(day AS TEXT) = ?)", (day,)
+    else:
+        cond, args = "CAST(day AS TEXT) = ?", (str(day),)
+    row = con.execute(f"SELECT ts FROM predictions WHERE {cond} ORDER BY rowid DESC LIMIT 1 OFFSET ?",
+                      (*args, max(need, 1) - 1)).fetchone()
+    ts = parse_ts(row[0]) if row else None
+    return ts is not None and ts > since
+
+
+def prune_before(con: sqlite3.Connection, table: str, cutoff: datetime, chunk: int = 5000) -> int:
+    """cutoff 보다 오래된 줄을 앞에서부터 지운다 (24시간 운영의 보관 기간). 지운 줄 수.
+
+    표는 넣은 순서가 시간 순서라 앞에서부터 읽다가 처음으로 새 줄(또는 시각을 못 읽는 줄)을 만나면 멈춘다.
+    시각 형식이 섞여 있어도(② 'YYYY-MM-DD HH:MM:SS', ISO) 파이썬에서 읽어 비교한다. 다른 서비스가 오래 기다리지 않게 조금씩 지운다.
+    """
+    col = PRUNE_COLUMNS[table]               # 정해진 표만 (이름을 밖에서 받지 않는다)
+    if not has_table(con, table):
+        return 0
+    deleted = 0
+    while True:
+        rows = con.execute(f"SELECT rowid, {col} FROM {table} ORDER BY rowid LIMIT ?", (chunk,)).fetchall()
+        last_old = None
+        stopped = False
+        for r in rows:
+            ts = parse_ts(r[1])
+            if ts is None or ts >= cutoff:
+                stopped = True
+                break
+            last_old = r[0]
+        if last_old is not None:
+            deleted += con.execute(f"DELETE FROM {table} WHERE rowid <= ?", (last_old,)).rowcount
+            con.commit()
+        if stopped or last_old is None or len(rows) < chunk:
+            return deleted
+
+
+def drift_row(con: sqlite3.Connection, day: str) -> dict | None:
+    """그 일차의 가장 최근 드리프트 기록."""
+    if not has_table(con, "drift"):
+        return None
+    row = con.execute("SELECT * FROM drift WHERE CAST(day AS TEXT)=? ORDER BY rowid DESC LIMIT 1",
+                      (str(day),)).fetchone()
+    return dict(row) if row else None

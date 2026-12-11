@@ -1,0 +1,500 @@
+"""③ 자동화 시험 (Airflow 없이). 실행: python -m unittest discover -s tests -p "test_automation*.py" -v
+
+WBS 완료 기준과 맞춘 시험
+- 3.2 시험 메시지가 Slack·메일 두 곳에 도착            → NotifyTests.test_send_test_reaches_both
+- 3.3 5일차 송신 중 알림 도착                          → MonitorTests.test_day5_rate_sends_one_alert
+- 3.4 API 를 멈추면 실패 알림 1건                      → MonitorTests.test_api_down_one_failure_alert
+- 3.5 나쁜 모델 투입 후 2주기 안에 롤백, 이전 버전으로 판정 → MonitorTests.test_bad_model_rolls_back_in_two_cycles
+- 기획서 7-6 변형 배치 → 드리프트 감지 → 재학습 → 승격/거부 알림 → DriftTests
+- 팀 공통 명세서 8-1 DB 연결 · 12장 DB 경로 변수 · 15장 CLI JSON → test_connect_pragmas, test_db_path_order,
+  test_send_test_reaches_both
+"""
+from __future__ import annotations
+
+import contextlib
+import email
+import email.policy
+import io
+import json
+import os
+import sys
+import unittest
+from datetime import timedelta
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "dags"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from automation_fakes import World, utc  # noqa: E402
+
+from common import api, checks, jobs, notify, opsdb  # noqa: E402
+from common import settings as cfg  # noqa: E402
+
+T0 = utc(2026, 12, 17, 5, 0)  # 14:00 KST
+FIVE = timedelta(minutes=5)
+
+
+class Base(unittest.TestCase):
+    demo = False
+    env: dict = {}
+
+    def setUp(self):
+        self.w = World(demo=self.demo)
+        self._extra = {k: os.environ.get(k) for k in self.env}
+        os.environ.update(self.env)
+        cfg.reload()
+
+    def tearDown(self):
+        for k, v in self._extra.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self.w.close()
+        cfg.reload()
+
+
+class SettingsTests(unittest.TestCase):
+    def tearDown(self):
+        for k in ("DEMO_MODE", "ALERT_RATE", "ROLLBACK_RATE", "SLACK_WEBHOOK_URL", "SLACK_WEBHOOK_ALERTS",
+                  "SLACK_WEBHOOK_PIPELINE", "NODAY_AS"):
+            os.environ.pop(k, None)
+        cfg.reload()
+
+    def test_plan_defaults(self):
+        os.environ["DEMO_MODE"] = "0"
+        s = cfg.reload()
+        self.assertEqual(s.schedule, "*/5 * * * *")
+        self.assertEqual((s.alert_rate, s.alert_min, s.rollback_rate, s.rollback_cycles), (0.04, 10, 0.15, 2))
+        self.assertEqual((s.retries, s.retry_delay.seconds, s.retry_max_delay.seconds), (3, 30, 120))
+        self.assertEqual(s.alert_cooldown, timedelta(0))  # 평소에는 "같은 실행에 한 번"만
+        self.assertEqual((s.noday_as, s.noday_min), ("drift", 100))  # ② 변형 배치는 day 없이 저장된다
+        os.environ["NODAY_AS"] = "off"
+        self.assertEqual(cfg.reload().noday_as, "")
+
+    def test_demo_mode(self):
+        os.environ["DEMO_MODE"] = "1"
+        s = cfg.reload()
+        self.assertEqual(s.schedule, timedelta(seconds=30))
+        self.assertEqual((s.retries, s.retry_delay.seconds), (1, 10))
+        self.assertGreater(s.alert_cooldown, timedelta(0))
+        # API 를 멈춘 뒤 실패 알림까지 최악의 경우: 다음 주기 + 응답 대기 2번 + 재시도 간격 < 1분
+        worst = s.monitor_every.seconds + 2 * s.http_timeout + s.retry_delay.seconds
+        self.assertLess(worst, 60)
+
+    def test_bad_values_rejected(self):
+        os.environ["ALERT_RATE"] = "4"
+        with self.assertRaises(ValueError):
+            cfg.reload()
+        os.environ["ALERT_RATE"] = "0.2"
+        with self.assertRaises(ValueError):  # 롤백 기준이 알림 기준보다 낮으면 안 된다
+            cfg.reload()
+
+    def test_db_path_order(self):
+        """명세서 16장 #7: OPS_DB(③) → DB_PATH(②) → db/ops.db. 상대 경로는 저장소 루트 기준."""
+        keys = ("PROJECT_DIR", "OPS_DB", "DB_PATH")
+        old = {k: os.environ.get(k) for k in keys}
+        root = Path("/srv/hdfs-ops")
+        try:
+            os.environ["PROJECT_DIR"] = str(root)
+            os.environ.pop("OPS_DB", None)
+            os.environ.pop("DB_PATH", None)
+            self.assertEqual(cfg.reload().ops_db, root / "db" / "ops.db")
+            os.environ["DB_PATH"] = "db/ops.db"  # ② 기본값 그대로 → Airflow 작업 폴더가 아니라 저장소 기준
+            self.assertEqual(cfg.reload().ops_db, root / "db" / "ops.db")
+            os.environ["DB_PATH"] = "/data/shared.db"
+            self.assertEqual(cfg.reload().ops_db, Path("/data/shared.db"))
+            os.environ["OPS_DB"] = "/data/ops.db"  # 둘 다 있으면 ③ 이름이 먼저
+            self.assertEqual(cfg.reload().ops_db, Path("/data/ops.db"))
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_shared_webhook_and_secret_not_in_summary(self):
+        os.environ["SLACK_WEBHOOK_URL"] = "https://hooks.slack.test/T000/SECRET"
+        s = cfg.reload()
+        self.assertEqual(s.slack_alerts, s.slack_pipeline)
+        self.assertNotIn("SECRET", s.summary())
+
+
+class OpsDbTests(Base):
+    def test_parse_formats(self):
+        for text in ("2026-12-17T05:00:00+00:00", "2026-12-17T05:00:00Z", "2026-12-17 05:00:00",
+                     "2026-12-17T14:00:00+09:00", str(T0.timestamp()), T0.timestamp()):
+            self.assertEqual(opsdb.parse_ts(text), T0, text)
+        self.assertIsNone(opsdb.parse_ts("어제"))
+        self.assertEqual([opsdb.as_bool(x) for x in (1, "0", "true", "Anomaly", "Fail", "normal", "?", None)],
+                         [True, False, True, True, True, False, None, None])
+
+    def test_connect_pragmas(self):
+        """명세서 8-1: 모든 연결은 WAL · busy_timeout=5000."""
+        with opsdb.opened(self.w.db) as con:
+            self.assertEqual(con.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            self.assertEqual(con.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
+
+    def test_buckets_mixed_timestamps_and_versions(self):
+        self.w.add_predictions(T0 - FIVE, 100, 2, "3", ts_format="z")
+        self.w.add_predictions(T0, 50, 10, "3", ts_format="naive")
+        self.w.add_predictions(T0, 50, 40, "4", ts_format="epoch")
+        with opsdb.opened(self.w.db) as con:
+            prev, cur = opsdb.buckets(con, [(T0 - FIVE, T0), (T0, T0 + FIVE)])
+        self.assertEqual((prev.total, prev.anomalies), (100, 2))
+        self.assertEqual((cur.total, cur.anomalies), (100, 50))
+        self.assertEqual(cur.version("4"), (50, 40))
+        self.assertEqual(cur.version("3"), (50, 10))
+        self.assertEqual(len(cur.examples(3)), 3)
+        self.assertEqual(cur.days, {"5"})
+
+    def test_no_tables_yet(self):
+        self.w.db.unlink()
+        with opsdb.opened(self.w.db) as con:
+            (b,) = opsdb.buckets(con, [(T0, T0 + FIVE)])
+            self.assertEqual(b.total, 0)
+            self.assertEqual(opsdb.day_activity(con), [])
+
+
+class CheckTests(Base):
+    def bucket(self, n, k, ver="3"):
+        b = opsdb.Bucket(T0, T0 + FIVE)
+        for i in range(n):
+            b.add(f"blk_{i}", 0.9 if i < k else 0.1, i < k, ver, 5)
+        return b
+
+    def test_alert_threshold_4pct_and_10(self):
+        self.assertTrue(checks.decide_alert(self.bucket(2000, 106)))   # 5일차 5.31%
+        self.assertFalse(checks.decide_alert(self.bucket(2000, 79)))   # 1일차 3.97%
+        self.assertFalse(checks.decide_alert(self.bucket(18, 9)))      # 50% 지만 이상 9건
+        self.assertFalse(checks.decide_alert(self.bucket(0, 0)))
+
+    def test_alert_message_format(self):
+        msg = checks.alert_message(self.bucket(2000, 112), "3")
+        self.assertTrue(msg.startswith("[이상] 최근 5분 2,000건 중 112건(5.6%) · 모델 v3 · 예: blk_"), msg)
+        self.assertIn("구간 12-17 14:00~14:05 KST", checks.kst_range(T0, T0 + FIVE))
+
+    def test_spike_two_cycles_champion_only(self):
+        good, bad = self.bucket(500, 15, "4"), self.bucket(500, 500, "4")
+        self.assertTrue(checks.check_spike([bad, bad], "4"))
+        self.assertFalse(checks.check_spike([good, bad], "4"))      # 1주기만 급증
+        self.assertFalse(checks.check_spike([bad, bad], "3"))       # 지금 champion(v3) 판정은 정상
+        self.assertFalse(checks.check_spike([bad], "4"))
+        self.assertIn("[롤백] 경보 비율 100.0% 이상 2주기 연속 → champion v4 → v3",
+                      checks.rollback_message([bad, bad], "4", "3"))
+
+    def test_gate_choice(self):
+        self.assertEqual(checks.gate_choice("promote"), "promote")
+        self.assertEqual(checks.gate_choice(("reject", "F1 낮음")), "reject")
+        self.assertEqual(checks.gate_choice(True), "promote")
+        with self.assertRaises(ValueError):
+            checks.gate_choice("maybe")
+
+    def test_day_files_and_next_drift_day(self):
+        data = self.w.dir / "data"
+        self.assertEqual(checks.day_file(data, "5").name, "day_05.csv")
+        self.assertEqual(checks.day_file(data, "drift").name, "day_drift.csv")
+        self.w.write_day_file("5")
+        self.w.write_day_file("drift")
+        quiet = timedelta(seconds=20)
+        act = [("4", T0), ("5", T0), ("drift", T0 + timedelta(seconds=50))]
+        now = T0 + timedelta(minutes=1)
+        self.assertEqual(checks.next_drift_day(act, set(), data, now, quiet)[0], "5")       # 4일차는 파일 없음
+        self.assertIsNone(checks.next_drift_day(act, {"5"}, data, now, quiet))              # drift 는 아직 송신 중
+        self.assertEqual(checks.next_drift_day(act, {"5"}, data, now + quiet, quiet)[0], "drift")
+
+
+class NotifyTests(Base):
+    def test_routes_by_kind(self):
+        expect = {"anomaly": "slack#alerts,email", "pipeline": "slack#pipeline,email",
+                  "rollback": "slack#alerts,slack#pipeline,email", "model": "slack#pipeline", "drift": "slack#alerts"}
+        for kind, sent in expect.items():
+            self.assertEqual(notify.notify(kind, f"[{kind}] 시험")["sent_to"], sent, kind)
+        self.assertEqual(len(self.w.alerts()), 5)
+        self.assertEqual(len(self.w.slack.texts("alerts")), 3)
+        self.assertEqual(len(self.w.slack.texts("pipeline")), 3)
+        self.assertEqual(len(self.w.smtp.mails), 3)
+        subject = email.message_from_string(self.w.smtp.mails[0], policy=email.policy.default)["Subject"]
+        self.assertEqual(subject, "[HDFS 운영] [anomaly] 시험")  # 한글 제목이 깨지지 않는다
+
+    def test_send_test_reaches_both(self):
+        r = notify.send_test()
+        self.assertEqual(r["sent_to"], "slack#pipeline,email")
+        self.assertIn("[시험] 알림 연결 확인", self.w.slack.texts("pipeline")[0])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(notify.main(["--test"]), 0)
+        out = json.loads(buf.getvalue())  # 명세서 15장: CLI 결과는 JSON
+        self.assertEqual((out["sent_to"], out["ok"]), ("slack#pipeline,email", True))
+        self.assertNotIn(self.w.slack.url, buf.getvalue())  # 웹훅 주소는 출력에도 없다
+
+    def test_same_run_only_once(self):
+        a = notify.notify("anomaly", "[이상] 첫 번째", tag="구간 A")
+        b = notify.notify("anomaly", "[이상] 다시 보냄", tag="구간 A")
+        c = notify.notify("anomaly", "[이상] 다른 구간", tag="구간 B")
+        self.assertEqual((a["skipped"], b["skipped"], c["skipped"]), ("", "같은 실행", ""))
+        self.assertEqual(len(self.w.alerts("anomaly")), 2)
+        self.assertTrue(self.w.alerts("anomaly")[0]["message"].endswith("· 구간 A"))
+
+    def test_cooldown(self):
+        cd = timedelta(minutes=3)
+        notify.notify("pipeline", "[실패] monitor_dag.check_api_health · 원인 1", cooldown=cd)
+        r = notify.notify("pipeline", "[실패] monitor_dag.check_api_health · 원인 2", cooldown=cd)
+        self.assertEqual(r["skipped"], "쿨다운")
+        r = notify.notify("pipeline", "[실패] train_dag.train · 원인", cooldown=cd)
+        self.assertEqual(r["skipped"], "")
+
+    def test_records_even_when_nothing_reachable(self):
+        os.environ.update({"SLACK_WEBHOOK_ALERTS": "http://127.0.0.1:9/x", "SMTP_PORT": "9"})
+        cfg.reload()
+        r = notify.notify("anomaly", "[이상] 갈 곳 없음")
+        self.assertEqual(r["sent_to"], "-")
+        self.assertEqual(len(self.w.alerts()), 1)
+        with self.assertRaises(ValueError):
+            notify.notify("weird", "x")
+
+    def test_on_failure_once_per_run(self):
+        class TI:
+            dag_id, task_id, run_id, max_tries = "monitor_dag", "check_api_health", "scheduled__1", 3
+            log_url = "http://localhost:8080/log?x=1"
+
+        ctx = {"task_instance": TI(), "exception": api.ApiError("GET /health 연결 실패")}
+        notify.on_failure(ctx)
+        notify.on_failure(ctx)  # 같은 실행에서 다른 태스크가 또 실패해도 1번
+        rows = self.w.alerts("pipeline")
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["message"].startswith(
+            "[실패] monitor_dag.check_api_health · 3회 재시도 후 실패 · ApiError: GET /health 연결 실패 · 로그 http"))
+        self.assertIn("실행 monitor_dag/scheduled__1", rows[0]["message"])
+
+    def test_webhook_url_never_stored(self):
+        notify.notify("rollback", "[롤백] 시험")
+        for row in self.w.alerts():
+            self.assertNotIn(self.w.slack.url, row["message"] + row["sent_to"])
+
+
+class MonitorTests(Base):
+    def test_day5_rate_sends_one_alert(self):
+        self.w.add_predictions(T0, 2000, 106, "3")  # 5일차 2,000건, 5.3%
+        out = jobs.monitor_once(now=T0 + FIVE + timedelta(seconds=3))
+        self.assertTrue(out["alert"]["sent_to"].startswith("slack#alerts"))
+        self.assertIsNone(out["rollback"])
+        msg = self.w.alerts("anomaly")[0]["message"]
+        self.assertTrue(msg.startswith("[이상] 최근 5분 2,000건 중 106건(5.3%) · 모델 v3 · 예: blk_3_0"), msg)
+        jobs.monitor_once(now=T0 + FIVE + timedelta(seconds=40))  # 같은 구간을 다시 돌려도
+        self.assertEqual(len(self.w.alerts("anomaly")), 1)       # 알림은 1번 (멱등)
+        self.assertEqual(len(self.w.smtp.mails), 1)
+
+    def test_normal_day_no_alert(self):
+        self.w.add_predictions(T0, 2000, 79, "3")  # 1일차 3.97%
+        out = jobs.monitor_once(now=T0 + FIVE)
+        self.assertIsNone(out["alert"])
+        self.assertEqual(self.w.alerts(), [])
+
+    def test_bad_model_rolls_back_in_two_cycles(self):
+        jobs.bad_model()                              # 시연 6단계: v4 강제 투입 + /reload
+        self.assertEqual(self.w.read()["served"], "4")
+        self.w.add_predictions(T0, 300, 300, "4")     # 1주기: 전부 이상
+        first = jobs.monitor_once(now=T0 + FIVE)
+        self.assertIsNone(first["rollback"])          # 1주기만으로는 롤백하지 않는다
+        self.w.add_predictions(T0 + FIVE, 300, 300, "4")
+        second = jobs.monitor_once(now=T0 + 2 * FIVE)  # 2주기 연속 → 롤백
+        self.assertEqual(second["rollback"]["sent_to"], "slack#alerts,slack#pipeline,email")
+        st = self.w.read()
+        self.assertEqual((st["champion"], st["served"]), ("3", "3"))  # API 가 이전 버전으로 판정을 이어 간다
+        self.assertIn("champion v4 → v3", self.w.alerts("rollback")[0]["message"])
+        self.w.add_predictions(T0 + 2 * FIVE, 300, 9, "3")  # 롤백 뒤 v3 정상, 앞 주기의 v4 판정이 남아 있어도
+        third = jobs.monitor_once(now=T0 + 3 * FIVE)
+        self.assertIsNone(third["rollback"])                # 다시 롤백하지 않는다
+        self.assertEqual(len(self.w.alerts("rollback")), 1)
+        self.assertEqual([x[0] for x in st["log"]], ["bad", "rollback"])
+
+    def test_api_down_one_failure_alert(self):
+        os.environ.update({"TASK_RETRIES": "1", "TASK_RETRY_DELAY_SEC": "0"})
+        cfg.reload()
+        try:
+            self.w.patch(api_down=True)
+            with self.assertRaises(api.ApiError):
+                jobs.check_api_health()
+            jobs._with_retries("monitor_dag.check_api_health", jobs.monitor_once)
+            rows = self.w.alerts("pipeline")
+            self.assertEqual(len(rows), 1)
+            self.assertIn("[실패] monitor_dag.check_api_health · 1회 재시도 후 실패", rows[0]["message"])
+            self.w.patch(api_down=False)  # 재시작 후 정상
+            self.assertEqual(jobs.check_api_health()["version"], "3")
+        finally:
+            for k in ("TASK_RETRIES", "TASK_RETRY_DELAY_SEC"):
+                os.environ.pop(k, None)
+
+    def test_api_unreachable_is_api_error(self):
+        os.environ["API_URL"] = "http://127.0.0.1:9"
+        cfg.reload()
+        with self.assertRaises(api.ApiError) as e:
+            api.health()
+        self.assertIn("연결 실패", str(e.exception))
+        self.assertIsNone(api.served_version())
+
+
+class DemoMonitorTests(Base):
+    demo = True
+
+    def test_demo_cooldown_keeps_failure_alert_single(self):
+        class TI:
+            dag_id, task_id, max_tries, log_url = "monitor_dag", "check_api_health", 1, ""
+
+        for i in range(4):  # 30초마다 실패해도 쿨다운(3분) 동안 1건
+            ti = TI()
+            ti.run_id = f"scheduled__{i}"
+            notify.on_failure({"task_instance": ti, "exception": api.ApiError("down")})
+        self.assertEqual(len(self.w.alerts("pipeline")), 1)
+        self.assertTrue(self.w.slack.texts("pipeline")[0].startswith("(시연) [실패]"))
+
+
+class TrainTests(Base):
+    def test_promote_and_reload(self):
+        r = jobs.train_flow(tag="실행 train_dag/manual__1")
+        st = self.w.read()
+        self.assertEqual((st["champion"], st["previous"], st["served"]), ("4", "3", "4"))
+        self.assertEqual(r["sent_to"], "slack#pipeline")
+        self.assertTrue(self.w.alerts("model")[0]["message"].startswith("[승격] v3 → v4 champion"))
+
+    def test_reject_keeps_champion(self):
+        self.w.patch(gate_result="reject")
+        jobs.train_flow()
+        st = self.w.read()
+        self.assertEqual((st["champion"], st["served"]), ("3", "3"))
+        self.assertTrue(self.w.alerts("model")[0]["message"].startswith("[거부] v4 · "))
+
+    def test_reload_mismatch_is_error(self):
+        self.w.patch(api_down=False)
+        info = jobs.promote(jobs.train())
+        self.w.patch(champion="9")  # API 가 다른 버전을 올리면 승격 알림 대신 오류 → 재시도
+        with self.assertRaises(api.ApiError):
+            jobs.reload_api(info)
+        self.assertEqual(self.w.alerts("model"), [])
+
+
+class DriftTests(Base):
+    def test_finished_day_checked_once(self):
+        self.w.write_day_file("5")
+        self.w.add_predictions(T0, 100, 5, "3", day=5, span=timedelta(minutes=1))
+        sending = T0 + timedelta(seconds=70)             # 마지막 판정 10초 뒤: 아직 송신 중으로 본다
+        self.assertIsNone(jobs.drift_once(now=sending))
+        done = T0 + timedelta(minutes=10)
+        self.assertIsNotNone(jobs.drift_once(now=done))  # 송신이 끝난 5일차 검사, 감지 안 됨
+        self.assertIsNone(jobs.drift_once(now=done))     # 이미 잰 일차는 다시 재지 않는다
+        self.assertEqual(self.w.alerts(), [])
+        self.assertEqual([x for x in self.w.read()["log"] if x[0] == "train"], [])
+
+    def test_drift_batch_triggers_retrain(self):
+        self.w.write_day_file("drift")
+        self.w.patch(drift_share={"drift": 0.276})
+        r = jobs.drift_once({"day": "drift"})
+        self.assertTrue(r["detected"])
+        self.assertEqual(r["drift_share"], 0.276)
+        msg = self.w.alerts("drift")[0]["message"]
+        self.assertTrue(msg.startswith("[드리프트] day_drift · 드리프트 열 비율 0.276 ≥ 0.25 → 재학습 시작"), msg)
+        self.assertEqual(self.w.read()["champion"], "4")  # 재학습 → 게이트 통과 → 승격
+        self.assertEqual(len(self.w.alerts("model")), 1)
+
+    def test_manual_missing_file(self):
+        with self.assertRaises(FileNotFoundError):
+            jobs.pick_day({"day": "7"})
+
+    def test_noday_batch_is_drift_batch(self):
+        """② 송신기 --file data/day_drift.csv 는 day 없이(NULL) 저장한다 (part2-api 1차 구현).
+        시각도 ② 형식("YYYY-MM-DD HH:MM:SS", UTC) 그대로 넣는다."""
+        self.w.write_day_file("drift")
+        self.w.write_day_file("5")
+        self.w.patch(drift_share={"drift": 0.276})
+        self.w.add_predictions(T0 - timedelta(minutes=30), 200, 9, "3", day=5, ts_format="naive")
+        self.w.add_predictions(T0, 150, 0, "3", day=None, span=timedelta(minutes=1), ts_format="naive")
+        done = T0 + timedelta(minutes=10)
+        first = jobs.drift_once(now=done)                 # 먼저 들어온 5일차부터 (감지 안 됨)
+        self.assertEqual((first["day"], first["detected"]), ("5", False))
+        r = jobs.drift_once(now=done)                     # day 없는 150건 → "drift" 일차로 검사
+        self.assertEqual((r["day"], r["detected"]), ("drift", True))
+        self.assertTrue(r["path"].endswith("day_drift.csv"), r["path"])
+        self.assertEqual(self.w.read()["champion"], "4")  # 재학습 → 승격
+        self.assertIsNone(jobs.drift_once(now=done))      # 한 번만
+
+    def test_few_noday_rows_ignored(self):
+        """Swagger 로 몇 건 시험한 판정(day 없음)은 변형 배치로 보지 않는다."""
+        self.w.write_day_file("drift")
+        self.w.add_predictions(T0, 3, 0, "3", day=None, ts_format="naive")
+        self.assertIsNone(jobs.drift_once(now=T0 + timedelta(minutes=10)))
+
+
+class ExportTests(Base):
+    """⑤ 대시보드(part5-dashboard)의 '알림 이력'·'DAG 실행 상태' 등록 형식."""
+
+    def read_csv(self, path):
+        import csv
+
+        with open(path, encoding="utf-8-sig") as f:
+            return list(csv.DictReader(f))
+
+    def failure(self):
+        class TI:
+            dag_id, task_id, run_id, max_tries, log_url = "monitor_dag", "check_api_health", "scheduled__9", 3, ""
+
+        notify.on_failure({"task_instance": TI(), "exception": api.ApiError("down")})
+
+    def test_without_airflow_uses_failure_alerts(self):
+        from common import export
+
+        self.failure()
+        notify.notify("anomaly", "[이상] 시험", tag="구간 A")
+        out = self.w.dir / "reports" / "automation"
+        r = export.export(out, airflow_url="http://127.0.0.1:9")
+        self.assertEqual((r["alerts"], r["dag_runs"]), (2, 1))
+        self.assertIn("연결 실패", r["dag_runs_source"])
+        alerts = self.read_csv(out / "alerts.csv")
+        self.assertEqual(list(alerts[0]), ["ts", "kind", "message", "sent_to"])
+        runs = self.read_csv(out / "dag_runs.csv")
+        self.assertEqual(list(runs[0]), ["dag_id", "state", "run_id", "ts", "try_number", "reason"])
+        self.assertEqual((runs[0]["dag_id"], runs[0]["state"], runs[0]["run_id"]),
+                         ("monitor_dag", "failed", "scheduled__9"))
+        self.assertTrue(runs[0]["reason"].startswith("check_api_health: 3회 재시도 후 실패"))
+
+    def test_with_airflow_rest_api(self):
+        import base64
+        import json as _json
+        from http.server import BaseHTTPRequestHandler
+
+        from automation_fakes import _Server
+
+        from common import export
+
+        seen = []
+
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Authorization")))
+                dag = self.path.split("/")[4]
+                body = {"dag_runs": [{"dag_run_id": f"scheduled__{dag}", "state": "success", "run_type": "scheduled",
+                                      "end_date": "2026-12-17T05:05:03+00:00", "conf": {}}]}
+                raw = _json.dumps(body).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, *a):
+                pass
+
+        srv = _Server(H)
+        try:
+            r = export.export(self.w.dir / "out", srv.url, "airflow", "pw")
+        finally:
+            srv.close()
+        self.assertEqual((r["dag_runs"], r["dag_runs_source"]), (3, "Airflow REST API"))
+        self.assertTrue(seen[0][0].startswith("/api/v1/dags/monitor_dag/dagRuns?"))
+        self.assertEqual(seen[0][1], "Basic " + base64.b64encode(b"airflow:pw").decode())
+        runs = self.read_csv(self.w.dir / "out" / "dag_runs.csv")
+        self.assertEqual([x["dag_id"] for x in runs], ["monitor_dag", "train_dag", "drift_dag"])
+
+
+if __name__ == "__main__":
+    unittest.main()
