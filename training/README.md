@@ -27,6 +27,9 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 | `training/train.py` | `run(model_type) -> str` (계약), `train_and_register() -> dict` (자세한 결과) |
 | `training/registry.py` | `gate`, `promote`, `reject`, `rollback`, `make_bad_model`, `load_champion` (계약) + `gate_detail`, `status` |
 | `training/export.py` | 대시보드 등록용 CSV |
+| `training/compare.py` | 모델 4종 비교 (등록 없음) → `reports/part1/model_comparison.csv|png` |
+| `training/models.py` | IsolationForest 를 0~1 점수로 바꾸는 래퍼 (비교 전용) |
+| `training/requirements-extra.txt` | xgboost (비교 실험 때만 설치, 팀 이미지에는 없음) |
 | `training/demo.py` | 전체 시나리오 확인 |
 | `data_prep/split.py` | 원본 → `data/train.csv`, `data/day_01~10.csv`, `data/analysis/anomaly_type.csv` |
 | `tests/test_part1_contract.py` | 합성 데이터 + 임시 MLflow 로 계약 시험 (원본 데이터 불필요) |
@@ -63,6 +66,11 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 
 # 대시보드용 CSV
 .venv\Scripts\python -m training.export
+
+# 모델 선택 근거: 같은 구간에서 4종 비교 (xgboost 는 먼저 pip install -r training\requirements-extra.txt)
+.venv\Scripts\python -m training.compare
+# 버전을 만드는 이유 메모 남기기 (자동 사유 앞에 붙음)
+.venv\Scripts\python -m training.train --model random_forest --reason "Day 4 드리프트 후 재학습"
 
 # 계약 시험
 .venv\Scripts\python -m unittest tests.test_part1_contract -v
@@ -134,6 +142,38 @@ curl.exe http://localhost:8000/model
 
 정답 섞은 모델은 2·3·4·5·10일차에 ③ 롤백 기준(15%, 2주기 연속)을 넘지 못합니다. 기본값은 어느 날로 시연해도 넘습니다.
 예전 방식은 `bad-model --mode shuffled` 로 남아 있습니다.
+
+## 모델 선택 근거 (검증 구간, threshold 0.5, 12/11 `training.compare`)
+
+| 모델 | 왜 후보인가 | 정밀도 | 재현율 | F1 | PR-AUC | MCC | 1,000건당 경보 | 서빙 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 로지스틱 회귀 | 기준선 (가장 단순) | 0.603 | 1.000 | 0.753 | 0.872 | 0.772 | 28.7 | 가능 |
+| **랜덤 포레스트** | 운영 champion | 1.000 | 0.946 | 0.973 | 1.000 | 0.972 | 16.4 | 가능 |
+| XGBoost | 부스팅이 RF 보다 나은지 | 0.983 | 0.991 | 0.987 | 1.000 | 0.987 | 17.4 | 비교 전용 |
+| IsolationForest | 정답 없이(비지도) 찾으면? | 0.046 | 0.905 | 0.087 | 0.670 | 0.158 | 340.9 | 비교 전용 |
+
+- **RF 를 champion 으로 둔 이유**: 오경보 0건(정밀도 1.000), PR-AUC 는 XGBoost 와 같음 → F1 차이는 threshold 0.5 에서
+  놓친 재현율 차이라 threshold 조정으로 줄일 수 있음 (`evaluation/pr_curve.png`, `threshold_curve.csv`).
+  XGBoost 는 ② API·Airflow 이미지에 없는 라이브러리라 넣으려면 팀 합의가 필요.
+- **지도학습을 택한 이유**: IsolationForest 는 F1 0.09 — 정답 라벨 없이는 경보가 20배 많아짐.
+- **MCC**: 정상·이상 네 칸(TP·FP·FN·TN)을 모두 쓰는 한 숫자(-1~1). 이상이 3% 뿐이라 정확도는 무의미하고, F1 은
+  TN 을 안 보므로 보조 지표로 추가. 게이트 기준은 그대로 F1.
+- 비교 전용 모델(`xgboost`, `isolation_forest`)도 `train --model` 로 등록은 되지만 게이트가 채점 없이 거부하고
+  `promote()` 는 `ValueError` 로 막습니다 (② API 가 못 불러오는 모델이 champion 이 되지 않게).
+
+## 버전 번호가 나뉘는 기준
+
+학습·등록을 **한 번 할 때마다** MLflow 가 새 버전 번호를 붙입니다. 같은 랜덤 포레스트라도 v2, v7 처럼 따로 생깁니다.
+왜 생겼는지는 버전 태그와 설명(MLflow 화면의 Description)에 남깁니다.
+
+| 태그 | 예 | 뜻 |
+| --- | --- | --- |
+| `version_reason` | 새 데이터로 재학습 (… 345036rows-42765d49 → …) / 모델 종류 비교 / 같은 데이터·같은 모델 재학습 / 게이트 시험 / 시연용 나쁜 모델 | 이 버전이 생긴 이유 |
+| `trigger` | `manual` / `airflow:train_dag` / `demo` | 누가 시작했나 |
+| `data_version` | `345036rows-42765d49` | 학습 파일 행 수 + 해시. 다르면 데이터가 바뀐 것 |
+| `base_champion` | `2` | 학습할 때 비교 기준이던 champion |
+
+평가 그림(run 의 `evaluation/`): 혼동행렬, 특징 중요도, **PR 곡선 + threshold 별 지표**, **정상·이상 점수 분포**.
 
 ## 명세서와 기획서의 차이
 

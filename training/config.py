@@ -61,12 +61,21 @@ TAG_GATE_RESULT = "gate_result"     # passed / rejected / forced
 TAG_GATE_REASON = "gate_reason"     # gate() 가 기록, ③ 거부 알림이 읽음
 TAG_BAD_MODEL = "bad_model"         # 시연용이면 "true"
 TAG_COPIED_FROM = "copied_from"
+# 버전이 왜 생겼는지 (같은 모델 종류라도 v1, v2, v3 … 로 나뉘는 기준). 대시보드·MLflow 화면용
+TAG_VERSION_REASON = "version_reason"   # 사람이 읽는 한 줄: 새 데이터 재학습 / 모델 비교 / 게이트 시험 / 시연용 …
+TAG_TRIGGER = "trigger"                 # manual / airflow:<dag_id> / demo
+TAG_DATA_VERSION = "data_version"       # 학습 파일 지문 (행 수 + 해시 앞 8자리). 바뀌었으면 데이터가 달라진 것
+TAG_BASE_CHAMPION = "base_champion"     # 학습할 때의 champion 버전 (비교 기준)
 
 METRICS = ("precision", "recall", "f1", "pr_auc", "alerts_per_1k")   # MLflow metrics 이름 (접두사 없음)
+EXTRA_METRICS = ("mcc",)            # 추가 기록 (불균형에 강한 한 숫자, -1~1). 게이트·대시보드 등록 파일 열은 그대로
 
 DEFAULT_THRESHOLD = 0.5
 DEFAULT_MODEL_TYPE = "random_forest"
-MODEL_TYPES = ("logreg", "random_forest")
+MODEL_TYPES = ("logreg", "random_forest", "xgboost", "isolation_forest")
+# ② API·Airflow 이미지가 불러올 수 있는 모델만 champion 이 될 수 있다.
+# xgboost(별도 라이브러리)·isolation_forest(① 래퍼)는 비교 실험 전용 → 게이트가 자동 거부
+SERVING_MODEL_TYPES = ("logreg", "random_forest")
 
 GATE_MAX_ALERTS_PER_1K = 40.0       # 경보 예산
 GATE_F1_TOLERANCE = 0.0             # challenger F1 >= champion F1 - 허용오차
