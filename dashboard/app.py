@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dashboard.catalog import FIELD_LABELS, KINDS, PARTS
 from dashboard.storage import BOOLEAN, MAX_BYTES, Registry, normalize, parse_table, validate_mapping
 from dashboard.live import read_table, read_models, read_dag_runs, read_replay_state
-from dashboard.views import render_models, render_table_charts, render_dag_chart, evaluation_files
+from dashboard.views import render_models, render_table_charts, render_dag_chart, evaluation_files, render_alert_history
 
 st.set_page_config(page_title='HDFS · 파트별 데이터 허브', page_icon='📊', layout='wide')
 
@@ -175,6 +175,8 @@ def render_live(part):
         return
     tables = {'api': ['predictions', 'labels'], 'automation': ['alerts'], 'drift': ['drift']}[part]
     path = os.getenv('OPS_DB') or os.getenv('DB_PATH') or 'db/ops.db'
+    if part in ('api', 'automation'):
+        render_alert_history(path)
     for table in tables:
         st.subheader(table)
         try:

@@ -51,6 +51,68 @@ def read_table(path, table, limit=1000):
     return total, rows
 
 
+def read_alert_history(path, bucket_seconds=60, minutes=60):
+    """마지막 판정·롤백 시각 기준 구간 전체 집계. 최근 1,000행 표와 별개다."""
+    if bucket_seconds not in (30, 60) or not 1 <= minutes <= 1440:
+        raise ValueError('집계 간격 또는 조회 범위가 올바르지 않습니다.')
+    path = Path(path).resolve()
+    connection = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=5)
+    connection.row_factory = sqlite3.Row
+    result = {'buckets': [], 'rollbacks': [], 'rollback_error': None}
+    try:
+        connection.execute('PRAGMA busy_timeout=5000')
+        connection.execute('PRAGMA query_only=ON')
+        connection.execute('BEGIN')
+        summary = connection.execute("""SELECT MAX(CAST(strftime('%s', ts) AS INTEGER)) AS latest,
+            SUM(CASE WHEN strftime('%s', ts) IS NULL THEN 1 ELSE 0 END) AS invalid
+            FROM predictions""").fetchone()
+        result['invalid_timestamps'] = summary['invalid'] or 0
+        if summary['latest'] is None:
+            return result
+        latest = summary['latest']
+        latest_event = latest
+        try:
+            rollback_latest = connection.execute("""SELECT MAX(CAST(strftime('%s', ts) AS INTEGER))
+                FROM alerts WHERE kind = 'rollback'""").fetchone()[0]
+            if rollback_latest is not None:
+                latest_event = max(latest, rollback_latest)
+        except sqlite3.OperationalError as error:
+            result['rollback_error'] = type(error).__name__
+        end = latest_event // bucket_seconds * bucket_seconds + bucket_seconds
+        start = end - minutes * 60
+        stamp = lambda value: datetime.fromtimestamp(value, timezone.utc).isoformat(timespec='seconds')
+        result.update(start=stamp(start), end=stamp(end), latest=stamp(latest))
+        rows = connection.execute("""WITH timed AS (
+            SELECT CAST(strftime('%s', ts) AS INTEGER) AS epoch, is_anomaly, model_version
+            FROM predictions)
+            SELECT (epoch / ?) * ? AS bucket, COUNT(*) AS total,
+                SUM(CASE WHEN is_anomaly IN (0, 1) THEN 1 ELSE 0 END) AS known,
+                SUM(CASE WHEN is_anomaly = 1 THEN 1 ELSE 0 END) AS anomalies,
+                GROUP_CONCAT(DISTINCT COALESCE(model_version, '미확인')) AS models
+            FROM timed WHERE epoch >= ? AND epoch < ? GROUP BY bucket ORDER BY bucket""",
+            (bucket_seconds, bucket_seconds, start, end)).fetchall()
+        buckets = {row['bucket']: row for row in rows}
+        for epoch in range(start, end, bucket_seconds):
+            row = buckets.get(epoch)
+            known = row['known'] if row else 0
+            result['buckets'].append({'ts': stamp(epoch),
+                'total': row['total'] if row else 0, 'known': known,
+                'anomalies': row['anomalies'] if known else None,
+                'rate': row['anomalies'] / known if known else None,
+                'models': row['models'] if row else None})
+        try:
+            result['rollbacks'] = [dict(row) for row in connection.execute("""
+                SELECT strftime('%Y-%m-%dT%H:%M:%SZ', ts) AS ts, message
+                FROM alerts WHERE kind = 'rollback'
+                AND CAST(strftime('%s', ts) AS INTEGER) >= ?
+                AND CAST(strftime('%s', ts) AS INTEGER) < ? ORDER BY julianday(ts)""", (start, end))]
+        except sqlite3.OperationalError as error:
+            result['rollback_error'] = type(error).__name__
+        return result
+    finally:
+        connection.close()
+
+
 def read_models(uri, client=None, limit=100):
     if client is None:
         from mlflow.tracking import MlflowClient

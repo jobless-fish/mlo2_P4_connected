@@ -9,7 +9,71 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from dashboard.charts import prediction_days, probability_histogram, drift_history, read_report
-from dashboard.live import read_evaluation_artifacts
+from dashboard.live import read_evaluation_artifacts, read_alert_history
+
+
+def render_alert_history(path):
+    st.subheader('시간별 경보율·롤백 기록')
+    interval = st.selectbox('경보율 집계 간격', [60, 30],
+                            format_func=lambda seconds: f'{seconds}초', key='alert_interval')
+    try:
+        alert_rate = float(os.getenv('ALERT_RATE') or '0.04')
+        rollback_rate = float(os.getenv('ROLLBACK_RATE') or '0.15')
+        if not 0 <= alert_rate < rollback_rate <= 1:
+            raise ValueError('기준값 범위')
+        history = read_alert_history(path, interval)
+    except Exception as error:
+        st.error(f'경보율 조회 실패 ({type(error).__name__}). DB·표·기준값 설정을 확인해 주세요.')
+        return
+    if history['invalid_timestamps']:
+        st.warning(f"시각 미확인 판정 {history['invalid_timestamps']:,}행은 시간 집계에서 제외했습니다.")
+    if not history['buckets']:
+        st.info('시간 집계가 가능한 판정 기록이 없습니다.')
+        return
+    st.caption(f"마지막 판정·롤백 기록 기준 최근 60분 · {interval}초 구간 · UTC")
+    st.caption(f"표시 범위 {history['start']} ~ {history['end']} · 마지막 판정 {history['latest']}")
+    st.caption('표의 최근 1,000행 제한과 별개로 해당 구간 전체를 집계합니다. 빈 구간·미확인 판정은 정상 0%로 채우지 않습니다.')
+    unknown = sum(row['total'] - row['known'] for row in history['buckets'])
+    if unknown:
+        st.warning(f'판정 미확인 {unknown:,}행은 경보율 분모에서 제외했습니다.')
+    # 끊긴 구간을 넘어 선으로 잇지 않는다.
+    segment = 0
+    points = []
+    for row in history['buckets']:
+        if row['rate'] is None:
+            segment += 1
+        else:
+            points.append(dict(row, segment=segment))
+    x = {'field': 'ts', 'type': 'temporal', 'scale': {'type': 'utc',
+         'domain': [history['start'], history['end']]}, 'axis': {'title': '기록 시각 (UTC)', 'format': '%H:%M:%S'}}
+    layers = [{'data': {'values': points}, 'mark': {'type': 'line', 'point': True},
+        'encoding': {'x': x, 'y': {'field': 'rate', 'type': 'quantitative',
+            'scale': {'domain': [0, 1]}, 'axis': {'title': '이상 판정 비율', 'format': '.0%'}},
+            'detail': {'field': 'segment', 'type': 'nominal'},
+            'tooltip': [{'field': 'ts', 'title': '구간 시작 (UTC)'},
+                        {'field': 'rate', 'title': '경보율', 'format': '.1%'},
+                        {'field': 'known', 'title': '판정 확인 건수'},
+                        {'field': 'anomalies', 'title': '이상 건수'},
+                        {'field': 'models', 'title': '기록된 모델 버전'}]}}]
+    for label, value, color in [('알림', alert_rate, '#d97706'), ('롤백', rollback_rate, '#dc2626')]:
+        layers.append({'data': {'values': [{'rate': value, 'label': f'{label} 표시 기준 {value:.0%}'}]},
+            'mark': {'type': 'rule', 'strokeDash': [6, 4], 'color': color},
+            'encoding': {'y': {'field': 'rate', 'type': 'quantitative'},
+                         'tooltip': [{'field': 'label', 'title': '현재 설정'}]}})
+    if history['rollbacks']:
+        layers.append({'data': {'values': history['rollbacks']},
+            'mark': {'type': 'rule', 'color': '#7c3aed', 'strokeWidth': 2},
+            'encoding': {'x': x, 'tooltip': [{'field': 'ts', 'title': '롤백 기록 시각 (UTC)'},
+                                           {'field': 'message', 'title': '실제 알림 기록'}]}})
+    st.vega_lite_chart({'layer': layers}, width='stretch')
+    st.caption(f'현재 표시 기준: 알림 {alert_rate:.1%} · 롤백 {rollback_rate:.1%}. 과거 적용값은 아닐 수 있습니다. 실제 자동화는 최소 이상 건수·연속 주기·모델별 집계 조건도 적용합니다.')
+    if history['rollback_error']:
+        st.warning('롤백 기록 조회 실패 · alerts 표·열을 확인해 주세요. 롤백 없음으로 판단하지 않습니다.')
+    elif history['rollbacks']:
+        st.caption('보라색 세로선은 같은 구간의 alerts.kind=rollback 기록 시각입니다. 모델 태그에서 추정하지 않습니다.')
+        st.dataframe(pd.DataFrame(history['rollbacks']), hide_index=True, width='stretch')
+    else:
+        st.info('표시 구간에 기록된 롤백 알림이 없습니다.')
 
 
 @st.cache_data(ttl=60, max_entries=20, show_spinner=False)
