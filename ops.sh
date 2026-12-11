@@ -69,8 +69,9 @@ up() {
   done
   kube apply -f k8s/namespace.yaml
   fingerprint=$(helper fingerprint)
-  previous=$(cat .ops/secret.sha256 2>/dev/null || true)
+  previous=$(cat .ops/dashboard.sha256 2>/dev/null || true)
   helper secret k3s kubectl
+  helper config k3s kubectl
   kube apply -k k8s
   # 성공한 롤아웃 뒤에만 ID를 저장하므로 중간 실패 후 재시도할 수 있다.
   for image in api mlflow dashboard; do
@@ -80,7 +81,7 @@ up() {
     kube rollout status "deployment/$image" -n hdfs --timeout=180s
     docker image inspect -f '{{.Id}}' "hdfs-$image:team" > ".ops/$image.id"
   done
-  printf '%s\n' "$fingerprint" > .ops/secret.sha256
+  printf '%s\n' "$fingerprint" > .ops/dashboard.sha256
   compose up -d
   local ready=0
   for ((attempt=0; attempt<90; attempt++)); do

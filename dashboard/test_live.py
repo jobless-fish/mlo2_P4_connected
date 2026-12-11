@@ -50,15 +50,20 @@ class LiveTests(unittest.TestCase):
                 read_table(path, 'alerts; DROP TABLE predictions')
 
     def test_mlflow_metrics_aliases_and_error_not_zero(self):
-        version = NS(version='2', tags={'model_type': 'random_forest'}, run_id='run',
+        version = NS(version='2', tags={'model_type': 'random_forest', 'bad_model': 'true',
+                     'version_reason': 'EXAMPLE 비교 실험'}, run_id='run',
                      aliases=['champion'], creation_timestamp=1000, last_updated_timestamp=2000)
         client = NS(search_model_versions=lambda *a, **k: [version],
                     get_registered_model=lambda _: NS(aliases={'champion': '2'}),
-                    get_run=lambda _: NS(data=NS(metrics={'alerts_per_1k': 368.4})))
+                    get_run=lambda _: NS(data=NS(metrics={'alerts_per_1k': 368.4, 'mcc': -.2})))
         rows, truncated = read_models('unused', client)
         self.assertFalse(truncated)
         self.assertEqual(rows[0]['alias'], 'champion')
         self.assertEqual(rows[0]['alerts_per_1k'], 368.4)
+        self.assertEqual(rows[0]['bad_model'], 'true')
+        self.assertEqual(rows[0]['version_reason'], 'EXAMPLE 비교 실험')
+        self.assertEqual(rows[0]['mcc'], -.2)
+        self.assertIsNone(rows[0]['data_version'])
         self.assertIsNone(rows[0]['f1'])
         with patch.object(client, 'search_model_versions', side_effect=ConnectionError):
             with self.assertRaises(ConnectionError):
