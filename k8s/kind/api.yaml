@@ -1,5 +1,5 @@
 # ② API 를 쿠버네티스에 올리는 시연용 설정 (MLflow·Airflow·대시보드는 compose 그대로).
-#   적용: kubectl apply -f k8s/api.yaml
+#   적용: kubectl apply -f k8s/kind/api.yaml
 ---
 apiVersion: v1
 kind: ConfigMap
