@@ -48,7 +48,7 @@
     <tr><td>기준 코드</td><td>
       <code>part2-api@06e9cc9</code> (API·송신), <code>part3-automation@9b70307</code> (자동화), <code>part5-dashboard@b0e12b3</code> (대시보드),
       <code>part1-model</code> (① v1.1 계약 반영), ④ 드리프트 미착수. 기획서: 파트별 상세기획서 v1</td></tr>
-    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.3: Python 전부 3.11 로 통일 (① 3.11.18 검증). 12/10: 16장 #6·#7 반영 표시, 14장 pandas 확정 (② fde1433), 16장 #12 나쁜 모델 기본값 threshold 0.0 으로 변경(합의). 2-2 폴더 구조에 ② <code>k8s/</code> 추가 (② fe3b952)</td></tr>
+    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.3: Python 전부 3.11 로 통일 (① 3.11.18 검증). 12/10: 16장 #6·#7 반영 표시, 14장 pandas 확정 (② fde1433), 16장 #12 나쁜 모델 기본값 threshold 0.0 으로 변경(합의). 2-2 폴더 구조에 ② <code>k8s/</code> 추가 (② fe3b952). 12/11: <code>k8s/</code> 는 ⑤ 운영본 기준, ② kind 시연은 <code>k8s/kind/</code> 로 분리 (api.yaml 충돌 정리)</td></tr>
     <tr><td>상태 표시</td><td>
       <span class="tag ok">확정</span> 구현과 문서가 일치, 모든 파트가 따름 &nbsp;
       <span class="tag todo">수정 예정</span> 명세가 정답이며 해당 파트가 코드를 맞출 예정 &nbsp;
@@ -123,7 +123,8 @@
 ├─ api/                 ② FastAPI (main.py, schemas.py, model_loader.py, db.py, features.py, Dockerfile)
 ├─ streamer/            ② send.py, export_csv.py
 ├─ dev/                 ② 임시 데이터·모델 스크립트 (①의 결과가 나오면 사용 중지)
-├─ k8s/                 ② API 쿠버네티스 추가 시연 (api.yaml, kind-config.yaml, README.md). 필수 기능은 compose
+├─ k8s/                 ⑤ k3s 24시간 운영 (kustomization, namespace, mlflow, api, dashboard, replay-cronjob). 필수 기능은 compose
+│  └─ kind/             ② API kind 시연 (api.yaml, kind-config.yaml, README.md)
 ├─ dags/                ③ monitor_dag.py, train_dag.py, drift_dag.py, common/(settings, jobs, notify, opsdb, api, checks, export)
 ├─ monitoring/          ④ drift.py 등 (미착수)
 ├─ dashboard/           ⑤ Streamlit 앱, Dockerfile, examples/
