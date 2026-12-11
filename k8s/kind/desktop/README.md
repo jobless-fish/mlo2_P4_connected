@@ -47,6 +47,16 @@ kubectl rollout status deployment/hdfs-api-demo
 ```
 파드가 하나씩 바뀌는 동안 창 A 가 끊기지 않는다. 끝나면 파드 이름 두 개가 모두 새 이름.
 
+## 발표용 녹화 (본 시연 완성 후, 발표 며칠 전)
+이미지가 PC 에 남아 있으면 다시 빌드할 필요 없이 2단계(배포)부터 한다.
+1. Docker Desktop 켜기 → `kubectl apply -f k8s/kind/desktop/api.yaml`
+2. PowerShell 창 2개를 **좌우로** 띄운다. 왼쪽: 3단계 창 A 반복 요청 · 오른쪽: `kubectl get pods -w`
+3. `Win + Alt + R` 로 녹화 시작 (Xbox Game Bar)
+4. 새 탭에서 `kubectl delete pod <이름 하나>` → 10초 → `kubectl rollout restart deployment/hdfs-api-demo`
+5. `Win + Alt + R` 로 녹화 끝. 영상은 `동영상\캡처` 폴더
+
+12/11 확인 결과: 파드 삭제 시 실패 0건(남은 파드가 약 5초 혼자 받은 뒤 새 파드 합류), 롤링 업데이트 중 실패 0건.
+
 ## 정리
 ```powershell
 kubectl delete -f k8s/kind/desktop/api.yaml
