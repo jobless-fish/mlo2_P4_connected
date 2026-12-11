@@ -5,7 +5,8 @@ kind 를 설치하지 않고 Docker Desktop 에 들어 있는 쿠버네티스로
 MLflow·compose 없이 이미지 안의 시연용 모델 파일로 돈다. 실제 champion 연결은 상위 `k8s/kind/README.md`.
 
 ## 0. 준비 (한 번만)
-- Docker Desktop → Settings → Kubernetes → **Enable Kubernetes** → Apply & restart
+- Docker Desktop → Settings → Kubernetes → **Enable Kubernetes**, cluster provisioning method **kubeadm** → Apply
+  (kubeadm 이어야 내 PC 에서 빌드한 이미지를 따로 넣지 않고 바로 쓴다. 노드 1대)
 - `kubectl get nodes` → `docker-desktop   Ready`
 - 시연용 모델 `demo-model.joblib` 을 **다운로드 폴더**에 둔다 (② 담당이 전달. 저장소에는 넣지 않음)
 
