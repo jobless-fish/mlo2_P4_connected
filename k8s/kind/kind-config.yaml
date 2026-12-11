@@ -12,6 +12,6 @@ nodes:
       - hostPath: /CHANGE/ME/mlo2_P4_connected/db   # 저장소의 db 폴더 (compose 의 ./db 와 같은 곳)
         containerPath: /data/db
     extraPortMappings:
-      - containerPort: 30001     # k8s/api.yaml 의 nodePort
+      - containerPort: 30001     # k8s/kind/api.yaml 의 nodePort
         hostPort: 8001           # 내 PC 에서 http://localhost:8001 (compose API 8000, Airflow 8080 과 안 겹침)
         listenAddress: 127.0.0.1

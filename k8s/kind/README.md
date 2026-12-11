@@ -1,4 +1,6 @@
-# ② API 쿠버네티스 시연 (추가 시연용)
+# ② API 쿠버네티스 시연 (kind, 추가 시연용)
+
+> 24시간 서버(k3s) 운영 설정은 ⑤ 의 `k8s/` (`kustomization.yaml`, `api.yaml` …) 가 기준이다. 이 폴더(`k8s/kind/`)는 내 PC 에서 kind 로 자가 치유·롤링 업데이트를 보여 주는 시연 전용이라 서로 겹치지 않는다.
 
 필수 기능은 compose 로 돌린다. 여기서는 **② API 만** 쿠버네티스(kind, 노드 1대)에 올려
 "파드가 죽어도 알아서 다시 살아난다", "새 버전을 서비스 중단 없이 바꾼다"를 보여 준다.
@@ -19,9 +21,9 @@ MLflow·Airflow·대시보드·ops.db 는 compose 의 것을 그대로 쓴다.
 - WSL2 터미널에서 실행 권장 (경로가 `/home/...` 형식이라 설정이 쉽다)
 
 ## 1. 클러스터 만들기
-`k8s/kind-config.yaml` 의 `hostPath` 를 **내 저장소의 db 폴더 절대 경로**로 바꾼 뒤:
+`k8s/kind/kind-config.yaml` 의 `hostPath` 를 **내 저장소의 db 폴더 절대 경로**로 바꾼 뒤:
 ```bash
-kind create cluster --config k8s/kind-config.yaml      # 클러스터 이름: hdfs
+kind create cluster --config k8s/kind/kind-config.yaml      # 클러스터 이름: hdfs
 kubectl get nodes                                       # hdfs-control-plane  Ready
 ```
 
@@ -40,7 +42,7 @@ docker network connect <compose네트워크> hdfs-control-plane
 
 ## 4. 배포
 ```bash
-kubectl apply -f k8s/api.yaml
+kubectl apply -f k8s/kind/api.yaml
 kubectl get pods -w                                     # hdfs-api-xxxx 2개가 READY 1/1 이 될 때까지 (Ctrl+C)
 curl -i http://localhost:8001/health                    # {"status":"ok", ... "model_version": "..."}  X-Served-By: hdfs-api-...
 ```
@@ -91,25 +93,18 @@ kubectl rollout status deployment/hdfs-api
 | 파드가 ContainerCreating 에서 멈춤 | `kind-config.yaml` 의 hostPath 가 실제 db 폴더인지 (없으면 `mkdir db`) |
 | ErrImageNeverPull / ImagePullBackOff | 2단계 `kind load docker-image` 를 다시 |
 
-## 서버(k3s) 24시간 운영에 쓸 때 (⑤ 에게 넘기는 부분)
-`api.yaml` 은 k3s 에서도 그대로 쓴다. kind 대신 바뀌는 것만 적는다.
+## 서버(k3s) 24시간 운영
+운영은 ⑤ 의 `k8s/api.yaml` 을 쓴다. 이 시연 설정과 다른 점:
 
-| 항목 | kind (시연) | k3s 서버 (운영) |
+| 항목 | kind 시연 (`k8s/kind/`) | k3s 운영 (`k8s/`, ⑤) |
 |---|---|---|
-| 이미지 넣기 | `kind load docker-image hdfs-api:local --name hdfs` | `docker save hdfs-api:local \| sudo k3s ctr images import -` |
-| DB 폴더 | kind-config 의 extraMounts → `/data/db` | `api.yaml` volumes 의 `hostPath.path` 를 서버의 `<저장소>/db` 로 |
-| MLflow 주소 | compose 네트워크 연결 후 `http://mlflow:5000` | ⑤ 가 MLflow Service 이름을 `mlflow`(포트 5000)로 만들면 그대로. 다르면 ConfigMap 만 고친다 |
-| 밖에서 접속 | `localhost:8001` | 서버 IP `:30001` (NodePort) 또는 ⑤ 의 Ingress |
-| ③ Airflow 의 API_URL | – | compose 의 Airflow 에서 `http://<서버 IP>:30001` |
-
-**모델 교체 주의 (③ 롤백·재학습과 연결)**
-`/reload` 는 Service 가 고른 파드 **하나만** 바꾼다. 파드가 2개면 두 파드가 서로 다른 모델 버전으로 판정할 수 있다.
-24시간 운영에서는 둘 중 하나로 정한다 (③ 과 합의).
-1. `replicas: 1` 로 두고 ③ 은 지금처럼 `/reload` 호출 (가장 단순, 교체 순간 잠깐 끊길 수 있음)
-2. `replicas: 2` 로 두고 ③ 이 `/reload` 대신 `kubectl rollout restart deployment/hdfs-api` 후 `/health` 의 model_version 확인
+| Service 이름 · 포트 | `hdfs-api` · NodePort 30001 → localhost:8001 | `api` · NodePort 30800 (③ `API_URL`, 재생 CronJob 이 이 주소를 씀) |
+| 파드 수 | 2 (자가 치유·롤링 업데이트 시연) | 1, `Recreate` — `/reload` 가 파드 하나만 바꾸고 SQLite 를 한 곳에서만 쓰게 |
+| 이미지 | `hdfs-api:local` | `hdfs-api:team` |
+| DB 폴더 | kind extraMounts → `/data/db` | 서버 `/srv/hdfs-ops/db` |
 
 ## 정리
 ```bash
-kubectl delete -f k8s/api.yaml
+kubectl delete -f k8s/kind/api.yaml
 kind delete cluster --name hdfs
 ```
