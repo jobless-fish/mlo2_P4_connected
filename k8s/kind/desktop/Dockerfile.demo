@@ -1,0 +1,10 @@
+# ② 쿠버네티스 시연용 이미지: API 이미지 + 시연용 모델 파일 (MLflow 없이 동작)
+# 빌드 (저장소 루트, PowerShell):
+#   docker build -f api/Dockerfile -t hdfs-api:local .
+#   docker build -f k8s/kind/desktop/Dockerfile.demo -t hdfs-api:demo --build-context model=$HOME\Downloads .
+# 모델 파일(demo-model.joblib)은 저장소에 넣지 않는다. --build-context 로 다운로드 폴더에서 가져온다.
+FROM hdfs-api:local
+COPY --from=model demo-model.joblib /app/model/demo-model.joblib
+ENV LOCAL_MODEL_PATH=/app/model/demo-model.joblib \
+    LOCAL_MODEL_VERSION=demo \
+    LOCAL_MODEL_THRESHOLD=0.5

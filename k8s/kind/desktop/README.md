@@ -1,0 +1,51 @@
+# ② 쿠버네티스 시연 — Docker Desktop 내장 쿠버네티스 (Windows)
+
+kind 를 설치하지 않고 Docker Desktop 에 들어 있는 쿠버네티스로 ② API 를 파드 2개로 띄워
+**자가 치유**(파드를 지워도 다시 살아남)와 **중단 없는 교체**(롤링 업데이트)를 보여 준다.
+MLflow·compose 없이 이미지 안의 시연용 모델 파일로 돈다. 실제 champion 연결은 상위 `k8s/kind/README.md`.
+
+## 0. 준비 (한 번만)
+- Docker Desktop → Settings → Kubernetes → **Enable Kubernetes** → Apply & restart
+- `kubectl get nodes` → `docker-desktop   Ready`
+- 시연용 모델 `demo-model.joblib` 을 **다운로드 폴더**에 둔다 (② 담당이 전달. 저장소에는 넣지 않음)
+
+## 1. 이미지 만들기 (저장소 루트, PowerShell)
+```powershell
+docker build -f api/Dockerfile -t hdfs-api:local .
+docker build -f k8s/kind/desktop/Dockerfile.demo -t hdfs-api:demo --build-context model=$HOME\Downloads .
+```
+
+## 2. 배포
+```powershell
+kubectl apply -f k8s/kind/desktop/api.yaml
+kubectl get pods -w        # hdfs-api-demo-xxxx 2개가 READY 1/1 이 되면 Ctrl+C
+curl.exe -s http://localhost:30001/health
+```
+`{"status":"ok","model_loaded":true,"model_version":"demo"}` 가 나오면 성공.
+
+## 3. 시연
+**창 A — 계속 요청 보내기** (어느 파드가 답했는지 찍힌다)
+```powershell
+while ($true) { try { $r = Invoke-WebRequest http://localhost:30001/health -UseBasicParsing -TimeoutSec 2; "{0}  {1}  {2}" -f (Get-Date -Format HH:mm:ss), $r.StatusCode, $r.Headers['X-Served-By'] } catch { "{0}  실패" -f (Get-Date -Format HH:mm:ss) }; Start-Sleep -Milliseconds 500 }
+```
+파드 이름 두 가지가 섞여 나온다 → 파드 2개가 나눠 받는다.
+
+**창 B — 파드 하나 지우기 (자가 치유)**
+```powershell
+kubectl get pods
+kubectl delete pod <파드 이름 하나>
+kubectl get pods -w
+```
+창 A 는 계속 200, 새 파드가 몇 초 뒤 READY 1/1 → 창 A 에 새 파드 이름이 나타난다.
+
+**창 B — 중단 없는 교체 (롤링 업데이트)**
+```powershell
+kubectl rollout restart deployment/hdfs-api-demo
+kubectl rollout status deployment/hdfs-api-demo
+```
+파드가 하나씩 바뀌는 동안 창 A 가 끊기지 않는다. 끝나면 파드 이름 두 개가 모두 새 이름.
+
+## 정리
+```powershell
+kubectl delete -f k8s/kind/desktop/api.yaml
+```

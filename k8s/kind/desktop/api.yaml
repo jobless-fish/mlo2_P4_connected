@@ -1,0 +1,60 @@
+# ② API 쿠버네티스 시연 — Docker Desktop 내장 쿠버네티스용 (kind 불필요)
+#   적용: kubectl apply -f k8s/kind/desktop/api.yaml
+#   접속: http://localhost:30001
+# 시연용: MLflow 없이 이미지 안의 모델 파일(LOCAL_MODEL_PATH)을 쓰고, DB 는 파드마다 임시(emptyDir).
+# 운영(⑤ k8s/)과 섞이지 않게 이름은 hdfs-api-demo.
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hdfs-api-demo
+  labels: {app: hdfs-api-demo}
+spec:
+  replicas: 2                      # 파드 2개: 하나를 지워도 나머지가 요청을 받는다
+  selector:
+    matchLabels: {app: hdfs-api-demo}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0            # 교체 중에도 항상 2개가 받는다
+      maxSurge: 1
+  template:
+    metadata:
+      labels: {app: hdfs-api-demo}
+    spec:
+      containers:
+        - name: api
+          image: hdfs-api:demo     # Docker Desktop 은 내 PC 이미지를 바로 쓴다 (따로 넣는 단계 없음)
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8000
+          env:
+            - {name: OPS_DB, value: /app/db/ops.db}
+          readinessProbe:          # 모델이 올라와야(/health 200) 요청을 받는다
+            httpGet: {path: /health, port: 8000}
+            initialDelaySeconds: 3
+            periodSeconds: 3
+          livenessProbe:           # 프로세스가 응답하는지만 본다
+            httpGet: {path: /openapi.json, port: 8000}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          volumeMounts:
+            - {name: ops-db, mountPath: /app/db}
+      volumes:
+        - name: ops-db
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hdfs-api-demo
+spec:
+  type: NodePort
+  selector: {app: hdfs-api-demo}
+  ports:
+    - port: 8000
+      targetPort: 8000
+      nodePort: 30001

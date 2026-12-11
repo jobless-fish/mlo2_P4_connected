@@ -1,5 +1,7 @@
 # ② API 쿠버네티스 시연 (kind, 추가 시연용)
 
+> **Windows + Docker Desktop 이면 kind 없이** [desktop/README.md](desktop/README.md) 를 따른다 (Docker Desktop 내장 쿠버네티스, 시연용 모델 파일 사용).
+
 > 24시간 서버(k3s) 운영 설정은 ⑤ 의 `k8s/` (`kustomization.yaml`, `api.yaml` …) 가 기준이다. 이 폴더(`k8s/kind/`)는 내 PC 에서 kind 로 자가 치유·롤링 업데이트를 보여 주는 시연 전용이라 서로 겹치지 않는다.
 
 필수 기능은 compose 로 돌린다. 여기서는 **② API 만** 쿠버네티스(kind, 노드 1대)에 올려
