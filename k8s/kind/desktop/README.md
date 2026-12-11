@@ -27,9 +27,10 @@ curl.exe -s http://localhost:30001/health
 ## 3. 시연
 **창 A — 계속 요청 보내기** (어느 파드가 답했는지 찍힌다)
 ```powershell
-while ($true) { try { $r = Invoke-WebRequest http://localhost:30001/health -UseBasicParsing -TimeoutSec 2; "{0}  {1}  {2}" -f (Get-Date -Format HH:mm:ss), $r.StatusCode, $r.Headers['X-Served-By'] } catch { "{0}  실패" -f (Get-Date -Format HH:mm:ss) }; Start-Sleep -Milliseconds 500 }
+while ($true) { try { $r = Invoke-WebRequest http://localhost:30001/health -UseBasicParsing -DisableKeepAlive -TimeoutSec 2; "{0}  {1}  {2}" -f (Get-Date -Format HH:mm:ss), $r.StatusCode, $r.Headers['X-Served-By'] } catch { "{0}  실패" -f (Get-Date -Format HH:mm:ss) }; Start-Sleep -Milliseconds 500 }
 ```
 파드 이름 두 가지가 섞여 나온다 → 파드 2개가 나눠 받는다.
+(`-DisableKeepAlive` 를 빼면 연결 하나를 계속 다시 써서 한 파드에만 붙는다. 쿠버네티스는 연결 단위로 나눠 준다)
 
 **창 B — 파드 하나 지우기 (자가 치유)**
 ```powershell
