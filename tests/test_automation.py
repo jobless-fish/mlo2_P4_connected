@@ -9,6 +9,8 @@ WBS 완료 기준과 맞춘 시험
   CheckTests.test_window_timing_*, MonitorTests.test_latency_report_csv
 - 평가 3-1 건너뛴(반복 억제) 알림도 기록                → DemoMonitorTests.test_demo_cooldown_suppressed_alert_recorded
 - 기획서 7-6 변형 배치 → 드리프트 감지 → 재학습 → 승격/거부 알림 → DriftTests
+- 명세서 16장 #16 누적 재학습: ③ 이 학습할 마지막 일차를 넘김 (training_funcs v2) → CheckTests.test_until_day,
+  TrainTests.test_until_day_*, DriftTests.test_drift_batch_triggers_retrain, DriftTests.test_numeric_day_drift_trains_until_that_day
 - 팀 공통 명세서 8-1 DB 연결 · 12장 DB 경로 변수 · 15장 CLI JSON → test_connect_pragmas, test_db_path_order,
   test_send_test_reaches_both
 """
@@ -228,6 +230,20 @@ class CheckTests(Base):
         self.assertFalse(checks.check_spike([bad], "4"))
         self.assertIn("[롤백] 경보 비율 100.0% 이상 2주기 연속 → champion v4 → v3",
                       checks.rollback_message([bad, bad], "4", "3"))
+
+    def test_until_day(self):
+        q = timedelta(minutes=5)
+        activity = [("3", T0 - timedelta(hours=2)), ("4", T0 - timedelta(hours=1)),
+                    ("drift", T0 - timedelta(minutes=30)), ("5", T0 - timedelta(minutes=1))]   # 5일차는 송신 중
+        self.assertEqual(checks.until_day("5", activity, T0, q), 5)        # 검사한 일차 그대로
+        self.assertEqual(checks.until_day("05", activity, T0, q), 5)
+        self.assertEqual(checks.until_day(7, activity, T0, q), 7)
+        self.assertEqual(checks.until_day("drift", activity, T0, q), 4)    # 변형 배치 → 앞 숫자 일차
+        self.assertEqual(checks.until_day("", activity, T0, q), 4)         # 비면 송신이 끝난 마지막 일차
+        self.assertEqual(checks.until_day(None, activity, T0 + timedelta(minutes=10), q), 5)   # 5일차도 끝남
+        self.assertIsNone(checks.until_day(None, [("drift", T0 - timedelta(hours=1))], T0, q))  # 숫자 일차 없음
+        self.assertIsNone(checks.until_day(None, [], T0, q))
+        self.assertEqual((checks.until_text(5), checks.until_text(None)), ("train.csv + day_01~05", "train.csv 만"))
 
     def test_gate_choice(self):
         self.assertEqual(checks.gate_choice("promote"), "promote")
@@ -487,6 +503,30 @@ class TrainTests(Base):
         self.assertEqual((st["champion"], st["served"]), ("3", "3"))
         self.assertTrue(self.w.alerts("model")[0]["message"].startswith("[거부] v4 · "))
 
+    def train_log(self):
+        return [x for x in self.w.read()["log"] if x[0] == "train"]
+
+    def test_until_day_given(self):
+        jobs.train_flow(day="6")
+        self.assertEqual(self.train_log()[-1][2:], ["random_forest", 6])   # ① 에 정수로 넘긴다
+
+    def test_until_day_from_finished_days(self):
+        self.w.add_predictions(T0 - timedelta(hours=1), 100, 3, "3", day=4, ts_format="naive")
+        self.w.add_predictions(T0 - timedelta(minutes=30), 100, 3, "3", day=5, ts_format="naive")
+        self.w.add_predictions(T0, 100, 3, "3", day=6, span=timedelta(minutes=1), ts_format="naive")   # 송신 중
+        jobs.train_flow(now=T0 + timedelta(minutes=2))
+        self.assertEqual(self.train_log()[-1][3], 5)                       # 아직 보내는 6일차는 넣지 않는다
+
+    def test_until_day_none_calls_like_v1(self):
+        jobs.train_flow()                                                   # 판정이 하나도 없으면
+        self.assertEqual(self.train_log()[-1][3], "-")                      # run(model_type) 그대로 (train.csv 만)
+
+    def test_train_cli_day(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            jobs.main(["train", "--model-type", "logistic_regression", "--day", "3"])
+        self.assertEqual(self.train_log()[-1][2:], ["logistic_regression", 3])
+
     def test_reload_mismatch_is_error(self):
         self.w.patch(api_down=False)
         info = jobs.promote(jobs.train())
@@ -511,13 +551,23 @@ class DriftTests(Base):
     def test_drift_batch_triggers_retrain(self):
         self.w.write_day_file("drift")
         self.w.patch(drift_share={"drift": 0.276})
-        r = jobs.drift_once({"day": "drift"})
+        self.w.add_predictions(T0 - timedelta(hours=1), 100, 3, "3", day=5, ts_format="naive")   # 앞서 보낸 5일차
+        r = jobs.drift_once({"day": "drift"}, now=T0)
         self.assertTrue(r["detected"])
         self.assertEqual(r["drift_share"], 0.276)
         msg = self.w.alerts("drift")[0]["message"]
         self.assertTrue(msg.startswith("[드리프트] day_drift · 드리프트 열 비율 0.276 ≥ 0.25 → 재학습 시작"), msg)
         self.assertEqual(self.w.read()["champion"], "4")  # 재학습 → 게이트 통과 → 승격
         self.assertEqual(len(self.w.alerts("model")), 1)
+        train = [x for x in self.w.read()["log"] if x[0] == "train"]
+        self.assertEqual(train[-1][3], 5)                  # 변형 배치 앞 숫자 일차(5)까지 누적 재학습
+
+    def test_numeric_day_drift_trains_until_that_day(self):
+        self.w.write_day_file("7")
+        self.w.patch(drift_share={"7": 0.31})
+        jobs.drift_once({"day": "7"})
+        train = [x for x in self.w.read()["log"] if x[0] == "train"]
+        self.assertEqual(train[-1][3], 7)                  # drift_dag 가 검사한 일차 그대로
 
     def test_manual_missing_file(self):
         with self.assertRaises(FileNotFoundError):

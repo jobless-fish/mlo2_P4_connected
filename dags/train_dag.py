@@ -5,12 +5,15 @@
 
 | 태스크 | 하는 일 |
 |---|---|
-| train | ① training.train.run(model_type) → 새 버전 번호 (별칭 challenger) |
+| train | ① training.train.run(model_type, until_day) → 새 버전 번호 (별칭 challenger). until_day = 학습에 넣을 마지막 일차 |
 | gate | ① gate(새 버전) 결과로 promote 또는 reject 로 갈라진다 |
 | promote → reload_api | champion 교체 후 POST /reload, "[승격] v3 → v4 champion · F1" (#pipeline) |
 | reject | champion 유지, "[거부] v6 · 사유" (#pipeline) |
 
-설정(conf): `{"model_type": "random_forest"}` — logistic_regression 등 ① 이 받는 이름.
+설정(conf): `{"model_type": "random_forest", "day": "5"}`
+- model_type: logistic_regression 등 ① 이 받는 이름.
+- day: train.csv 에 이어 붙일 마지막 일차 (16장 #16 누적 재학습). drift_dag 는 검사한 일차를 넘긴다.
+  비었거나 "drift"(변형 배치)면 송신이 끝난 마지막 숫자 일차, 그런 일차가 없으면 train.csv 만.
 """
 from __future__ import annotations
 
@@ -52,7 +55,7 @@ def train_dag():
     @task
     def train(dag_run=None) -> str:
         conf = getattr(dag_run, "conf", None) or {}
-        return jobs.train(conf.get("model_type") or "random_forest")
+        return jobs.train(conf.get("model_type") or "random_forest", conf.get("day"))
 
     @task.branch
     def gate(ver: str) -> str:

@@ -50,7 +50,8 @@ Airflow 가 안 뜨면 (기획서 8-3 대응) 같은 일을 순수 Python 으로
 python dags/common/jobs.py loop          # 감시 주기마다 감시, 드리프트 주기마다 드리프트 검사
 python dags/common/jobs.py monitor       # 감시 한 번
 python dags/common/jobs.py drift --day drift
-python dags/common/jobs.py train
+python dags/common/jobs.py train         # 송신이 끝난 마지막 일차까지 누적 재학습
+python dags/common/jobs.py train --day 5 # train.csv + day_01~05 로 재학습
 ```
 
 ## 2. 알림 시험 (WBS 3.2)
@@ -132,7 +133,7 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 |---|---|---|
 | 3 준실시간 운영 | `python streamer/send.py --day 5 --rate 20 --limit 2000` | 다음 감시 주기에 Slack #alerts·MailHog 에 `[이상]` 알림 |
 | 4 실패와 재시도 | `docker compose stop api` → 재시작 | Airflow 에서 check_api_health 노란색(재시도) → 빨간색, `[실패]` 알림 1건 → 재시작 뒤 다음 주기 정상 |
-| 5 드리프트와 재학습 | 변형 배치 송신 (`python streamer/send.py --file data/day_drift.csv --rate 20`), 또는 drift_dag 를 conf `{"day": "drift"}` 로 실행 | `[드리프트]` 알림 → train_dag 자동 실행 → `[승격]` 또는 `[거부]` |
+| 5 드리프트와 재학습 | 변형 배치 송신 (`python streamer/send.py --file data/day_drift.csv --rate 20`), 또는 drift_dag 를 conf `{"day": "drift"}` 로 실행 | `[드리프트]` 알림 → train_dag 자동 실행 (로그 `재학습 데이터: train.csv + day_01~NN`) → `[승격]` 또는 `[거부]` |
 | 6 나쁜 모델과 롤백 | `python dags/common/jobs.py bad-model` (① make_bad_model + /reload) 뒤 송신 계속 | 2주기 안에 `[롤백] … champion v7 → v6`, API 가 이전 버전으로 판정 |
 
 ## 5. 다른 파트와 맞출 것 (계약 확인)
@@ -140,7 +141,7 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 ③ 은 아래 모양을 기대한다. 시험(`tests/automation_fakes.py`)의 가짜가 이 모양을 그대로 흉내 낸다.
 
 - **① training**
-  - `train.run(model_type)` 은 새 버전 번호를 돌려준다. `registry.gate(ver)` 는 `"promote"` 또는 `"reject"` 를 돌려주고 사유는 버전 태그 `gate_reason` 에 남긴다 (③ 이 읽어 `[거부]` 알림에 넣는다). `rollback()` 은 되돌린 버전을 돌려준다.
+  - `train.run(model_type, until_day)` 은 새 버전 번호를 돌려준다 (training_funcs v2). `until_day` 는 ③ 이 정한다 — 아래 "재학습 일차". `registry.gate(ver)` 는 `"promote"` 또는 `"reject"` 를 돌려주고 사유는 버전 태그 `gate_reason` 에 남긴다 (③ 이 읽어 `[거부]` 알림에 넣는다). `rollback()` 은 되돌린 버전을 돌려준다.
   - `make_bad_model()` 은 나쁜 버전을 champion 으로 지정하기 **전에 지금 champion 을 previous 로 옮긴다** (이슈 #1 요청 → 팀 공통 명세서 5-6 에 반영). 그래야 롤백하면 원래 champion(v6)으로 돌아간다.
   - 승격 알림의 F1 은 학습 run 지표 `f1` 을 읽는다 (명세서 5-3. ① 이 지금 쓰는 `valid_f1` 은 `f1` 으로 바꾸기로 함).
 - **② API** (part2-api 1차 구현 06e9cc9 과 맞춰 봄)
@@ -158,6 +159,20 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
   - 대시보드는 **직접 조회가 기본**이다 (합의 #11 → 허브 결정 #12, dashboard_files 계약 v2): `alerts` 표를 읽기 전용으로 읽고, DAG 상태는 Airflow 2.x REST API `/api/v1/dags/{id}/dagRuns` (basic auth)에서 DAG 다섯 개(monitor·train·drift·export·cleanup)를 읽는다. 그래서 `compose.airflow.yml` 은 `AIRFLOW__API__AUTH_BACKENDS` 에 basic_auth 를 켜 둔다.
   - 재생 상태 `reports/replay/state.json` 의 `label, status, slot_start, slot_end, rows, next_drift_at` 을 ⑤ 가 읽는다. 시각은 시간대가 붙은 ISO(UTC)로 쓴다.
   - 파일 등록은 보조로 남아 있다. 파일로 올릴 때는 `python dags/common/export.py --out reports/automation` → `alerts.csv`·`dag_runs.csv` (대시보드의 '알림 이력'·'DAG 실행 상태' 형식).
+
+### 재학습 일차 (16장 #16 → training_funcs v2)
+
+① 은 송신이 어디까지 끝났는지 모르므로 ③ 이 학습에 넣을 마지막 일차(`until_day`)를 정해 `run(model_type, until_day)` 로 넘긴다.
+아직 보내지 않은 일차가 학습에 섞이면 미래 데이터 누수가 되기 때문이다. ① 은 `train.csv + day_01~NN` 을 이어 학습하고,
+게이트는 같은 범위의 마지막 20% 로 잰다 (버전 태그 `train_until_day`).
+
+| 들어온 일차 (drift_dag 검사 일차 · train_dag conf `day` · `jobs.py train --day`) | 넘기는 until_day |
+|---|---|
+| 숫자 (`5`, `"05"`) | 그 일차 그대로 |
+| `"drift"`(변형 배치) 또는 비었음 | ops.db 에서 송신이 끝난(마지막 판정 뒤 `DRIFT_QUIET_SEC` 만큼 조용한) 숫자 일차 중 가장 최근에 끝난 것 — 변형 배치 직전 일차 |
+| 끝난 숫자 일차가 없음 | 넘기지 않는다 → `run(model_type)` (train.csv 만, v1 과 같음) |
+
+train 태스크 로그에 `재학습 데이터: train.csv + day_01~05 (요청 일차 'drift')` 처럼 남는다.
 
 ### 팀 공통 명세서 v1.0 과 맞춤 (12.10)
 
@@ -232,7 +247,7 @@ python dags/common/replay.py             # 지금 칸 보내기 (k3s CronJob 이
 | 장면 | 언제 | 무엇을 보면 되나 |
 |---|---|---|
 | 준실시간 감시 | 1분마다 | 판정 12건/분은 알림 기준(이상 10건)에 못 미쳐 조용하다. 이상이 많은 일차에서만 알림 (같은 알림은 30분에 한 번) |
-| 드리프트 → 재학습 | 변형 배치 칸이 끝나고 5~15분 뒤 (하루 2번, 모델 버전이 하루 2개씩 는다) | `[드리프트]` → train_dag → `[승격]` 또는 `[거부]`. 같은 일차도 새 판정이 100건 쌓이면 다시 잰다 |
+| 드리프트 → 재학습 | 변형 배치 칸이 끝나고 5~15분 뒤 (하루 2번, 모델 버전이 하루 2개씩 는다) | `[드리프트]` → train_dag(변형 배치 직전에 끝난 일차까지 누적 학습) → `[승격]` 또는 `[거부]`. 같은 일차도 새 판정이 100건 쌓이면 다시 잰다 |
 | 나쁜 모델 → 롤백 | 사람이 `python dags/common/jobs.py bad-model` 할 때 | 다음 1~2분 감시에서 `[롤백] … champion vN → vM` |
 | 정리 | 매일 03:30 (한국) | cleanup_dag: 판정·정답 7일, Airflow 로그·실행 기록 3일 |
 | D1 요약 | 10분마다 (설정했을 때) | export_dag: ops_hourly·ops_alerts·ops_drift·ops_status |

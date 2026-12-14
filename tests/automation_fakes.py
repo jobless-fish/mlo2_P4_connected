@@ -5,10 +5,12 @@
 """
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import socketserver
 import sqlite3
+import sys
 import tempfile
 import threading
 from datetime import datetime, timedelta, timezone
@@ -16,17 +18,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+FAKE_PKGS = ("training", "monitoring")   # World 가 임시 폴더에 가짜로 만드는 ①·④ 패키지
 
 FAKE_TRAIN = '''
 import json, os
 from pathlib import Path
 
-def run(model_type="random_forest"):
+def run(model_type="random_forest", until_day="-"):
+    """training_funcs v2: until_day 를 안 주면 "-" 로 기록 (v1 처럼 부른 것)."""
     p = Path(os.environ["FAKE_STATE"]); d = json.loads(p.read_text())
     if d.get("train_fails"):
         raise RuntimeError("가짜 학습 실패")
     ver = str(d["next"]); d["next"] += 1
-    d["challenger"] = ver; d.setdefault("log", []).append(["train", ver, model_type])
+    d["challenger"] = ver; d.setdefault("log", []).append(["train", ver, model_type, until_day])
     p.write_text(json.dumps(d)); return ver
 '''
 
@@ -333,6 +337,10 @@ class World:
             (self.dir / pkg / "__init__.py").write_text("")
             for name, src in files.items():
                 (self.dir / pkg / name).write_text(src)
+        # 전체 시험을 한 번에 돌리면 test_part1_contract 가 진짜 ① training 을 먼저 불러 둔다.
+        # 그대로 두면 jobs.project() 가 가짜 대신 그것을 쓰므로, 시험 동안만 빼 두고 close() 에서 되돌린다.
+        self._mods = {k: sys.modules.pop(k) for k in list(sys.modules) if k.split(".")[0] in FAKE_PKGS}
+        importlib.invalidate_caches()
         (self.dir / "data").mkdir()
         (self.dir / "db").mkdir()
         self.state = self.dir / "state.json"
@@ -433,6 +441,11 @@ class World:
         self.slack.close()
         self.smtp.close()
         self.api.close()
+        for k in [k for k in sys.modules if k.split(".")[0] in FAKE_PKGS]:
+            sys.modules.pop(k)
+        sys.modules.update(self._mods)
+        while str(self.dir) in sys.path:
+            sys.path.remove(str(self.dir))
         self.tmp.cleanup()
 
 

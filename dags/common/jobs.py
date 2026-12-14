@@ -1,7 +1,7 @@
 """DAG 태스크가 부르는 일 (기획서 5-3 ~ 5-5). DAG 파일과 떼어 두어 Airflow 없이도 돌고 시험할 수 있다.
 
 ①·④ 코드는 계약대로 부른다 (저장소 루트를 import 경로에 넣는다).
-    training.train.run(model_type)     → 새 버전 번호 (challenger)
+    training.train.run(model_type, until_day) → 새 버전 번호 (challenger). until_day 는 ③ 이 정한다 (16장 #16)
     training.registry.gate(ver)        → "promote" | "reject"
     training.registry.promote(ver) / reject(ver) / rollback() → 되돌린 버전 / make_bad_model() → 버전
     monitoring.drift.run_drift(day, current_path) → 감지되면 True (리포트 저장·drift 표 기록은 ④)
@@ -10,7 +10,7 @@ Airflow 가 Day 1~2 에 안 뜨면 같은 일을 순수 Python 으로 돌린다 
     python dags/common/jobs.py loop          # monitor 주기마다 감시, drift 주기마다 드리프트 검사
     python dags/common/jobs.py monitor       # 감시 한 번
     python dags/common/jobs.py drift [--day drift]
-    python dags/common/jobs.py train [--model-type random_forest]
+    python dags/common/jobs.py train [--model-type random_forest] [--day 5]   # --day 없으면 송신이 끝난 마지막 일차까지
     python dags/common/jobs.py bad-model     # 시연 6단계: 나쁜 모델 강제 투입 + /reload
     python dags/common/jobs.py cleanup       # 24시간 운영: 오래된 판정·정답·Airflow 로그 정리
     python dags/common/jobs.py export        # 24시간 운영: 운영 요약을 Cloudflare D1 에 올리기
@@ -163,8 +163,24 @@ def monitor_once(now: datetime | None = None) -> dict:
 
 # ── train_dag ──────────────────────────────────────────────────
 
-def train(model_type: str = "random_forest") -> str:
-    ver = project("training.train").run(model_type=model_type)
+def resolve_until_day(day=None, now: datetime | None = None) -> int | None:
+    """재학습에 넣을 마지막 일차 (checks.until_day). 숫자가 아니면 ops.db 에서 송신이 끝난 마지막 숫자 일차."""
+    text = "" if day is None else str(day).strip()
+    if text.isdigit():
+        return int(text)
+    s = cfg.S
+    with opened(s.ops_db) as con:
+        activity = day_activity(con, s.noday_as, s.noday_min)
+    return checks.until_day(text, activity, now or utcnow(), s.drift_quiet)
+
+
+def train(model_type: str = "random_forest", day=None, now: datetime | None = None) -> str:
+    """① run(model_type, until_day) → 새 버전. day 는 drift_dag 가 검사한 일차(conf day) 또는 손으로 준 일차.
+    until_day 가 None 이면 v1 과 같은 호출(run(model_type))이라 until_day 를 모르는 ① 과도 돈다."""
+    until = resolve_until_day(day, now)
+    log.info("재학습 데이터: %s (요청 일차 %r)", checks.until_text(until), day)
+    run = project("training.train").run
+    ver = run(model_type=model_type) if until is None else run(model_type=model_type, until_day=until)
     if ver in (None, ""):
         raise RuntimeError("training.train.run() 이 새 버전 번호를 돌려주지 않았습니다")
     return str(ver)
@@ -224,9 +240,10 @@ def bad_model() -> dict:
     return notify("model", f"[강제 투입] {checks.vtag(ver)} champion · 시연용 나쁜 모델 (게이트 건너뜀)")
 
 
-def train_flow(model_type: str = "random_forest", tag: str | None = None) -> dict:
-    """train_dag 와 같은 순서 (Airflow 없이 돌릴 때)."""
-    ver = train(model_type)
+def train_flow(model_type: str = "random_forest", tag: str | None = None, day=None,
+               now: datetime | None = None) -> dict:
+    """train_dag 와 같은 순서 (Airflow 없이 돌릴 때). day 는 train() 과 같다."""
+    ver = train(model_type, day, now)
     if gate(ver) == "promote":
         return reload_api(promote(ver), tag)
     return reject(ver, tag)
@@ -282,7 +299,7 @@ def drift_once(conf: dict | None = None, now: datetime | None = None) -> dict | 
         # 24시간 재생에서는 같은 일차가 바퀴마다 다시 감지된다: 검사 시각을 꼬리표에 넣어 바퀴마다 따로 알린다
         stamp = iso(now or utcnow())
         notify_drift(result, tag=f"검사 {result['day']} {stamp}")
-        result["train"] = train_flow(tag=f"재학습 {result['day']} {stamp}")
+        result["train"] = train_flow(tag=f"재학습 {result['day']} {stamp}", day=result["day"], now=now)
     return result
 
 
@@ -421,6 +438,7 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--day", help="검사할 일차 (예: 5, drift). 없으면 송신이 끝난 일차 중 아직 안 잰 것")
     t = sub.add_parser("train", help="학습 → 게이트 → 승격/거부")
     t.add_argument("--model-type", default="random_forest")
+    t.add_argument("--day", help="학습에 넣을 마지막 일차 (예: 5). 없으면 송신이 끝난 마지막 일차까지")
     sub.add_parser("bad-model", help="시연용 나쁜 모델 강제 투입 + /reload")
     sub.add_parser("cleanup", help="24시간 운영: 오래된 판정·정답·Airflow 로그 정리")
     sub.add_parser("export", help="24시간 운영: 운영 요약을 Cloudflare D1 에 올리기")
@@ -434,7 +452,7 @@ def main(argv: list[str] | None = None) -> int:
     elif a.cmd == "drift":
         out = drift_once({"day": a.day} if a.day else None)
     elif a.cmd == "train":
-        out = train_flow(a.model_type)
+        out = train_flow(a.model_type, day=a.day)
     elif a.cmd == "bad-model":
         out = bad_model()
     elif a.cmd == "cleanup":
