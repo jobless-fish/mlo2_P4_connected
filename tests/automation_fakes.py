@@ -340,6 +340,111 @@ class FakeD1(_Server):
             return [dict(r) for r in self.con.execute(sql, params)]
 
 
+
+class FakeHub(_Server):
+    """뷰엉이 허브 서버 사본 API 흉내 (hub/dashlocal.py 와 같은 길·머리·검사).
+
+    PUT /api/dash/local/db (gzip 된 sqlite) · PUT /api/dash/local/replay · GET /api/dash/local/reports · PUT /api/dash/local/reports/<이름>.
+    X-Dash-Key 가 맞아야 하고, 받은 요청(방법·길·머리·크기)을 모두 남긴다. echo_key=True 면 401 문구에 열쇠를 일부러 되돌려 준다."""
+
+    def __init__(self, key: str = "vhd_TEST-KEY-SECRET-123"):
+        import gzip as _gzip
+        import hashlib as _hashlib
+        import re as _re
+
+        self.key = key
+        self.calls: list[dict] = []
+        self.db: bytes | None = None          # 마지막으로 받은 sqlite (gzip 푼 것)
+        self.replay: dict | None = None
+        self.reports: dict[str, bytes] = {}
+        self.echo_key = False
+        self.fail: tuple[int, str] | None = None   # 모든 요청을 이 응답으로 (예: (503, "점검 중"))
+        hub = self
+
+        class H(BaseHTTPRequestHandler):
+            def _json(self, code, body):
+                raw = json.dumps(body, ensure_ascii=False).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def _gate(self, method) -> bytes | None:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(n) if n else b""
+                hub.calls.append({"method": method, "path": self.path, "headers": dict(self.headers.items()),
+                                  "size": len(body), "body": body})
+                if hub.fail:
+                    self._json(hub.fail[0], {"detail": hub.fail[1]})
+                    return None
+                if self.headers.get("X-Dash-Key") != hub.key:
+                    got = self.headers.get("X-Dash-Key") or ""
+                    self._json(401, {"detail": "전송 열쇠가 맞지 않습니다" + (f" ({got})" if hub.echo_key else "")})
+                    return None
+                return body
+
+            def do_GET(self):
+                if self._gate("GET") is None:
+                    return
+                if self.path != "/api/dash/local/reports":
+                    return self._json(404, {"detail": "Not Found"})
+                self._json(200, {"reports": {k: _hashlib.sha256(v).hexdigest() for k, v in hub.reports.items()}})
+
+            def do_PUT(self):
+                body = self._gate("PUT")
+                if body is None:
+                    return
+                if self.path == "/api/dash/local/db":
+                    try:
+                        raw = _gzip.decompress(body)
+                    except OSError:
+                        return self._json(400, {"detail": "gzip 이 아닙니다"})
+                    if not raw.startswith(b"SQLite format 3\x00"):
+                        return self._json(400, {"detail": "sqlite 가 아닙니다"})
+                    hub.db = raw
+                    return self._json(200, {"ok": True, "rows": hub.rows_in_db()})
+                if self.path == "/api/dash/local/replay":
+                    try:
+                        v = json.loads(body)
+                        assert isinstance(v, dict) and isinstance(v.get("rows"), int)
+                        assert all(isinstance(v.get(k), str) and v[k] for k in ("label", "status", "slot_start", "slot_end"))
+                    except (ValueError, AssertionError):
+                        return self._json(400, {"detail": "재생 상태 형식: label·status·slot_start·slot_end(문자)·rows(정수)"})
+                    hub.replay = v
+                    return self._json(200, {"ok": True})
+                prefix = "/api/dash/local/reports/"
+                if self.path.startswith(prefix) and _re.fullmatch(r"drift_[A-Za-z0-9_-]{1,80}\.html", self.path[len(prefix):]):
+                    hub.reports[self.path[len(prefix):]] = body
+                    return self._json(200, {"ok": True})
+                self._json(404, {"detail": "Not Found"})
+
+            def log_message(self, *a):
+                pass
+
+        super().__init__(H)
+
+    def env(self) -> dict:
+        return {"HUB_URL": self.url, "HUB_DASH_KEY": self.key}
+
+    def rows_in_db(self) -> dict:
+        if not self.db:
+            return {}
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "got.db"
+            path.write_bytes(self.db)
+            con = sqlite3.connect(path)
+            try:
+                names = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                return {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                        for t in ("predictions", "labels", "alerts", "drift") if t in names}
+            finally:
+                con.close()
+
+    def puts(self, path: str) -> list[dict]:
+        return [c for c in self.calls if c["method"] == "PUT" and c["path"].startswith(path)]
+
+
 class World:
     """임시 프로젝트 폴더 + 가짜 서버 전부. env 를 바꾸고 settings 를 다시 읽는다."""
 

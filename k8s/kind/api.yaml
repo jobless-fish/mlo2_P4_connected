@@ -32,6 +32,7 @@ spec:
     metadata:
       labels: {app: hdfs-api}
     spec:
+      terminationGracePeriodSeconds: 20
       containers:
         - name: api
           image: hdfs-api:local    # docker build 후 kind load docker-image 로 넣는다 (README 2단계)
@@ -41,6 +42,9 @@ spec:
           envFrom:
             - configMapRef: {name: hdfs-api-config}
           # 준비됨: /health 가 200 (모델 로드 완료)일 때만 요청을 보낸다. 모델이 없으면 503 → 요청 안 받음.
+          lifecycle:               # 종료 신호를 받아도 5초 더 받는다: 쿠버네티스가 이 파드를 목록에서 빼는 동안 들어온 요청 처리
+            preStop:
+              exec: {command: ["sleep", "5"]}
           readinessProbe:
             httpGet: {path: /health, port: 8000}
             initialDelaySeconds: 5
