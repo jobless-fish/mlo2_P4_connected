@@ -45,6 +45,7 @@ class AirflowDagTests(unittest.TestCase):
 
         cls.w = World(demo=False)
         os.environ.update({"TASK_RETRIES": "1", "TASK_RETRY_DELAY_SEC": "1", "TASK_RETRY_MAX_DELAY_SEC": "1",
+                           "TASK_TIMEOUT_SEC": "5",   # 멈춘 학습 시험용 (monitor_dag 는 평소 기본 300초)
                            "AIRFLOW_DB_CLEAN": "0", "AIRFLOW_LOG_DIR": str(cls.w.dir / "airflow-logs")})
         cfg.reload()
         logging.getLogger("airflow").setLevel(logging.WARNING)
@@ -58,8 +59,8 @@ class AirflowDagTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.w.close()
-        for k in ("TASK_RETRIES", "TASK_RETRY_DELAY_SEC", "TASK_RETRY_MAX_DELAY_SEC", "AIRFLOW_DB_CLEAN",
-                  "AIRFLOW_LOG_DIR"):
+        for k in ("TASK_RETRIES", "TASK_RETRY_DELAY_SEC", "TASK_RETRY_MAX_DELAY_SEC", "TASK_TIMEOUT_SEC",
+                  "AIRFLOW_DB_CLEAN", "AIRFLOW_LOG_DIR"):
             os.environ.pop(k, None)
 
     def setUp(self):
@@ -122,6 +123,49 @@ class AirflowDagTests(unittest.TestCase):
         rows = self.w.alerts("pipeline")
         self.assertEqual(len(rows), 1, [r["message"] for r in rows])
         self.assertIn("[실패] monitor_dag.check_api_health · 1회 재시도 후 실패", rows[0]["message"])
+
+    def test_every_task_has_time_limit(self):
+        """멈춘 작업도 실패로 바뀌어 재시도·실패 알림이 가도록 모든 태스크에 execution_timeout."""
+        for dag_id in self.bag.dag_ids:
+            want = timedelta(seconds=300 if dag_id == "monitor_dag" else 5)
+            for t in self.bag.get_dag(dag_id).tasks:
+                self.assertEqual(t.execution_timeout, want, f"{dag_id}.{t.task_id}")
+
+    def test_hung_train_times_out_then_one_alert(self):
+        """멈춘 학습 → 5초 시간 제한 → 재시도가 남았으면 재시도 대기(알림 없음), 마지막 시도면 실패 알림 1건.
+
+        시간 초과(AirflowTaskTimeout)는 BaseException 이다. Airflow 는 실패 처리(재시도 대기 또는 실패 + 콜백)를
+        먼저 하고 다시 던지는데, 운영에서는 태스크 프로세스가 받지만 dag.test 는 Exception 만 잡아서 여기까지 올라온다.
+        그래서 던져진 것을 받고 태스크 상태를 DB 에서 읽는다.
+        """
+        import pendulum
+        from airflow.exceptions import AirflowTaskTimeout
+        from airflow.models import DagRun
+
+        dag = self.bag.get_dag("train_dag")
+        train = dag.get_task("train")
+        self.w.patch(train_sleep=60)
+        t0 = pendulum.datetime(*T0_ARGS, tz="UTC").add(hours=3)
+
+        def run(when):
+            with self.assertRaises(AirflowTaskTimeout):
+                dag.test(execution_date=when)
+            return DagRun.find(dag_id="train_dag", execution_date=when)[0].get_task_instance("train")
+
+        ti = run(t0)   # 재시도 1번 남음
+        self.assertEqual((ti.state, ti.try_number), ("up_for_retry", 1))
+        self.assertEqual(self.w.alerts("pipeline"), [])
+        old = train.retries
+        train.retries = 0   # 마지막 시도인 경우
+        try:
+            ti = run(t0.add(minutes=1))
+        finally:
+            train.retries = old
+        self.assertEqual(ti.state, "failed")
+        rows = self.w.alerts("pipeline")
+        self.assertEqual(len(rows), 1, [r["message"] for r in rows])
+        self.assertIn("[실패] train_dag.train · 0회 재시도 후 실패 · 시간 제한 5초 초과", rows[0]["message"])
+        self.assertEqual(rows[0]["sent_to"], "slack#pipeline,email")
 
     def test_train_promote_and_reject(self):
         dag = self.bag.get_dag("train_dag")

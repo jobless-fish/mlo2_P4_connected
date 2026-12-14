@@ -14,7 +14,11 @@
 - tag: 같은 종류에 같은 tag(실행·구간)가 이미 alerts 에 있으면 다시 보내지 않는다 → "같은 DAG 실행·같은 종류 알림은 1번만".
 - cooldown: 같은 종류·같은 제목(첫 " · " 앞)이 쿨다운 안에 있으면 건너뛴다. 시연 모드 기본 3분 (API 를 멈춘 동안 30초마다 알림이 쌓이지 않게).
 보내기에 실패해도 기록은 남기고, 실제로 간 곳을 sent_to 에 적는다 (아무 데도 못 가면 "-").
-Slack 웹훅 주소는 비밀이라 로그·기록에 남기지 않는다.
+Slack 웹훅 주소·메일 비밀번호는 비밀이라 로그·기록에 남기지 않는다.
+
+메일 (settings: SMTP_HOST·SMTP_PORT·SMTP_SECURITY·SMTP_USER·SMTP_PASSWORD)
+- 기본은 MailHog(mailhog:1025, 로그인·암호화 없음). 받은 메일은 http://localhost:8025 에서 본다.
+- 실제 메일함: 예) Gmail smtp.gmail.com:587 (starttls) + 계정 + 앱 비밀번호. 465 면 ssl 로 바로 암호화한다.
 
 시험 (WBS 3.2 완료 기준 "테스트 메시지가 두 곳에 도착"):
     python dags/common/notify.py --test
@@ -25,6 +29,7 @@ import json
 import logging
 import smtplib
 import sqlite3
+import ssl
 import sys
 import urllib.request
 from datetime import datetime, timedelta
@@ -68,7 +73,8 @@ def send_slack(text: str, channel: str = "alerts", s: cfg.Settings | None = None
 
 
 def send_email(subject: str, text: str, s: cfg.Settings | None = None) -> bool:
-    """SMTP 로 보낸다. 시연·개발에서는 MailHog(1025)가 받고 localhost:8025 에서 본다."""
+    """SMTP 로 보낸다. 시연·개발에서는 MailHog(1025)가 받고 localhost:8025 에서 본다.
+    실제 메일 서버는 smtp_security(starttls·ssl)로 암호화하고 smtp_user 가 있으면 로그인한다 (인증서도 확인)."""
     s = s or cfg.S
     if not s.smtp_host or not s.mail_to:
         return False
@@ -78,11 +84,25 @@ def send_email(subject: str, text: str, s: cfg.Settings | None = None) -> bool:
     msg["To"] = ", ".join(s.mail_to)
     msg.set_content(text)
     try:
-        with smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=s.http_timeout) as smtp:
+        if s.smtp_security == "ssl":
+            smtp = smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, timeout=s.http_timeout,
+                                    context=ssl.create_default_context())
+        else:
+            smtp = smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=s.http_timeout)
+        with smtp:
+            if s.smtp_security == "starttls":
+                smtp.starttls(context=ssl.create_default_context())
+            if s.smtp_user:
+                smtp.login(s.smtp_user, s.smtp_password)
             smtp.send_message(msg)
         return True
+    except smtplib.SMTPAuthenticationError as error:  # 서버 응답 코드만 (계정·비밀번호는 남기지 않는다)
+        log.warning("메일 로그인 실패 (%s:%s): 응답 %s · SMTP_USER·SMTP_PASSWORD(앱 비밀번호)를 확인하세요",
+                    s.smtp_host, s.smtp_port, error.smtp_code)
+        return False
     except Exception as error:
-        log.warning("메일 전송 실패 (%s:%s): %s", s.smtp_host, s.smtp_port, error)
+        log.warning("메일 전송 실패 (%s:%s, %s): %s: %s", s.smtp_host, s.smtp_port, s.smtp_security,
+                    type(error).__name__, error)
         return False
 
 
@@ -154,6 +174,7 @@ def on_failure(context: dict) -> None:
     """Airflow on_failure_callback: 재시도를 다 쓰고도 실패한 작업만 #pipeline + 메일로 한 번 알린다 (기획서 5-2).
 
     문구: [실패] monitor_dag.check_api_health · 1회 재시도 후 실패 · 원인 · 로그 링크 · 실행 monitor_dag/<run_id>
+    멈춘 작업(execution_timeout)은 원인이 "시간 제한 60초 초과" 로 나온다.
     """
     ti = context.get("task_instance") or context.get("ti")
     dag_id = getattr(ti, "dag_id", None) or getattr(context.get("dag"), "dag_id", "?")
@@ -164,6 +185,9 @@ def on_failure(context: dict) -> None:
         retries = getattr(getattr(ti, "task", None), "retries", "?")
     error = context.get("exception")
     reason = f"{type(error).__name__}: {error}" if error else "원인 미상"
+    if type(error).__name__ == "AirflowTaskTimeout":  # execution_timeout: 멈춘 작업
+        limit = getattr(getattr(ti, "task", None), "execution_timeout", None)
+        reason = f"시간 제한 {int(limit.total_seconds())}초 초과" if limit else "시간 제한 초과"
     reason = " ".join(reason.split())
     if len(reason) > 200:
         reason = reason[:200] + "…"
@@ -198,7 +222,8 @@ def main(argv: list[str] | None = None) -> int:
         out["sent_to"] = r["sent_to"]
         out["ok"] = r["sent_to"] == "slack#pipeline,email"
         if not out["ok"]:
-            out["hint"] = "두 곳 중 빠진 곳이 있습니다. .env 의 SLACK_WEBHOOK_PIPELINE(또는 SLACK_WEBHOOK_URL)·SMTP_HOST 를 확인하세요."
+            out["hint"] = ("두 곳 중 빠진 곳이 있습니다. .env 의 SLACK_WEBHOOK_PIPELINE(또는 SLACK_WEBHOOK_URL)·SMTP_HOST 를,"
+                           " 실제 메일함이면 SMTP_PORT·SMTP_USER·SMTP_PASSWORD 도 확인하세요 (자세한 원인은 위 경고 로그).")
             code = 1
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return code
