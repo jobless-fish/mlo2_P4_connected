@@ -1,7 +1,7 @@
 """비교 실험용 모델 래퍼.
 
 IsolationForest 는 정답 없이 '평소와 다른 블록'을 찾는 비지도 모델이라 predict_proba 가 없다.
-다른 모델과 같은 지표·같은 threshold(0.5)로 비교할 수 있게 이상 점수를 0~1 확률처럼 바꿔 준다.
+다른 모델과 같은 지표·같은 threshold(기본 C.DEFAULT_THRESHOLD)로 비교할 수 있게 이상 점수를 0~1 확률처럼 바꿔 준다.
     decision_function < 0 (IsolationForest 가 이상이라 본 쪽) → 0.5 초과
 """
 from __future__ import annotations
