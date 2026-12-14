@@ -1,8 +1,10 @@
-"""Streamlit AppTest. 실행 중인 검증 MLflow·운영 DB를 대상으로 화면을 확인한다."""
+"""외부 서비스 없이 임시 DB·모의 응답으로 대시보드 화면을 확인한다."""
 import unittest
 import json
 import os
 import tempfile
+import sqlite3
+from contextlib import closing
 from io import BytesIO
 from unittest.mock import patch
 from pathlib import Path
@@ -44,19 +46,44 @@ class AppTests(unittest.TestCase):
                 self.assertFalse(absent_db.exists())
 
     def test_live_menus_and_file_mode(self):
-        app = AppTest.from_file(str(Path(__file__).with_name('app.py')), default_timeout=30)
-        app.run()
-        self.assertFalse(app.exception)
-        self.assertFalse(app.error)
-        self.assertTrue(app.dataframe)
-        for part in ('api', 'automation', 'drift'):
-            app.sidebar.radio[0].set_value(part).run()
-            self.assertFalse(app.exception)
-            self.assertFalse(app.error)
-            self.assertTrue(app.dataframe)
-        app.sidebar.radio[1].set_value('등록 파일 조회·추가').run()
-        self.assertFalse(app.exception)
-        self.assertTrue(app.file_uploader)
+        from dashboard.ops_schema import initialize
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / 'ops.db'
+            initialize(database)
+            with closing(sqlite3.connect(database)) as db, db:
+                db.execute("INSERT INTO predictions VALUES ('2026-12-10 03:00:00','EXAMPLE_test',1,.9,1,'1')")
+                db.execute("INSERT INTO labels VALUES ('EXAMPLE_test',1,1,'2026-12-10 03:00:00')")
+                db.execute("INSERT INTO alerts VALUES ('2026-12-10T03:00:00Z','pipeline','EXAMPLE_test',NULL)")
+                db.execute("INSERT INTO drift VALUES ('2026-12-10T03:00:00Z','1',.1,0,NULL,NULL,NULL,NULL)")
+            model = dict(model_name='hdfs-anomaly', model_version='1', alias='champion',
+                         run_id=None, precision=.9, recall=.9, f1=.9, pr_auc=.9, alerts_per_1k=10)
+            with patch.dict(os.environ, {
+                'DASHBOARD_PASSWORD': '', 'OPS_DB': str(database), 'DB_PATH': str(database),
+                'DASHBOARD_DATA_DIR': str(Path(directory) / 'storage'),
+                'REPLAY_STATE': str(Path(directory) / 'missing-state.json'),
+                'MLFLOW_TRACKING_URI': 'http://mlflow.invalid:5000',
+                'AIRFLOW_API_URL': 'http://airflow.invalid:8080',
+                'DRIFT_SHARE_THRESHOLD': '0.25', 'ALERT_RATE': '0.04', 'ROLLBACK_RATE': '0.15'}), \
+                patch('dashboard.live.read_models', return_value=([model], False)) as models, \
+                patch('dashboard.live.read_dag_runs', return_value=[{
+                    'dag_id': 'monitor_dag', 'state': 'success', 'run_id': 'EXAMPLE_test',
+                    'ts': '2026-12-10T12:00:00+09:00'}]) as dags, \
+                patch('urllib.request.urlopen', side_effect=AssertionError('화면 시험에서 외부 통신은 허용하지 않습니다.')) as network:
+                app = AppTest.from_file(str(Path(__file__).with_name('app.py')), default_timeout=30).run()
+                self.assertFalse(app.exception)
+                self.assertFalse(app.error)
+                self.assertTrue(app.dataframe)
+                models.assert_called_once_with('http://mlflow.invalid:5000')
+                for part in ('api', 'automation', 'drift'):
+                    app.sidebar.radio[0].set_value(part).run()
+                    self.assertFalse(app.exception)
+                    self.assertFalse(app.error)
+                    self.assertTrue(app.dataframe)
+                app.sidebar.radio[1].set_value('등록 파일 조회·추가').run()
+                self.assertFalse(app.exception)
+                self.assertTrue(app.file_uploader)
+                dags.assert_called_once()
+                network.assert_not_called()
 
 
 if __name__ == '__main__':
