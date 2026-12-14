@@ -104,7 +104,7 @@ def _plot(table: pd.DataFrame, curves: dict, path: Path) -> None:
         axes[0].bar(x + i * w, [getattr(row, k) for k in metrics], w, color=COLORS.get(row.model_type),
                     label=f"{row.model_type}{'' if row.serving else ' (compare only)'}")
     axes[0].set_xticks(x + w * (len(table) - 1) / 2, metrics)
-    axes[0].set(ylim=(0, 1.05), title="validation metrics (threshold 0.5)")
+    axes[0].set(ylim=(0, 1.05), title=f"validation metrics (threshold {C.DEFAULT_THRESHOLD})")
     axes[0].legend(fontsize=8, loc="lower left")
     for name, (rec, prec) in curves.items():
         axes[1].plot(rec, prec, label=name, color=COLORS.get(name))

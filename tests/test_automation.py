@@ -13,6 +13,9 @@ WBS 완료 기준과 맞춘 시험
   TrainTests.test_until_day_*, DriftTests.test_drift_batch_triggers_retrain, DriftTests.test_numeric_day_drift_trains_until_that_day
 - 팀 공통 명세서 8-1 DB 연결 · 12장 DB 경로 변수 · 15장 CLI JSON → test_connect_pragmas, test_db_path_order,
   test_send_test_reaches_both
+- 실제 메일함으로 보내기 (SMTP 로그인·STARTTLS·SSL, 비밀번호는 어디에도 안 남김) → MailTests, test_mail_security_and_sender
+- 멈춘 작업도 실패 알림 (태스크 시간 제한) → test_task_timeouts, NotifyTests.test_on_failure_timeout_reason
+  (실제 Airflow 로는 test_automation_airflow.test_hung_train_times_out_then_one_alert)
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ import email.policy
 import io
 import json
 import os
+import ssl
 import sys
 import unittest
 import csv
@@ -65,7 +69,8 @@ class Base(unittest.TestCase):
 class SettingsTests(unittest.TestCase):
     def tearDown(self):
         for k in ("DEMO_MODE", "ALERT_RATE", "ROLLBACK_RATE", "SLACK_WEBHOOK_URL", "SLACK_WEBHOOK_ALERTS",
-                  "SLACK_WEBHOOK_PIPELINE", "NODAY_AS"):
+                  "SLACK_WEBHOOK_PIPELINE", "NODAY_AS", "ALWAYS_ON", "SMTP_PORT", "SMTP_SECURITY", "SMTP_USER",
+                  "SMTP_PASSWORD", "ALERT_EMAIL_FROM", "MONITOR_TIMEOUT_SEC", "TASK_TIMEOUT_SEC"):
             os.environ.pop(k, None)
         cfg.reload()
 
@@ -126,6 +131,50 @@ class SettingsTests(unittest.TestCase):
         s = cfg.reload()
         self.assertEqual(s.slack_alerts, s.slack_pipeline)
         self.assertNotIn("SECRET", s.summary())
+
+    def test_mail_security_and_sender(self):
+        """실제 메일함: 465 → ssl, 587 → starttls, MailHog 1025 → none. 보내는 사람은 안 정하면 로그인 계정."""
+        for port, want in (("465", "ssl"), ("587", "starttls"), ("1025", "none")):
+            os.environ["SMTP_PORT"] = port
+            self.assertEqual(cfg.reload().smtp_security, want, port)
+        os.environ.update({"SMTP_PORT": "587", "SMTP_SECURITY": "none"})  # 직접 정하면 그대로
+        self.assertEqual(cfg.reload().smtp_security, "none")
+        os.environ["SMTP_SECURITY"] = "tls"
+        with self.assertRaises(ValueError):
+            cfg.reload()
+        del os.environ["SMTP_SECURITY"]
+        self.assertEqual(cfg.reload().mail_from, "airflow@hdfs-ops.local")  # MailHog 그대로
+        os.environ.update({"SMTP_USER": "ops.bot@example.test", "SMTP_PASSWORD": "app-pass-SECRET"})
+        s = cfg.reload()
+        self.assertEqual(s.mail_from, "ops.bot@example.test")
+        self.assertIn("(starttls, 로그인)", s.summary())
+        for text in (s.summary(), repr(s)):  # 비밀번호는 요약·repr 어디에도 없다
+            self.assertNotIn("SECRET", text)
+        self.assertNotIn("ops.bot", s.summary())  # 계정도 요약에는 안 쓴다
+        os.environ["ALERT_EMAIL_FROM"] = "alerts@example.test"
+        self.assertEqual(cfg.reload().mail_from, "alerts@example.test")
+        del os.environ["SMTP_USER"]
+        with self.assertRaises(ValueError):  # 비밀번호만 있고 계정이 없으면
+            cfg.reload()
+
+    def test_task_timeouts(self):
+        """멈춘 작업도 실패로 바꾸는 시간 제한: 감시는 주기에 맞춰 짧게, 나머지 DAG 는 30분. 0 이면 없음."""
+        os.environ["DEMO_MODE"] = "0"
+        s = cfg.reload()
+        self.assertEqual((s.monitor_timeout, s.task_timeout), (timedelta(seconds=300), timedelta(seconds=1800)))
+        os.environ["DEMO_MODE"] = "1"
+        s = cfg.reload()
+        self.assertEqual(s.monitor_timeout, timedelta(seconds=60))
+        self.assertGreater(s.monitor_timeout.seconds, 2 * s.http_timeout)  # 느린 응답 대기로는 안 걸린다
+        os.environ.update({"DEMO_MODE": "0", "ALWAYS_ON": "1"})
+        self.assertEqual(cfg.reload().monitor_timeout, timedelta(seconds=120))
+        os.environ.update({"MONITOR_TIMEOUT_SEC": "0", "TASK_TIMEOUT_SEC": "0"})
+        s = cfg.reload()
+        self.assertEqual((s.monitor_timeout, s.task_timeout), (None, None))
+        self.assertIn("시간 제한 감시 없음·그 밖 없음", s.summary())
+        os.environ["TASK_TIMEOUT_SEC"] = "2"   # 응답 대기(5초)보다 짧으면 정상 작업도 끊긴다
+        with self.assertRaises(ValueError):
+            cfg.reload()
 
 
 class OpsDbTests(Base):
@@ -334,6 +383,96 @@ class NotifyTests(Base):
         notify.notify("rollback", "[롤백] 시험")
         for row in self.w.alerts():
             self.assertNotIn(self.w.slack.url, row["message"] + row["sent_to"])
+
+    def test_on_failure_timeout_reason(self):
+        """멈춘 작업(Airflow execution_timeout)은 원인을 '시간 제한 N초 초과' 로 알린다."""
+        AirflowTaskTimeout = type("AirflowTaskTimeout", (Exception,), {})
+
+        class TI:
+            dag_id, task_id, run_id, max_tries = "train_dag", "train", "manual__1", 1
+            task = type("Task", (), {"execution_timeout": timedelta(seconds=1800)})()
+
+        notify.on_failure({"task_instance": TI(), "exception": AirflowTaskTimeout("Timeout, PID: 123")})
+        rows = self.w.alerts("pipeline")
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["message"].startswith("[실패] train_dag.train · 1회 재시도 후 실패 · 시간 제한 1800초 초과"),
+                        rows[0]["message"])
+
+
+class MailTests(Base):
+    """실제 메일함으로 보내기: SMTP 로그인·STARTTLS·SSL. 가짜 SMTP 서버와 smtplib 바꿔 끼우기로 시험한다."""
+
+    def setUp(self):
+        super().setUp()
+        self._saved: dict = {}
+
+    def tearDown(self):
+        for k, v in self._saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        super().tearDown()
+
+    def use(self, **env) -> cfg.Settings:
+        for k, v in env.items():
+            self._saved.setdefault(k, os.environ.get(k))
+            os.environ[k] = v
+        return cfg.reload()
+
+    def test_login_with_account(self):
+        self.use(SMTP_USER="ops.bot@example.test", SMTP_PASSWORD="app-pass-1234")
+        self.w.smtp.password = "app-pass-1234"
+        r = notify.notify("anomaly", "[이상] 실제 메일함 시험")
+        self.assertEqual(r["sent_to"], "slack#alerts,email")
+        self.assertEqual(self.w.smtp.logins, [("ops.bot@example.test", "app-pass-1234")])
+        mail = email.message_from_string(self.w.smtp.mails[0], policy=email.policy.default)
+        self.assertEqual(mail["From"], "ops.bot@example.test")  # ALERT_EMAIL_FROM 을 안 정하면 로그인 계정
+        self.assertEqual(mail["To"], "team@example.test")
+
+    def test_mailhog_no_login(self):
+        notify.notify("anomaly", "[이상] MailHog")
+        self.assertEqual((len(self.w.smtp.mails), self.w.smtp.logins), (1, []))  # 계정이 없으면 로그인하지 않는다
+
+    def test_wrong_password_logged_without_secret(self):
+        self.use(SMTP_USER="ops.bot@example.test", SMTP_PASSWORD="wrong-SECRET")
+        self.w.smtp.password = "right"
+        with self.assertLogs("hdfs.notify", "WARNING") as logs:
+            r = notify.notify("anomaly", "[이상] 비밀번호 틀림")
+        self.assertEqual(r["sent_to"], "slack#alerts")  # 메일만 빠지고 Slack·기록은 그대로
+        self.assertEqual((self.w.smtp.mails, len(self.w.alerts())), ([], 1))
+        text = "\n".join(logs.output)
+        self.assertIn("메일 로그인 실패", text)
+        self.assertIn("535", text)
+        self.assertNotIn("SECRET", text)
+
+    def test_starttls_and_ssl(self):
+        """587 → 평문 연결 뒤 STARTTLS 후 로그인, 465 → 처음부터 SSL. 둘 다 인증서를 확인한다."""
+        for port, name in (("587", "SMTP"), ("465", "SMTP_SSL")):
+            s = self.use(SMTP_HOST="smtp.example.test", SMTP_PORT=port, SMTP_USER="ops.bot@example.test",
+                         SMTP_PASSWORD="app-pass")
+            with mock.patch.object(notify.smtplib, name) as cls:
+                self.assertTrue(notify.send_email("[HDFS 운영] 시험", "본문", s), port)
+            smtp = cls.return_value
+            self.assertEqual(cls.call_args.args, ("smtp.example.test", int(port)))
+            if name == "SMTP":
+                smtp.starttls.assert_called_once()
+                context = smtp.starttls.call_args.kwargs["context"]
+            else:
+                smtp.starttls.assert_not_called()
+                context = cls.call_args.kwargs["context"]
+            self.assertIsInstance(context, ssl.SSLContext)
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            smtp.login.assert_called_once_with("ops.bot@example.test", "app-pass")
+            smtp.send_message.assert_called_once()
+
+    def test_starttls_refused_fails_softly(self):
+        self.use(SMTP_SECURITY="starttls")  # 가짜 서버는 STARTTLS 를 내세우지 않는다
+        with self.assertLogs("hdfs.notify", "WARNING") as logs:
+            r = notify.notify("pipeline", "[실패] 암호화 안 되는 서버")
+        self.assertEqual(r["sent_to"], "slack#pipeline")
+        self.assertIn("starttls", "\n".join(logs.output))
+        self.assertEqual(self.w.smtp.mails, [])
 
 
 class MonitorTests(Base):

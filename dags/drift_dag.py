@@ -39,6 +39,7 @@ DEFAULT_ARGS = {
     "retry_delay": S.retry_delay,
     "retry_exponential_backoff": True,
     "max_retry_delay": S.retry_max_delay,
+    "execution_timeout": S.task_timeout,  # 멈춘 작업도 실패로 → 재시도 → [실패] 알림 (TASK_TIMEOUT_SEC)
     "on_failure_callback": on_failure,
 }
 
