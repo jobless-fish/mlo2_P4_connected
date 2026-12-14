@@ -310,13 +310,15 @@ def render_service_status(settings: Settings | None = None) -> None:
         stats = availability(probe.snapshot())
         deps = pods = events = []
         versions: dict[str, str] = {}
+        k8s_failed = False
         if kube.enabled:
             try:
                 deps = summarize_deployments(kube.deployments(), list(s.apps))
                 pods = summarize_pods(kube.pods(), list(s.apps))
                 versions = pod_model_versions(pods)
                 events = k8s_events(kube.events(), list(s.apps), since)
-            except Exception as error:  # 권한·연결 문제를 정상으로 바꾸지 않는다
+            except Exception as error:  # 권한·연결 문제를 정상(0개)으로 바꾸지 않는다
+                k8s_failed = True
                 st.error(f'쿠버네티스 조회 실패 ({type(error).__name__}). 대시보드 서비스 계정 권한(k8s/dashboard-rbac.yaml)을 확인해 주세요.')
 
         api_pods = [p for p in pods if p['서비스'] == 'api']
@@ -324,8 +326,15 @@ def render_service_status(settings: Settings | None = None) -> None:
         c = st.columns(5)
         c[0].metric('API 가용성 (1시간)', f"{stats['availability']:.1%}" if stats['availability'] is not None else '측정 중')
         c[1].metric('응답시간 p95', f"{stats['p95_ms']:.0f} ms" if stats['p95_ms'] is not None else '-')
-        c[2].metric('API 파드 준비', f"{sum(p['_ready'] for p in api_pods)}/{len(api_pods)}" if kube.enabled else '쿠버네티스 미사용')
-        c[3].metric('재시작 (현재 파드 합)', f"{sum(p['재시작'] for p in pods)}회" if kube.enabled else '-')
+        if not kube.enabled:
+            ready_text, restart_text = '쿠버네티스 미사용', '-'
+        elif k8s_failed:
+            ready_text, restart_text = '확인 불가', '확인 불가'
+        else:
+            ready_text = f"{sum(p['_ready'] for p in api_pods)}/{len(api_pods)}"
+            restart_text = f"{sum(p['재시작'] for p in pods)}회"
+        c[2].metric('API 파드 준비', ready_text)
+        c[3].metric('재시작 (현재 파드 합)', restart_text)
         c[4].metric('파드별 모델 버전', ('일치 · v' + next(iter(distinct))) if len(distinct) == 1
                     else ('불일치 ' + ', '.join(sorted(distinct)) if distinct else '-'))
         if len(distinct) > 1:
