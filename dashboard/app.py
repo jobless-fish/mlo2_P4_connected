@@ -9,6 +9,7 @@ import pandas as pd
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from dashboard import hub_auth
 from dashboard.catalog import FIELD_LABELS, KINDS, PARTS
 from dashboard.storage import BOOLEAN, MAX_BYTES, Registry, normalize, parse_table, validate_mapping
 from dashboard.live import read_table, read_models, read_dag_runs, read_replay_state, display_time
@@ -20,6 +21,9 @@ st.set_page_config(page_title='HDFS · 파트별 데이터 허브', page_icon='�
 def check_access():
     password = os.getenv('DASHBOARD_PASSWORD', '')
     if not password or st.session_state.get('authenticated'):
+        return
+    if hub_auth.verify(hub_auth.header_token(), password):   # 뷰엉이 허브 로그인으로 들어옴: 다시 묻지 않음
+        st.session_state.authenticated = True
         return
     st.title('프로젝트 대시보드')
     with st.form('login'):
