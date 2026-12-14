@@ -213,8 +213,10 @@ def push(s: cfg.Settings | None = None, hub: Hub | None = None, force: bool = Fa
     log.info("허브 사본 보냄: %s", describe(out))
     if errors:
         first = errors[0]
-        raise HubError(first.status, " / ".join(e.detail for e in errors)
-                       + (" — 허브 [운영 대시보드] 관리 카드에서 전송 열쇠를 확인하세요" if first.status in (401, 403) else ""))
+        detail = " / ".join(e.detail for e in errors)
+        if first.status in (401, 403) and "관리 카드" not in detail:
+            detail += " — 허브 [운영 대시보드] 관리 카드에서 전송 열쇠를 확인하세요"
+        raise HubError(first.status, detail)
     return out
 
 

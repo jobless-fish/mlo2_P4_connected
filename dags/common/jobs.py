@@ -473,7 +473,13 @@ def main(argv: list[str] | None = None) -> int:
     elif a.cmd == "export":
         out = export_d1()
     elif a.cmd == "hub-push":
-        out = push_hub(force=a.force)
+        from common.hubpush import HubError
+
+        try:
+            out = push_hub(force=a.force)
+        except HubError as error:   # 명령줄에서는 코드 줄 없이 한 줄로 (열쇠는 이미 가려 둠)
+            print(f"허브로 보내지 못함: {error}", file=sys.stderr)
+            return 1
     elif a.cmd == "latency":
         out = latency_report(a.limit, a.csv)
     else:

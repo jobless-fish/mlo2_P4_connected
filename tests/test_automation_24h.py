@@ -549,6 +549,12 @@ class HubPushTests(Base):
         self.assertIn("***", str(ctx.exception))
         self.assertIn("전송 열쇠를 확인", str(ctx.exception))
         self.assertEqual(len(self.hub.calls), 1)          # 401 이면 나머지는 보내지 않는다
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(jobs.main(["hub-push"]), 1)    # 명령줄: 코드 줄 없이 한 줄, 열쇠 가림
+        self.assertIn("허브로 보내지 못함: 허브 401", err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+        self.assertNotIn(wrong, err.getvalue())
         self.setenv(HUB_DASH_KEY=self.hub.key)
         self.assertIn("rows", hubpush.push()["db"])         # 실패한 것은 '보냄' 으로 적지 않는다 → 다음에 보냄
 
