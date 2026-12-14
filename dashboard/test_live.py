@@ -14,11 +14,13 @@ from dashboard.storage import Registry
 
 
 class LiveTests(unittest.TestCase):
-    def test_times_share_utc_and_preserve_unknown(self):
-        expected = '2026-12-10T03:00:00+00:00'
+    def test_times_display_kst_and_preserve_unknown(self):
+        expected = '2026-12-10T12:00:00+09:00'
         for value in ('2026-12-10 03:00:00', '2026-12-10T03:00:00Z',
                       '2026-12-10T03:00:00+00:00', '2026-12-10T12:00:00+09:00'):
             self.assertEqual(display_time(value), expected)
+        self.assertEqual(display_time('2026-12-10 18:30:00'), '2026-12-11T03:30:00+09:00')
+        self.assertIsNone(display_time(''))
         self.assertIsNone(display_time(None))
         self.assertIn('미확인', display_time('unknown'))
 
@@ -36,6 +38,10 @@ class LiveTests(unittest.TestCase):
                 total, rows = read_table(path, table)
                 self.assertEqual(total, 1)
                 self.assertEqual(len(rows), 1)
+            self.assertEqual(read_table(path, 'predictions')[1][0]['ts'], '2026-12-10T12:00:00+09:00')
+            self.assertEqual(read_table(path, 'labels')[1][0]['arrived_ts'], '2026-12-10T12:00:00+09:00')
+            with closing(sqlite3.connect(path)) as unchanged:
+                self.assertEqual(unchanged.execute('SELECT ts FROM predictions').fetchone()[0], '2026-12-10 03:00:00')
             self.assertIsNone(read_table(path, 'drift')[1][0]['detected'])
             self.assertIsNone(read_table(path, 'drift')[1][0]['drift_share'])
             with closing(sqlite3.connect(path)) as connection, connection:
@@ -50,15 +56,21 @@ class LiveTests(unittest.TestCase):
                 read_table(path, 'alerts; DROP TABLE predictions')
 
     def test_mlflow_metrics_aliases_and_error_not_zero(self):
-        version = NS(version='2', tags={'model_type': 'random_forest'}, run_id='run',
+        version = NS(version='2', tags={'model_type': 'random_forest', 'bad_model': 'true',
+                     'version_reason': 'EXAMPLE 비교 실험'}, run_id='run',
                      aliases=['champion'], creation_timestamp=1000, last_updated_timestamp=2000)
         client = NS(search_model_versions=lambda *a, **k: [version],
                     get_registered_model=lambda _: NS(aliases={'champion': '2'}),
-                    get_run=lambda _: NS(data=NS(metrics={'alerts_per_1k': 368.4})))
+                    get_run=lambda _: NS(data=NS(metrics={'alerts_per_1k': 368.4, 'mcc': -.2})))
         rows, truncated = read_models('unused', client)
         self.assertFalse(truncated)
+        self.assertEqual(rows[0]['ts'], '1970-01-01T09:00:02+09:00')
         self.assertEqual(rows[0]['alias'], 'champion')
         self.assertEqual(rows[0]['alerts_per_1k'], 368.4)
+        self.assertEqual(rows[0]['bad_model'], 'true')
+        self.assertEqual(rows[0]['version_reason'], 'EXAMPLE 비교 실험')
+        self.assertEqual(rows[0]['mcc'], -.2)
+        self.assertIsNone(rows[0]['data_version'])
         self.assertIsNone(rows[0]['f1'])
         with patch.object(client, 'search_model_versions', side_effect=ConnectionError):
             with self.assertRaises(ConnectionError):
@@ -71,6 +83,7 @@ class LiveTests(unittest.TestCase):
             rows = read_dag_runs('http://airflow:8080', 'user', 'test')
         self.assertEqual(len(rows), 5)
         self.assertEqual(rows[0]['state'], 'failed')
+        self.assertEqual(rows[0]['ts'], '2026-12-10T12:00:00+09:00')
         with patch('urllib.request.urlopen', side_effect=ConnectionError):
             with self.assertRaises(ConnectionError):
                 read_dag_runs('http://airflow:8080', '', '')

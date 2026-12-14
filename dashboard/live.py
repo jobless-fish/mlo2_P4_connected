@@ -6,12 +6,15 @@ import re
 import sqlite3
 import tempfile
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
+
+KST = timezone(timedelta(hours=9), name='KST')
 
 TABLES = {'predictions', 'labels', 'alerts', 'drift'}
 MODEL_NAME = 'hdfs-anomaly'
 METRICS = ('precision', 'recall', 'f1', 'pr_auc', 'alerts_per_1k')
+DEFAULT_DAG_IDS = ('monitor_dag', 'train_dag', 'drift_dag', 'export_dag', 'cleanup_dag')
 
 
 def display_time(value):
@@ -21,7 +24,7 @@ def display_time(value):
         stamp = datetime.fromisoformat(str(value).strip().replace('Z', '+00:00'))
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=timezone.utc)
-        return stamp.astimezone(timezone.utc).isoformat(timespec='seconds')
+        return stamp.astimezone(KST).isoformat(timespec='seconds')
     except (ValueError, TypeError):
         return f'{value} (시각 형식 미확인)'
 
@@ -143,9 +146,13 @@ def read_models(uri, client=None, limit=100):
             'purpose': run_tags.get('purpose'),
             'alias': ', '.join(key for key, value in aliases.items() if str(value) == str(version.version)),
             'model_type': tags.get('model_type'), 'status': tags.get('status'),
+            'bad_model': tags.get('bad_model'),
+            'version_reason': tags.get('version_reason'), 'trigger': tags.get('trigger'),
+            'data_version': tags.get('data_version'), 'base_champion': tags.get('base_champion'),
+            'mcc': metrics.get('mcc'),
             'threshold': tags.get('threshold'), 'gate_result': tags.get('gate_result'),
             'reason': tags.get('gate_reason'),
-            'ts': datetime.fromtimestamp(stamp / 1000, timezone.utc).isoformat() if stamp else None,
+            'ts': display_time(datetime.fromtimestamp(stamp / 1000, timezone.utc).isoformat()) if stamp else None,
             **{key: metrics.get(key) for key in METRICS},
         })
     return rows, truncated
@@ -179,14 +186,18 @@ def read_evaluation_artifacts(uri, run_id, client=None, max_bytes=20 * 1024 * 10
     return result
 
 
-def read_dag_runs(url, user, password, timeout=5):
-    token = base64.b64encode(f'{user}:{password}'.encode()).decode()
-    rows = []
-    dags = os.getenv('AIRFLOW_DAG_IDS', 'monitor_dag,train_dag,drift_dag,export_dag,cleanup_dag').split(',')
+def dag_ids(value=None):
+    dags = (os.getenv('AIRFLOW_DAG_IDS', ','.join(DEFAULT_DAG_IDS)) if value is None else value).split(',')
     dags = list(dict.fromkeys(dag.strip() for dag in dags if dag.strip()))
     if not dags or any(not re.fullmatch(r'[A-Za-z0-9_.-]+', dag) for dag in dags):
         raise ValueError('AIRFLOW_DAG_IDS 형식 오류')
-    for dag in dags:
+    return dags
+
+
+def read_dag_runs(url, user, password, timeout=5):
+    token = base64.b64encode(f'{user}:{password}'.encode()).decode()
+    rows = []
+    for dag in dag_ids():
         request = urllib.request.Request(
             f'{url.rstrip("/")}/api/v1/dags/{dag}/dagRuns?limit=20&order_by=-execution_date',
             headers={'Authorization': f'Basic {token}', 'Accept': 'application/json'})
@@ -213,16 +224,16 @@ def read_replay_state(path=None):
         stamps = [datetime.fromisoformat(value[key].replace('Z', '+00:00')) for key in ('slot_start', 'slot_end')]
         if any(stamp.tzinfo is None for stamp in stamps):
             return None
-        start, end = [stamp.astimezone(timezone.utc) for stamp in stamps]
+        start, end = [stamp.astimezone(KST) for stamp in stamps]
         if end <= start:
             return None
         state = {'sending': '보내는 중', 'done': '완료', 'failed': '실패'}.get(value['status'], '상태 미확인')
-        text = f"지금: {value['label']} {value['rows']:,}건 ({start:%m-%d %H:%M}~{end:%m-%d %H:%M} UTC, {state})"
+        text = f"지금: {value['label']} {value['rows']:,}건 ({start:%m-%d %H:%M}~{end:%m-%d %H:%M} KST, {state})"
         if value.get('next_drift_at'):
             drift = datetime.fromisoformat(value['next_drift_at'].replace('Z', '+00:00'))
             if drift.tzinfo is None:
                 return None
-            text += f" · 다음 변형 배치 {drift.astimezone(timezone.utc):%m-%d %H:%M} UTC"
+            text += f" · 다음 변형 배치 {drift.astimezone(KST):%m-%d %H:%M} KST"
         return text
     except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         return None

@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -10,10 +11,33 @@ import subprocess
 import sys
 import tempfile
 
+from dashboard.live import DEFAULT_DAG_IDS, dag_ids
+
 REQUIRED = ('DASHBOARD_PASSWORD', 'AIRFLOW_ADMIN_USER', 'AIRFLOW_ADMIN_PASSWORD', 'EVIDENTLY_VERSION')
 SECRET_MAP = {'DASHBOARD_PASSWORD': 'DASHBOARD_PASSWORD', 'AIRFLOW_API_USER': 'AIRFLOW_ADMIN_USER',
               'AIRFLOW_API_PASSWORD': 'AIRFLOW_ADMIN_PASSWORD'}
 D1 = ('CF_ACCOUNT_ID', 'D1_DATABASE_ID', 'CF_API_TOKEN')
+PUBLIC_DEFAULTS = {'ALWAYS_ON': '1', 'KEEP_DAYS': '7', 'ALERT_RATE': '0.04',
+                   'ROLLBACK_RATE': '0.15', 'DRIFT_SHARE_THRESHOLD': '0.25',
+                   'AIRFLOW_DAG_IDS': ','.join(DEFAULT_DAG_IDS)}
+
+
+def public_settings(env):
+    """③과 공유하는 표시 설정만 허용한다. .env 전체를 ConfigMap에 넣지 않는다."""
+    data = {key: env.get(key) or default for key, default in PUBLIC_DEFAULTS.items()}
+    for key in ('ALERT_RATE', 'ROLLBACK_RATE', 'DRIFT_SHARE_THRESHOLD'):
+        try:
+            value = float(data[key])
+        except ValueError:
+            raise ValueError(f'{key}는 0보다 크고 1 이하인 비율이어야 합니다.') from None
+        if not math.isfinite(value) or not 0 < value <= 1:
+            raise ValueError(f'{key}는 0보다 크고 1 이하인 비율이어야 합니다.')
+    if float(data['ROLLBACK_RATE']) <= float(data['ALERT_RATE']):
+        raise ValueError('ROLLBACK_RATE는 ALERT_RATE보다 커야 합니다.')
+    if data['ALWAYS_ON'] not in ('0', '1') or not re.fullmatch(r'\d+', data['KEEP_DAYS']):
+        raise ValueError('ALWAYS_ON은 0/1, KEEP_DAYS는 0 이상의 정수여야 합니다.')
+    data['AIRFLOW_DAG_IDS'] = ','.join(dag_ids(data['AIRFLOW_DAG_IDS']))
+    return data
 
 
 def read_env(path='.env'):
@@ -42,6 +66,7 @@ def check(env):
         raise ValueError('필수 설정 누락: ' + ', '.join(missing))
     if any(env.get(key) for key in D1) and not all(env.get(key) for key in D1):
         raise ValueError('D1 설정은 세 키를 모두 입력: ' + ', '.join(D1))
+    public_settings(env)
 
 
 def redact(text, env):
@@ -68,6 +93,14 @@ def sync_secret(env, kube):
             Path(name).unlink(missing_ok=True)
 
 
+def sync_public_settings(env, kube):
+    payload = {'apiVersion': 'v1', 'kind': 'ConfigMap',
+               'metadata': {'name': 'hdfs-settings', 'namespace': 'hdfs'},
+               'data': public_settings(env)}
+    subprocess.run(kube + ['apply', '-f', '-'], input=json.dumps(payload).encode(),
+                   capture_output=True, check=True)
+
+
 def status_db():
     path = Path('db/ops.db').resolve()
     if not path.exists():
@@ -92,7 +125,7 @@ def status_db():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['check', 'value', 'secret', 'fingerprint', 'redact', 'status'])
+    parser.add_argument('action', choices=['check', 'value', 'secret', 'config', 'fingerprint', 'redact', 'status'])
     parser.add_argument('args', nargs='*')
     args = parser.parse_args()
     env = read_env()
@@ -104,8 +137,11 @@ def main():
         print('필수 설정 확인. D1:', '설정됨' if all(env.get(k) for k in D1) else '미설정')
     elif args.action == 'secret':
         sync_secret(env, args.args)
+    elif args.action == 'config':
+        sync_public_settings(env, args.args)
     elif args.action == 'fingerprint':
-        print(hashlib.sha256(json.dumps({key: env.get(key) for key in SECRET_MAP.values()}, sort_keys=True).encode()).hexdigest())
+        settings = {'secret': {key: env.get(key) for key in SECRET_MAP.values()}, 'public': public_settings(env)}
+        print(hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest())
     elif args.action == 'value':
         key = args.args[0]
         if key not in ('EVIDENTLY_VERSION', 'MAILHOG_IMAGE', 'AIRFLOW_WEB_WORKERS'):
