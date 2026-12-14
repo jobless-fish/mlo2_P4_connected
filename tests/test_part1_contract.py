@@ -107,6 +107,37 @@ class Part1ContractTest(unittest.TestCase):
         self.assertIsInstance(threshold, float)
         self.assertTrue(hasattr(model, "predict_proba"))
 
+    def test_3_until_day(self):
+        """계약 v2: run(model_type, until_day=None). 일차를 주면 train.csv + day_01~N 으로 학습."""
+        from training.dataset import load_training_data, parse_until_day
+        base = pd.read_csv(C.TRAIN_FILE)
+        start = int(base[C.SEQ_COLUMN].max()) + 1
+        for d in (1, 2):   # 합성 day 파일 (seq 이어짐, day 열 있음)
+            day = base.sample(500, random_state=d).copy()
+            day[C.SEQ_COLUMN] = np.arange(start, start + 500)
+            start += 500
+            day[C.DAY_COLUMN] = d
+            day.to_csv(C.DATA_DIR / C.DAY_FILE_PATTERN.format(day=d), index=False)
+
+        self.assertIsNone(parse_until_day(None))
+        self.assertEqual(parse_until_day("02"), 2)
+        for bad in ("drift", "11", -1):
+            with self.assertRaises(ValueError):
+                parse_until_day(bad)
+        with self.assertRaises(FileNotFoundError):
+            load_training_data(3)
+        df = load_training_data("02")
+        self.assertEqual(len(df), len(base) + 1000)
+        self.assertNotIn(C.DAY_COLUMN, df.columns)
+        self.assertTrue(df[C.SEQ_COLUMN].is_monotonic_increasing)
+
+        ver = run("logreg", until_day="02")
+        self.assertIsInstance(ver, str)
+        mv = registry.get_client().get_model_version(C.MODEL_NAME, ver)
+        self.assertEqual(mv.tags[C.TAG_TRAIN_UNTIL_DAY], "2")
+        self.assertIn("day_01~02", mv.tags[C.TAG_VERSION_REASON])
+        self.assertIn(registry.gate(ver), ("promote", "reject"))   # 같은 범위의 검증 구간으로 채점
+
 
 if __name__ == "__main__":
     unittest.main()

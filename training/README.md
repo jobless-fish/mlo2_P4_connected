@@ -69,6 +69,8 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 
 # 모델 선택 근거: 같은 구간에서 4종 비교 (xgboost 는 먼저 pip install -r training\requirements-extra.txt)
 .venv\Scripts\python -m training.compare
+# 누적 재학습 (16장 #16): train.csv + day_01~05 로 학습. ③ train_dag 는 run(model_type, until_day=...) 로 넘김
+.venv\Scripts\python -m training.train --model random_forest --until-day 5 --promote
 # 버전을 만드는 이유 메모 남기기 (자동 사유 앞에 붙음)
 .venv\Scripts\python -m training.train --model random_forest --reason "Day 4 드리프트 후 재학습"
 

@@ -66,6 +66,7 @@ TAG_VERSION_REASON = "version_reason"   # 사람이 읽는 한 줄: 새 데이�
 TAG_TRIGGER = "trigger"                 # manual / airflow:<dag_id> / demo
 TAG_DATA_VERSION = "data_version"       # 학습 파일 지문 (행 수 + 해시 앞 8자리). 바뀌었으면 데이터가 달라진 것
 TAG_BASE_CHAMPION = "base_champion"     # 학습할 때의 champion 버전 (비교 기준)
+TAG_TRAIN_UNTIL_DAY = "train_until_day" # 재학습에 넣은 마지막 운영 일차 ("none" = train.csv 만). 게이트가 같은 구간으로 채점
 
 METRICS = ("precision", "recall", "f1", "pr_auc", "alerts_per_1k")   # MLflow metrics 이름 (접두사 없음)
 EXTRA_METRICS = ("mcc",)            # 추가 기록 (불균형에 강한 한 숫자, -1~1). 게이트·대시보드 등록 파일 열은 그대로
