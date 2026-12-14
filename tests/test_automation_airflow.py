@@ -1,4 +1,4 @@
-"""③ DAG 5개를 실제 Airflow 로 한 번씩 돌려 보는 시험 (dag.test). Airflow 가 없으면 건너뛴다.
+"""③ DAG 6개를 실제 Airflow 로 한 번씩 돌려 보는 시험 (dag.test). Airflow 가 없으면 건너뛴다.
 
     pip install "apache-airflow==2.10.5" --constraint \
       https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.11.txt
@@ -72,10 +72,11 @@ class AirflowDagTests(unittest.TestCase):
     def states(self, dr) -> dict:
         return {ti.task_id: ti.state for ti in dr.get_task_instances()}
 
-    def test_five_dags_load_without_errors(self):
+    def test_six_dags_load_without_errors(self):
         self.assertEqual(self.bag.import_errors, {})
-        self.assertEqual(sorted(self.bag.dag_ids), ["cleanup_dag", "drift_dag", "export_dag", "monitor_dag", "train_dag"])
-        for dag_id in ("cleanup_dag", "export_dag"):   # 24시간 운영(ALWAYS_ON=1)·D1 설정이 없으면 손 실행만
+        self.assertEqual(sorted(self.bag.dag_ids),
+                         ["cleanup_dag", "drift_dag", "export_dag", "hubpush_dag", "monitor_dag", "train_dag"])
+        for dag_id in ("cleanup_dag", "export_dag", "hubpush_dag"):   # 24시간 운영·D1·허브 설정이 없으면 손 실행만
             self.assertEqual(type(self.bag.get_dag(dag_id).timetable).__name__, "NullTimetable", dag_id)
         monitor = self.bag.get_dag("monitor_dag")
         self.assertEqual(monitor.timetable.summary, "*/5 * * * *")
@@ -215,6 +216,11 @@ class AirflowDagTests(unittest.TestCase):
         dr = self.bag.get_dag("export_dag").test()
         self.assertEqual(self.states(dr), {"export_d1": "success"})
         self.assertIn("skipped", dr.get_task_instance("export_d1").xcom_pull(task_ids="export_d1"))
+
+    def test_hubpush_dag_without_hub_skips(self):
+        dr = self.bag.get_dag("hubpush_dag").test()
+        self.assertEqual(self.states(dr), {"push_hub": "success"})
+        self.assertIn("skipped", dr.get_task_instance("push_hub").xcom_pull(task_ids="push_hub"))
 
 
 if __name__ == "__main__":

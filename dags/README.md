@@ -3,6 +3,7 @@
 Airflow DAG 3개로 운영을 자동화한다. 5분마다 판정 결과를 점검해 알림을 보내고, 작업이 실패하면 재시도한 뒤 알리고,
 경보가 폭증하면 이전 모델로 되돌린다. 재학습은 버튼이나 드리프트 신호로 시작된다. (기획서 5장, WBS 3.1~3.7)
 24시간 운영(`ALWAYS_ON=1`, 아래 7절)에서는 정리·D1 요약 DAG 2개와 재생 스크립트가 더해진다.
+허브 전송 열쇠를 넣으면 hubpush_dag 가 운영 기록을 뷰엉이 허브로 보내, PC 가 꺼져도 허브에서 ⑤ 대시보드가 보인다 (아래 8절).
 
 ## 파일
 
@@ -13,8 +14,10 @@ Airflow DAG 3개로 운영을 자동화한다. 5분마다 판정 결과를 점�
 | `dags/drift_dag.py` | ④와 함께: 드리프트 검사 → 감지되면 알림 + train_dag 실행 |
 | `dags/cleanup_dag.py` | 24시간: 매일 오래된 판정·정답(7일)·Airflow 로그와 실행 기록(3일) 정리 |
 | `dags/export_dag.py` | 24시간(선택): 10분마다 운영 요약을 Cloudflare D1 에 올림 |
+| `dags/hubpush_dag.py` | 선택: 10분마다 운영 DB·재생 상태·드리프트 리포트를 뷰엉이 허브로 (PC 가 꺼져도 허브에서 대시보드가 보이게) |
 | `dags/common/replay.py` | 24시간: 지금 시각의 재생 칸(1~10일차·변형 배치)을 골라 ② 송신기로 보냄 (k3s CronJob 이 매시 실행) |
 | `dags/common/d1.py` | D1 HTTP API 로 요약 4표(ops_hourly·ops_alerts·ops_drift·ops_status) 올리기 |
+| `dags/common/hubpush.py` | 허브 서버 사본 보내기: 쓰는 중인 ops.db 의 일관된 사본(바뀌었을 때만)·재생 상태·바뀐 리포트만 |
 | `dags/common/notify.py` | `send_slack()` `send_email()` `log_alert()` `on_failure()` · 시험 명령 |
 | `dags/common/settings.py` | 기준값·시연 모드 한곳 (모두 `.env` 로 바꿀 수 있음) |
 | `dags/common/jobs.py` | DAG 태스크의 실제 일. Airflow 없이도 실행 (`loop` 은 순수 Python 스케줄러) |
@@ -230,7 +233,7 @@ python -m unittest discover -s tests -p "test_automation*.py" -v
 ```
 
 - `test_automation.py`: Airflow 없이 판단·알림·롤백·드리프트·재학습·내보내기 (가짜 API·Slack·SMTP·①·④).
-- `test_automation_airflow.py`: Airflow 2.10.5 가 깔려 있으면 DAG 5개를 `dag.test()` 로 실제로 돌린다 (없으면 건너뜀).
+- `test_automation_airflow.py`: Airflow 2.10.5 가 깔려 있으면 DAG 6개를 `dag.test()` 로 실제로 돌린다 (없으면 건너뜀).
   - 설치: `pip install "apache-airflow==2.10.5" --constraint https://raw.githubusercontent.com/apache/airflow/constraints-2.10.5/constraints-3.11.txt`
 
 ### ② 실제 코드와 연동 점검 (12.10, WBS 3.6 미리 보기)
@@ -294,4 +297,29 @@ python dags/common/replay.py             # 지금 칸 보내기 (k3s CronJob 이
 3. 서버의 `.env` 에 `CF_ACCOUNT_ID`·`D1_DATABASE_ID`·`CF_API_TOKEN` 을 넣고 `docker compose -f compose.airflow.yml up -d` 로 다시 띄운다.
    표는 첫 실행 때 만들어진다. 토큰은 `.env` 에만 두고 깃·채팅·로그에 남기지 않는다 (③ 코드도 오류 문구에서 토큰을 가린다).
 4. 손으로 한 번 올려 보기: `docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project/dags/common/jobs.py export`
+
+## 8. 허브 서버 사본 (PC 가 꺼져도 허브에서 대시보드 보기)
+
+시연 PC 나 24시간 서버가 꺼지면 허브의 [운영 대시보드](dash.<허브 주소>)도 비어 버린다. 이를 막으려고 ③ 이 운영 기록을 10분마다 허브로 보내고,
+허브 서버는 받은 기록을 같은 ⑤ 대시보드 코드(정해 둔 커밋, 읽기 전용)로 보여 준다. PC 가 켜져 있으면 PC 쪽 대시보드가 먼저 보이고,
+꺼져 있으면 자동으로 서버 사본으로 넘어가며 맨 위에 "언제 받은 기록인지" 가 나온다.
+
+| 보내는 것 | 어떻게 |
+|---|---|
+| 운영 DB (`db/ops.db`) | 쓰는 중이어도 일관된 사본(sqlite backup) → gzip. 네 표(predictions·labels·alerts·drift)의 모양이 그대로면 보내지 않음 (`db/.hub_push.json`) |
+| 재생 상태 (`reports/replay/state.json`) | 대시보드가 읽는 열쇠(label·status·slot_start·slot_end·rows·next_drift_at)만 |
+| 드리프트 리포트 (`reports/drift_*.html`) | 허브에 있는 것과 내용이 다른 것만, 최근 40개 |
+
+허브는 받은 DB 를 그대로 쓰지 않고 네 표의 알려진 열만 새 파일에 다시 담는다. ① 모델(MLflow)·Airflow 실행 상태는 PC 가 켜져 있을 때만 보인다.
+
+1. 허브 관리자·리더가 [운영 대시보드] 탭 관리 카드에서 **[전송 열쇠 만들기]** 를 누른다 (한 번만 보이는 열쇠, 사본 보내기만 됨).
+2. `.env` 에 넣는다. 열쇠는 `.env` 에만 두고 깃·채팅·로그에 남기지 않는다 (③ 코드도 오류 문구에서 열쇠를 가린다).
+   ```
+   HUB_URL=https://viewops-team.duckdns.org
+   HUB_DASH_KEY=(관리 카드에서 받은 열쇠)
+   ```
+3. `docker compose -f compose.airflow.yml up -d` 로 다시 띄우고 Airflow 에서 `hubpush_dag` 를 켠다 (`HUB_PUSH_EVERY_SEC`, 기본 600초).
+4. 손으로 한 번 보내 보기: `docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project/dags/common/jobs.py hub-push`
+   (Airflow 없이: `python dags/common/jobs.py hub-push`. `loop` 도 설정이 있으면 같은 주기로 보낸다.)
+5. 허브 관리 카드의 "마지막으로 받은 기록" 에 받은 시각·행 수가 나오면 된다. 열쇠가 틀리면 `[실패] … 401` 알림이 한 번 오고(쿨다운), 열쇠를 다시 만들어 넣으면 된다.
 

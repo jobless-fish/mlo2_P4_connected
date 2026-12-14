@@ -32,6 +32,9 @@ ALWAYS_ON=1 이면 24시간 운영 서버(k3s 한 대 + Airflow compose)용 값�
 - 정리(cleanup_dag, 매일 03:30 KST): predictions·labels 는 KEEP_DAYS(7)일, Airflow 로그는 AIRFLOW_LOG_KEEP_DAYS(3)일.
   alerts·drift 는 작아서 지우지 않는다.
 - D1 요약(export_dag, 10분마다): CF_ACCOUNT_ID·D1_DATABASE_ID·CF_API_TOKEN 이 있을 때만. 토큰은 비밀이라 .env 에만.
+
+허브 사본 (모드와 상관없이, hubpush_dag): HUB_URL·HUB_DASH_KEY 가 있으면 HUB_PUSH_EVERY_SEC(600)초마다 운영 DB·재생 상태·
+  드리프트 리포트를 뷰엉이 허브로 보내, PC 가 꺼져도 허브 대시보드 주소에서 마지막 운영 기록이 보인다. 열쇠는 비밀이라 .env 에만.
 """
 from __future__ import annotations
 
@@ -148,7 +151,7 @@ class Settings:
     smtp_security: str = "none"     # none | starttls | ssl
     # 태스크 시간 제한 (Airflow execution_timeout, None 이면 없음)
     monitor_timeout: timedelta | None = None   # monitor_dag
-    task_timeout: timedelta | None = None      # drift·train·cleanup·export_dag
+    task_timeout: timedelta | None = None      # drift·train·cleanup·export·hubpush_dag
     # 24시간 운영
     always_on: bool = False
     keep_days: int = 7              # predictions·labels 를 남기는 날 수 (0 이면 지우지 않음)
@@ -162,6 +165,10 @@ class Settings:
     d1_token: str = field(default="", repr=False)        # 비밀: 로그·요약·기록에 남기지 않는다
     d1_api: str = "https://api.cloudflare.com/client/v4"
     d1_every: timedelta = timedelta(minutes=10)
+    # 뷰엉이 허브 서버 사본 (PC 가 꺼져도 허브에서 ⑤ 대시보드가 보이게)
+    hub_url: str = ""
+    hub_key: str = field(default="", repr=False)   # 비밀(전송 열쇠): 로그·요약·기록·repr 에 남기지 않는다
+    hub_every: timedelta = timedelta(minutes=10)
     # 재생 (k3s CronJob → replay.py → ② 송신기)
     replay_slot: timedelta = timedelta(hours=1)
     replay_rate: float = 0.2
@@ -177,6 +184,15 @@ class Settings:
     def export_every(self) -> timedelta | None:
         """export_dag 스케줄: D1 설정이 없으면 돌지 않는다(손 실행만)."""
         return self.d1_every if self.d1_on else None
+
+    @property
+    def hub_on(self) -> bool:
+        return bool(self.hub_url and self.hub_key)
+
+    @property
+    def hub_schedule(self) -> timedelta | None:
+        """hubpush_dag 스케줄: 허브 설정이 없으면 돌지 않는다(손 실행만)."""
+        return self.hub_every if self.hub_on else None
 
     @property
     def cleanup_schedule(self) -> str | None:
@@ -219,6 +235,7 @@ class Settings:
                 f" · Slack #pipeline {'켜짐' if self.slack_pipeline else '꺼짐'}"
                 f" · 메일 {self.mail_summary()}"
                 f" · D1 {'켜짐' if self.d1_on else '꺼짐'}"
+                f" · 허브 사본 {'켜짐' if self.hub_on else '꺼짐'}"
                 + (f" · 보관 {self.keep_days}일" if self.always_on else ""))
 
 
@@ -311,6 +328,9 @@ def load() -> Settings:
         d1_token=_text("CF_API_TOKEN"),
         d1_api=_text("CF_API_BASE", "https://api.cloudflare.com/client/v4").rstrip("/"),
         d1_every=_sec("D1_EXPORT_EVERY_SEC", 600),
+        hub_url=_text("HUB_URL").rstrip("/"),
+        hub_key=_text("HUB_DASH_KEY"),
+        hub_every=_sec("HUB_PUSH_EVERY_SEC", 600),
         replay_slot=_sec("REPLAY_SLOT_SEC", 3600),
         replay_rate=_num("REPLAY_RATE", 0.2),
         replay_fill=_num("REPLAY_FILL", 0.9),
@@ -333,6 +353,10 @@ def load() -> Settings:
         raise ValueError("REPLAY_RATE 는 0 보다 크고, REPLAY_FILL 은 0~1, REPLAY_SLOT_SEC 는 60 이상이어야 합니다")
     if s.d1_every.total_seconds() < 60:
         raise ValueError("D1_EXPORT_EVERY_SEC 는 60 이상이어야 합니다")
+    if s.hub_every.total_seconds() < 60:
+        raise ValueError("HUB_PUSH_EVERY_SEC 는 60 이상이어야 합니다")
+    if s.hub_url and not s.hub_url.startswith(("https://", "http://")):
+        raise ValueError("HUB_URL 은 https:// 로 시작하는 허브 주소여야 합니다 (예: https://viewops-team.duckdns.org)")
     for name, limit in (("MONITOR_TIMEOUT_SEC", s.monitor_timeout), ("TASK_TIMEOUT_SEC", s.task_timeout)):
         if limit is not None and limit.total_seconds() < max(5, s.http_timeout):
             raise ValueError(f"{name} 는 0(없음) 또는 HTTP_TIMEOUT_SEC·5초 이상이어야 합니다: {int(limit.total_seconds())}")
