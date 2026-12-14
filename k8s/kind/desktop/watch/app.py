@@ -144,7 +144,7 @@ def get_kube() -> Kube:
 
 @st.cache_resource
 def get_events() -> dict:
-    return {"log": deque(maxlen=30), "seen": None, "colors": {}}
+    return {"log": deque(maxlen=30), "seen": None, "colors": {}, "last_pods": [], "last_ok": None}
 
 
 # 파드마다 처음 본 순서대로 색을 고정한다 (빨강은 실패 전용이라 뺐다)
@@ -207,21 +207,28 @@ if ctl[2].button("↺ 기록 초기화", width="stretch"):
 
 @st.fragment(run_every=1)
 def live() -> None:
+    pods_ok = kube.core is not None
     try:
         pods = kube.pods()
         desired = kube.desired()
-    except Exception as e:
-        pods, desired = [], None
-        st.error(f"파드 목록을 읽지 못했습니다: {e}")
-    track_events(events, pods)
+    except Exception as e:  # 조회 실패를 '파드가 다 사라짐'으로 바꾸지 않는다 (PR #23 리뷰 P2)
+        pods_ok, pods, desired = False, None, None
+        st.error(f"파드 목록을 읽지 못했습니다 ({type(e).__name__}). 마지막으로 읽은 목록을 보여 주며, 사건 기록은 멈춥니다.")
+    if pods is not None and pods_ok:
+        track_events(events, pods)  # 성공한 조회로만 사라짐·합류를 판단
+        events["last_pods"], events["last_ok"] = pods, now()
+    shown = pods if pods is not None else events["last_pods"]
 
     df = prober.frame()
     recent = df[df["ts"] >= now() - timedelta(seconds=WINDOW_SEC)] if len(df) else df
     fails_total = prober.total - prober.ok
-    ready_n = sum(p["_ready"] for p in pods)
+    ready_n = sum(p["_ready"] for p in pods) if pods is not None else None
 
     m = st.columns(4)
-    m[0].metric("준비된 파드", f"{ready_n} / {desired}" if desired is not None else f"{ready_n}")
+    if ready_n is None:
+        m[0].metric("준비된 파드", "확인 불가")
+    else:
+        m[0].metric("준비된 파드", f"{ready_n} / {desired}" if desired is not None else f"{ready_n}")
     m[1].metric("최근 1분 성공률", f"{recent['ok'].mean():.1%}" if len(recent) else "–")
     m[2].metric("실패 (누적)", f"{fails_total}건", delta=None)
     m[3].metric("보낸 요청 (누적)", f"{prober.total:,}건")
@@ -253,8 +260,10 @@ def live() -> None:
             st.info("요청 기록을 모으는 중입니다…")
     with right:
         st.subheader("파드 목록")
-        if pods:
-            table = pd.DataFrame(pods)[["pod", "버전", "상태", "생성"]]
+        if pods is None and events["last_ok"]:
+            st.caption(f"조회 실패 · {events['last_ok']:%H:%M:%S} 에 마지막으로 읽은 목록")
+        if shown:
+            table = pd.DataFrame(shown)[["pod", "버전", "상태", "생성"]]
             table["pod"] = table["pod"].map(short)
             st.dataframe(table, hide_index=True, width="stretch")
         else:

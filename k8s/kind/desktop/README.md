@@ -4,6 +4,10 @@ kind 를 설치하지 않고 Docker Desktop 에 들어 있는 쿠버네티스로
 **자가 치유**(파드를 지워도 다시 살아남)와 **중단 없는 교체**(롤링 업데이트)를 보여 준다.
 MLflow·compose 없이 이미지 안의 시연용 모델 파일로 돈다. 실제 champion 연결은 상위 `k8s/kind/README.md`.
 
+> **12/14 변경 (PR #23 리뷰 반영)**: 시연 자원은 전용 네임스페이스 **hdfs-demo** 에 둔다. 시연 화면의 파드 삭제 권한이
+> 이 네임스페이스 밖(운영 hdfs, default)으로 못 나간다. 12/11 에 default 에 띄운 것은 한 번 지운다:
+> `kubectl delete deploy,svc hdfs-api-demo hdfs-demo-watch -n default` · `kubectl delete sa,role,rolebinding hdfs-demo-watch -n default`
+
 ## 0. 준비 (한 번만)
 - Docker Desktop → Settings → Kubernetes → **Enable Kubernetes**, cluster provisioning method **kubeadm** → Apply
   (kubeadm 이어야 내 PC 에서 빌드한 이미지를 따로 넣지 않고 바로 쓴다. 노드 1대)
@@ -19,7 +23,7 @@ docker build -f k8s/kind/desktop/Dockerfile.demo -t hdfs-api:demo --build-contex
 ## 2. 배포
 ```powershell
 kubectl apply -f k8s/kind/desktop/api.yaml
-kubectl get pods -w        # hdfs-api-demo-xxxx 2개가 READY 1/1 이 되면 Ctrl+C
+kubectl get pods -n hdfs-demo -w   # hdfs-api-demo-xxxx 2개가 READY 1/1 이 되면 Ctrl+C
 curl.exe -s http://localhost:30001/health
 ```
 `{"status":"ok","model_loaded":true,"model_version":"demo"}` 가 나오면 성공.
@@ -48,16 +52,16 @@ while ($true) { try { $r = Invoke-WebRequest http://localhost:30001/health -UseB
 
 **창 B — 파드 하나 지우기 (자가 치유)**
 ```powershell
-kubectl get pods
-kubectl delete pod <파드 이름 하나>
-kubectl get pods -w
+kubectl get pods -n hdfs-demo
+kubectl delete pod -n hdfs-demo <파드 이름 하나>
+kubectl get pods -n hdfs-demo -w
 ```
 창 A 는 계속 200, 새 파드가 몇 초 뒤 READY 1/1 → 창 A 에 새 파드 이름이 나타난다.
 
 **창 B — 중단 없는 교체 (롤링 업데이트)**
 ```powershell
-kubectl rollout restart deployment/hdfs-api-demo
-kubectl rollout status deployment/hdfs-api-demo
+kubectl rollout restart deployment/hdfs-api-demo -n hdfs-demo
+kubectl rollout status deployment/hdfs-api-demo -n hdfs-demo
 ```
 파드가 하나씩 바뀌는 동안 창 A 가 끊기지 않는다. 끝나면 파드 이름 두 개가 모두 새 이름.
 
@@ -66,13 +70,12 @@ kubectl rollout status deployment/hdfs-api-demo
 1. Docker Desktop 켜기 → `kubectl apply -f k8s/kind/desktop/api.yaml`
 2. `kubectl apply -f k8s/kind/desktop/watch.yaml` 후 브라우저로 http://localhost:30002 (또는 PowerShell 창 2개를 좌우로)
 3. `Win + Alt + R` 로 녹화 시작 (Xbox Game Bar)
-4. 화면의 **파드 하나 지우기** → 10초 → **새 버전으로 교체** 버튼 (PowerShell 이면 `kubectl delete pod` · `kubectl rollout restart`)
+4. 화면의 **파드 하나 지우기** → 10초 → **새 버전으로 교체** 버튼 (PowerShell 이면 `kubectl delete pod -n hdfs-demo` · `kubectl rollout restart -n hdfs-demo`)
 5. `Win + Alt + R` 로 녹화 끝. 영상은 `동영상\캡처` 폴더
 
 12/11 확인 결과: 파드 삭제 시 실패 0건(남은 파드가 약 5초 혼자 받은 뒤 새 파드 합류), 롤링 업데이트 중 실패 0건.
 
 ## 정리
 ```powershell
-kubectl delete -f k8s/kind/desktop/watch.yaml
-kubectl delete -f k8s/kind/desktop/api.yaml
+kubectl delete namespace hdfs-demo      # 시연 자원 전부 정리 (운영 hdfs 네임스페이스는 그대로)
 ```
