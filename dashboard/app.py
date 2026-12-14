@@ -11,7 +11,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dashboard.catalog import FIELD_LABELS, KINDS, PARTS
 from dashboard.storage import BOOLEAN, MAX_BYTES, Registry, normalize, parse_table, validate_mapping
-from dashboard.live import read_table, read_models, read_dag_runs, read_replay_state
+from dashboard.live import read_table, read_models, read_dag_runs, read_replay_state, display_time
 from dashboard.views import render_models, render_table_charts, render_dag_chart, evaluation_files, render_alert_history
 
 st.set_page_config(page_title='HDFS · 파트별 데이터 허브', page_icon='📊', layout='wide')
@@ -109,7 +109,7 @@ def render_dataset(metadata, records):
     kind = metadata['kind']
     frame = pd.DataFrame(records)
     st.subheader(metadata['name'])
-    st.caption(f"{KINDS[kind][0]} · {metadata['original_name']} · 등록 시각(UTC) {metadata['uploaded_at']}")
+    st.caption(f"{KINDS[kind][0]} · {metadata['original_name']} · 등록 시각(KST) {display_time(metadata['uploaded_at'])}")
     if metadata['note']:
         st.caption(metadata['note'])
     st.caption('선택한 등록 파일 기준 · 서버의 라이브 상태가 아닙니다.')
@@ -145,10 +145,10 @@ def render_dataset(metadata, records):
 @st.fragment(run_every='15s')
 def render_live(part):
     from datetime import datetime, timezone
-    st.caption('운영 DB·MLflow 직접 조회 · 15초마다 갱신 · 시각은 UTC')
+    st.caption('운영 DB·MLflow 직접 조회 · 15초마다 갱신 · 화면 시각은 KST · DB 저장은 UTC')
     if st.button('지금 새로 조회', key=f'refresh_{part}') and part == 'model':
         evaluation_files.clear()
-    st.caption('조회 시각(UTC): ' + datetime.now(timezone.utc).isoformat(timespec='seconds'))
+    st.caption('조회 시각(KST): ' + display_time(datetime.now(timezone.utc).isoformat()))
     replay = read_replay_state()
     if replay:
         st.info(replay)

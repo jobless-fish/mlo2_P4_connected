@@ -44,9 +44,35 @@ spec:
         - name: REPLAY_STATE
           value: /app/reports/replay/state.json
         - name: ALWAYS_ON
-          value: '1'
+          valueFrom:
+            configMapKeyRef:
+              name: hdfs-settings
+              key: ALWAYS_ON
         - name: KEEP_DAYS
-          value: '7'
+          valueFrom:
+            configMapKeyRef:
+              name: hdfs-settings
+              key: KEEP_DAYS
+        - name: ALERT_RATE
+          valueFrom:
+            configMapKeyRef:
+              name: hdfs-settings
+              key: ALERT_RATE
+        - name: ROLLBACK_RATE
+          valueFrom:
+            configMapKeyRef:
+              name: hdfs-settings
+              key: ROLLBACK_RATE
+        - name: DRIFT_SHARE_THRESHOLD
+          valueFrom:
+            configMapKeyRef:
+              name: hdfs-settings
+              key: DRIFT_SHARE_THRESHOLD
+        - name: AIRFLOW_DAG_IDS
+          valueFrom:
+            configMapKeyRef:
+              name: hdfs-settings
+              key: AIRFLOW_DAG_IDS
         - name: DASHBOARD_PASSWORD
           valueFrom:
             secretKeyRef:

@@ -19,11 +19,17 @@ class AppTests(unittest.TestCase):
                 next_drift_at='2026-12-10T14:00:00Z')), encoding='utf-8')
             payload = json.dumps({'dag_runs': [{'dag_run_id': 'EXAMPLE_run', 'state': 'success',
                 'execution_date': '2026-12-10T12:00:00Z'}]}).encode()
+            absent_db = Path(directory) / 'absent.db'
             with patch.dict(os.environ, {'DASHBOARD_PASSWORD': '', 'REPLAY_STATE': str(path),
+                'OPS_DB': str(absent_db), 'DB_PATH': str(absent_db),
+                'DASHBOARD_DATA_DIR': str(Path(directory) / 'storage'),
                 'AIRFLOW_API_URL': 'http://airflow:8080', 'AIRFLOW_DAG_IDS':
                     'monitor_dag,train_dag,drift_dag,export_dag,cleanup_dag'}), \
                 patch('dashboard.live.read_models', return_value=([], False)), \
                 patch('dashboard.live.read_table', return_value=(0, [])), \
+                patch('dashboard.views.read_alert_history', return_value={
+                    'buckets': [], 'rollbacks': [], 'rollback_error': None,
+                    'invalid_timestamps': 0}), \
                 patch('urllib.request.urlopen', side_effect=lambda *a, **k: BytesIO(payload)):
                 app = AppTest.from_file(str(Path(__file__).with_name('app.py')), default_timeout=30).run()
                 app.sidebar.radio[0].set_value('automation').run()
@@ -32,6 +38,10 @@ class AppTests(unittest.TestCase):
                 self.assertTrue(any('5일차 648건' in item.value for item in app.info))
                 self.assertEqual(set(app.dataframe[-1].value['dag_id']),
                     {'monitor_dag', 'train_dag', 'drift_dag', 'export_dag', 'cleanup_dag'})
+                self.assertTrue(any('12-10 21:00~12-10 22:00 KST' in item.value for item in app.info))
+                self.assertEqual(app.dataframe[-1].value.iloc[0]['ts'], '2026-12-10T21:00:00+09:00')
+                self.assertTrue(any('조회 시각(KST)' in item.value for item in app.caption))
+                self.assertFalse(absent_db.exists())
 
     def test_live_menus_and_file_mode(self):
         app = AppTest.from_file(str(Path(__file__).with_name('app.py')), default_timeout=30)
