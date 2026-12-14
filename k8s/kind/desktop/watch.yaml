@@ -1,16 +1,20 @@
 # ② 쿠버네티스 시연 화면 — 브라우저 http://localhost:30002
 #   빌드: docker build -t hdfs-demo-watch:local k8s/kind/desktop/watch
 #   적용: kubectl apply -f k8s/kind/desktop/watch.yaml   (api.yaml 먼저)
-# 권한은 이 시연에 필요한 것만: hdfs-api-demo 파드 조회·삭제, Deployment 조회·수정(롤링 업데이트)
+# 권한은 이 시연에 필요한 것만: 시연 전용 네임스페이스 hdfs-demo 안의 파드 조회·삭제,
+# hdfs-api-demo Deployment 조회·수정(롤링 업데이트). RBAC 은 라벨로 좁힐 수 없어서 네임스페이스로 격리한다
+# (PR #23 리뷰 P2 반영)
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
+  namespace: hdfs-demo
   name: hdfs-demo-watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
+  namespace: hdfs-demo
   name: hdfs-demo-watch
 rules:
   - apiGroups: [""]
@@ -24,10 +28,12 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
+  namespace: hdfs-demo
   name: hdfs-demo-watch
 subjects:
   - kind: ServiceAccount
     name: hdfs-demo-watch
+    namespace: hdfs-demo
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -36,6 +42,7 @@ roleRef:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  namespace: hdfs-demo
   name: hdfs-demo-watch
   labels: {app: hdfs-demo-watch}
 spec:
@@ -62,6 +69,7 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
+  namespace: hdfs-demo
   name: hdfs-demo-watch
 spec:
   type: NodePort

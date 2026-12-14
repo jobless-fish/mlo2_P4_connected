@@ -2,11 +2,17 @@
 #   적용: kubectl apply -f k8s/kind/desktop/api.yaml
 #   접속: http://localhost:30001
 # 시연용: MLflow 없이 이미지 안의 모델 파일(LOCAL_MODEL_PATH)을 쓰고, DB 는 파드마다 임시(emptyDir).
-# 운영(⑤ k8s/)과 섞이지 않게 이름은 hdfs-api-demo.
+# 운영(⑤ k8s/, 네임스페이스 hdfs)과 섞이지 않게 시연 전용 네임스페이스 hdfs-demo 에 둔다.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hdfs-demo   # 시연 전용. Role·삭제 권한이 이 네임스페이스 밖으로 못 나간다
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  namespace: hdfs-demo
   name: hdfs-api-demo
   labels: {app: hdfs-api-demo}
 spec:
@@ -54,6 +60,7 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
+  namespace: hdfs-demo
   name: hdfs-api-demo
 spec:
   type: NodePort
