@@ -17,6 +17,11 @@ ALWAYS_ON=1 이면 24시간 운영 서버(k3s 한 대 + Airflow compose)용 값�
   day 없는 판정이 NODAY_MIN_ROWS 건 이상 모이면 그 묶음을 NODAY_AS 일차("drift")로 보고 드리프트 검사한다.
   Swagger 로 몇 건 시험한 판정은 이 수에 못 미쳐서 검사 대상이 되지 않는다.
 - 운영 DB 경로는 OPS_DB(③) → DB_PATH(②) → db/ops.db 순서로 찾는다 (팀 공통 명세서 12장·16장 #7).
+- 태스크 시간 제한(Airflow execution_timeout): 멈춘 작업도 실패로 바꿔 재시도·실패 알림이 가게 한다.
+  monitor_dag 는 MONITOR_TIMEOUT_SEC(평소 300초, 시연 60초, 24시간 120초), 나머지 DAG 는 TASK_TIMEOUT_SEC(1800초). 0 이면 없음.
+- 메일: 기본은 MailHog(로그인·암호화 없음). 실제 메일함으로 보내려면 SMTP_HOST·SMTP_PORT 에 메일 서버를,
+  SMTP_USER·SMTP_PASSWORD(앱 비밀번호)를 넣는다. SMTP_SECURITY=auto 면 465 → ssl, 587 → starttls, 그 밖은 none.
+  비밀번호는 .env 에만 두고 로그·요약·기록에 남기지 않는다.
 
 24시간 운영 (ALWAYS_ON=1, 팀 합의 12.10: k3s 한 대, 적은 데이터로 하루 종일 도는 시연)
 - 재생: k3s CronJob 이 매시 정각 dags/common/replay.py 를 부른다. 1시간 = 1칸, 칸마다 1~10일차와 변형 배치(drift)를
@@ -31,7 +36,7 @@ ALWAYS_ON=1 이면 24시간 운영 서버(k3s 한 대 + Airflow compose)용 값�
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta, timezone
 from pathlib import Path
 
@@ -39,6 +44,7 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parents[2]
 
 ALERT_KINDS = ("anomaly", "pipeline", "rollback", "drift", "model")
+SMTP_SECURITY = ("none", "starttls", "ssl")
 KST = timezone(timedelta(hours=9), "KST")  # 사람이 읽는 문구의 시각
 LOG_FORMAT = "%(asctime)s %(levelname)s %(message)s"  # 팀 공통 명세서 15장 (CLI 결과는 JSON 으로 print)
 
@@ -71,6 +77,22 @@ def _text(name: str, default: str = "") -> str:
 
 def _sec(name: str, default: int) -> timedelta:
     return timedelta(seconds=_int(name, default))
+
+
+def _timeout(name: str, default: int) -> timedelta | None:
+    """초. 0 이하면 시간 제한 없음(None)."""
+    sec = _int(name, default)
+    return timedelta(seconds=sec) if sec > 0 else None
+
+
+def _smtp_security(port: int) -> str:
+    """SMTP_SECURITY: auto(기본) 면 465 → ssl, 587 → starttls, 그 밖(MailHog 1025 등) → none."""
+    raw = _text("SMTP_SECURITY", "auto").lower()
+    if raw == "auto":
+        return {465: "ssl", 587: "starttls"}.get(port, "none")
+    if raw not in SMTP_SECURITY:
+        raise ValueError(f"SMTP_SECURITY 는 auto, {', '.join(SMTP_SECURITY)} 중 하나여야 합니다: {raw!r}")
+    return raw
 
 
 def _db_path(root: Path) -> Path:
@@ -121,6 +143,12 @@ class Settings:
     smtp_port: int
     mail_from: str
     mail_to: tuple[str, ...]
+    smtp_user: str = ""             # 있으면 로그인한다 (실제 메일함으로 보낼 때)
+    smtp_password: str = field(default="", repr=False)   # 비밀: 로그·요약·기록에 남기지 않는다
+    smtp_security: str = "none"     # none | starttls | ssl
+    # 태스크 시간 제한 (Airflow execution_timeout, None 이면 없음)
+    monitor_timeout: timedelta | None = None   # monitor_dag
+    task_timeout: timedelta | None = None      # drift·train·cleanup·export_dag
     # 24시간 운영
     always_on: bool = False
     keep_days: int = 7              # predictions·labels 를 남기는 날 수 (0 이면 지우지 않음)
@@ -131,7 +159,7 @@ class Settings:
     # Cloudflare D1 (운영 요약 바깥 사본)
     d1_account: str = ""
     d1_database: str = ""
-    d1_token: str = ""              # 비밀: 로그·요약·기록에 남기지 않는다
+    d1_token: str = field(default="", repr=False)        # 비밀: 로그·요약·기록에 남기지 않는다
     d1_api: str = "https://api.cloudflare.com/client/v4"
     d1_every: timedelta = timedelta(minutes=10)
     # 재생 (k3s CronJob → replay.py → ② 송신기)
@@ -168,18 +196,28 @@ class Settings:
             return f"*/{sec // 60} * * * *" if sec > 60 else "* * * * *"
         return self.monitor_every
 
+    def mail_summary(self) -> str:
+        """메일 설정 한 줄. 계정·비밀번호는 빼고 로그인 여부만."""
+        if not self.smtp_host:
+            return "꺼짐"
+        extra = [x for x in (self.smtp_security if self.smtp_security != "none" else "",
+                             "로그인" if self.smtp_user else "") if x]
+        return f"{self.smtp_host}:{self.smtp_port}" + (f" ({', '.join(extra)})" if extra else "")
+
     def summary(self) -> str:
-        """비밀(웹훅 주소)은 빼고 한 줄로."""
+        """비밀(웹훅 주소·메일 비밀번호)은 빼고 한 줄로."""
         sec = lambda t: int(t.total_seconds())  # noqa: E731
+        limit = lambda t: f"{sec(t)}초" if t else "없음"  # noqa: E731
         mode = "시연" if self.demo else "24시간" if self.always_on else "평소"
         return (f"모드={mode} · 감시 {sec(self.monitor_every)}초마다"
                 f" · 알림 {self.alert_rate * 100:g}% 이상·이상 {self.alert_min}건 이상"
                 f" · 재시도 {self.retries}회 {sec(self.retry_delay)}초부터(최대 {sec(self.retry_max_delay)}초)"
+                f" · 시간 제한 감시 {limit(self.monitor_timeout)}·그 밖 {limit(self.task_timeout)}"
                 f" · 롤백 {self.rollback_cycles}주기 연속 {self.rollback_rate * 100:g}% 이상"
                 f" · API {self.api_url} · DB {self.ops_db}"
                 f" · Slack #alerts {'켜짐' if self.slack_alerts else '꺼짐'}"
                 f" · Slack #pipeline {'켜짐' if self.slack_pipeline else '꺼짐'}"
-                f" · 메일 {f'{self.smtp_host}:{self.smtp_port}' if self.smtp_host else '꺼짐'}"
+                f" · 메일 {self.mail_summary()}"
                 f" · D1 {'켜짐' if self.d1_on else '꺼짐'}"
                 + (f" · 보관 {self.keep_days}일" if self.always_on else ""))
 
@@ -213,15 +251,21 @@ def load() -> Settings:
         # 30초 주기, 재시도 10초 뒤 1번, 쿨다운 3분.
         #   API 를 멈추면 1분 안에 실패 알림 1건 (WBS 3.4): 다음 주기까지 ≤30초 + 대기 5초×2 + 10초
         #   나쁜 모델을 넣으면 2주기(약 1분) 안에 롤백 (WBS 3.5)
-        d = dict(every=30, cooldown=180, retries=1, retry_delay=10, retry_max=10, drift_every=60, quiet=20)
+        #   태스크 시간 제한: 감시 60초 (다음 주기가 30초 뒤라 멈춘 감시를 오래 두지 않는다)
+        d = dict(every=30, cooldown=180, retries=1, retry_delay=10, retry_max=10, drift_every=60, quiet=20,
+                 monitor_timeout=60)
     elif always:
         # 24시간: 1분마다 감시(적은 데이터로도 나쁜 모델은 2분 안에 롤백), 같은 알림은 30분에 한 번,
         #   재시도는 짧게 2번 (다음 감시가 1분 뒤라 오래 기다리지 않는다)
-        d = dict(every=60, cooldown=1800, retries=2, retry_delay=15, retry_max=30, drift_every=600, quiet=300)
+        d = dict(every=60, cooldown=1800, retries=2, retry_delay=15, retry_max=30, drift_every=600, quiet=300,
+                 monitor_timeout=120)
     else:
-        d = dict(every=300, cooldown=0, retries=3, retry_delay=30, retry_max=120, drift_every=600, quiet=300)
+        d = dict(every=300, cooldown=0, retries=3, retry_delay=30, retry_max=120, drift_every=600, quiet=300,
+                 monitor_timeout=300)
     drift_every = _int("DRIFT_EVERY_SEC", d["drift_every"])
     shared_hook = _text("SLACK_WEBHOOK_URL")  # 채널을 나누지 않을 때 하나만 넣어도 된다
+    smtp_port = _int("SMTP_PORT", 1025)
+    smtp_user = _text("SMTP_USER")
     s = Settings(
         demo=demo,
         project_dir=root,
@@ -247,9 +291,15 @@ def load() -> Settings:
         slack_alerts=_text("SLACK_WEBHOOK_ALERTS") or shared_hook,
         slack_pipeline=_text("SLACK_WEBHOOK_PIPELINE") or shared_hook,
         smtp_host=_text("SMTP_HOST", "mailhog"),
-        smtp_port=_int("SMTP_PORT", 1025),
-        mail_from=_text("ALERT_EMAIL_FROM", "airflow@hdfs-ops.local"),
+        smtp_port=smtp_port,
+        # 실제 메일 서버(Gmail 등)는 보내는 사람이 로그인 계정과 같아야 해서, 따로 안 정하면 SMTP_USER 를 쓴다
+        mail_from=_text("ALERT_EMAIL_FROM", smtp_user or "airflow@hdfs-ops.local"),
         mail_to=tuple(x.strip() for x in _text("ALERT_EMAIL_TO", "team@hdfs-ops.local").split(",") if x.strip()),
+        smtp_user=smtp_user,
+        smtp_password=os.environ.get("SMTP_PASSWORD", "").strip(),  # Windows .env 의 줄 끝 \r 등
+        smtp_security=_smtp_security(smtp_port),
+        monitor_timeout=_timeout("MONITOR_TIMEOUT_SEC", d["monitor_timeout"]),
+        task_timeout=_timeout("TASK_TIMEOUT_SEC", 1800),
         always_on=always,
         keep_days=_int("KEEP_DAYS", 7),
         log_keep_days=_int("AIRFLOW_LOG_KEEP_DAYS", 3),
@@ -283,6 +333,11 @@ def load() -> Settings:
         raise ValueError("REPLAY_RATE 는 0 보다 크고, REPLAY_FILL 은 0~1, REPLAY_SLOT_SEC 는 60 이상이어야 합니다")
     if s.d1_every.total_seconds() < 60:
         raise ValueError("D1_EXPORT_EVERY_SEC 는 60 이상이어야 합니다")
+    for name, limit in (("MONITOR_TIMEOUT_SEC", s.monitor_timeout), ("TASK_TIMEOUT_SEC", s.task_timeout)):
+        if limit is not None and limit.total_seconds() < max(5, s.http_timeout):
+            raise ValueError(f"{name} 는 0(없음) 또는 HTTP_TIMEOUT_SEC·5초 이상이어야 합니다: {int(limit.total_seconds())}")
+    if s.smtp_password and not s.smtp_user:
+        raise ValueError("SMTP_PASSWORD 를 쓰려면 SMTP_USER(로그인 계정)도 넣어야 합니다")
     return s
 
 

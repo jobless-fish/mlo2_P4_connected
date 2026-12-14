@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import base64
 import importlib
 import json
 import os
@@ -29,6 +30,8 @@ def run(model_type="random_forest", until_day="-"):
     p = Path(os.environ["FAKE_STATE"]); d = json.loads(p.read_text())
     if d.get("train_fails"):
         raise RuntimeError("가짜 학습 실패")
+    if d.get("train_sleep"):  # 멈춘 학습 흉내 (태스크 시간 제한 시험)
+        import time; time.sleep(d["train_sleep"])
     ver = str(d["next"]); d["next"] += 1
     d["challenger"] = ver; d.setdefault("log", []).append(["train", ver, model_type, until_day])
     p.write_text(json.dumps(d)); return ver
@@ -177,11 +180,17 @@ class FakeSlack(_Server):
 
 
 class FakeSmtp:
-    """메일 내용을 모으는 아주 작은 SMTP 서버 (MailHog 대신)."""
+    """메일 내용을 모으는 아주 작은 SMTP 서버 (MailHog 대신).
+
+    AUTH PLAIN 로그인을 받아 logins 에 (계정, 비밀번호) 를 모은다. password 를 정하면 다르면 535 로 거절한다.
+    STARTTLS 는 내세우지 않는다 (암호화 경로는 smtplib 를 바꿔 끼워 시험한다).
+    """
 
     def __init__(self):
         self.mails: list[str] = []
-        mails = self.mails
+        self.logins: list[tuple[str, str]] = []
+        self.password: str | None = None
+        mails, fake = self.mails, self
 
         class H(socketserver.StreamRequestHandler):
             def handle(self):
@@ -201,7 +210,13 @@ class FakeSmtp:
                         continue
                     cmd = line.strip().upper()
                     if cmd.startswith(b"EHLO"):
-                        self.wfile.write(b"250-fake\r\n250 8BITMIME\r\n")
+                        self.wfile.write(b"250-fake\r\n250-AUTH PLAIN\r\n250 8BITMIME\r\n")
+                    elif cmd.startswith(b"AUTH PLAIN "):
+                        raw = base64.b64decode(line.strip().split(b" ", 2)[2]).decode("utf-8")
+                        _, user, password = raw.split("\0", 2)
+                        fake.logins.append((user, password))
+                        ok = fake.password is None or password == fake.password
+                        self.wfile.write(b"235 ok\r\n" if ok else b"535 5.7.8 bad credentials\r\n")
                     elif cmd.startswith(b"DATA"):
                         data = []
                         self.wfile.write(b"354 go\r\n")

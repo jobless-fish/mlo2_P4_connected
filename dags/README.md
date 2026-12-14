@@ -64,6 +64,38 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 MailHog 두 곳에 도착한 것이다. 빠진 곳이 있으면 `"hint"` 대로 `.env` 의
 `SLACK_WEBHOOK_PIPELINE`(또는 `SLACK_WEBHOOK_URL`)·`SMTP_HOST` 를 확인한다. 모든 알림은 `db/ops.db` 의 `alerts` 표에도 남는다.
 
+### 실제 메일함으로 보내기
+
+기본은 MailHog(가짜 메일함, http://localhost:8025)라 로그인·암호화가 없다. 실제 메일함으로 받으려면 `.env` 에 메일 서버와 계정을 넣는다.
+
+```ini
+# Gmail 예: 구글 계정 2단계 인증을 켜고 '앱 비밀번호' 16자리를 띄어쓰기 없이
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587                  # 587 → STARTTLS, 465 → 처음부터 SSL (SMTP_SECURITY 를 비우면 포트로 정함)
+SMTP_USER=보내는계정@gmail.com
+SMTP_PASSWORD=앱비밀번호
+ALERT_EMAIL_TO=받을주소1@example.com,받을주소2@example.com
+ALERT_EMAIL_FROM=              # 비우면 SMTP_USER (Gmail·네이버는 로그인 계정과 같아야 한다)
+```
+
+- 네이버는 `smtp.naver.com`, 465(ssl) 또는 587(starttls). 메일 설정에서 SMTP 사용을 켜야 한다.
+- 암호화는 인증서를 확인한다. `SMTP_SECURITY` 로 `none`·`starttls`·`ssl` 을 직접 정할 수도 있다.
+- 비밀번호는 `.env` 에만 둔다 (`.env` 는 깃에 올리지 않는다). 로그·`notify.py` 결과·`alerts` 표에는 계정과 비밀번호가 남지 않는다.
+- 로그인에 실패하면 Slack·기록은 그대로 가고 메일만 빠진다. 경고 로그 `메일 로그인 실패 … 응답 535` 가 남는다.
+- 바꾼 뒤 `notify.py --test` 로 확인한다 (`"ok": true`).
+
+### 태스크 시간 제한 (멈춘 작업도 실패 알림)
+
+모든 DAG 태스크에 시간 제한(Airflow `execution_timeout`)이 있다. 작업이 멈추면 제한 시간에 실패로 바뀌고,
+재시도를 다 쓴 뒤 `[실패] train_dag.train · 1회 재시도 후 실패 · 시간 제한 1800초 초과` 알림이 한 번 간다.
+
+| DAG | 기본값 | `.env` 키 |
+|---|---|---|
+| monitor_dag | 평소 300초, 시연 60초, 24시간 120초 (감시 주기에 맞춰 짧게) | MONITOR_TIMEOUT_SEC |
+| drift·train·cleanup·export_dag | 1800초 (드리프트 리포트·학습·정리는 오래 걸릴 수 있어서) | TASK_TIMEOUT_SEC |
+
+`0` 이면 시간 제한을 두지 않는다. Airflow 없이 `jobs.py loop` 로 돌릴 때는 시간 제한이 없다.
+
 | 종류(kind) | 보낼 곳 | 문구 예 |
 |---|---|---|
 | anomaly | #alerts + 메일 | `[이상] 최근 5분 2,000건 중 106건(5.3%) · 모델 v3 · 예: blk_… · 구간 12-17 14:00~14:05 KST` |
@@ -115,6 +147,7 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 | 알림 | 이상 비율 ≥ 4% 그리고 이상 ≥ 10건 | 같음 | ALERT_RATE, ALERT_MIN_ANOMALIES |
 | 롤백 | 지금 champion 의 경보 비율 ≥ 15% 가 2주기 연속 | 같음 | ROLLBACK_RATE, ROLLBACK_CYCLES |
 | 재시도 | 3회, 30 → 60 → 120초 | 1회, 10초 | TASK_RETRIES, TASK_RETRY_DELAY_SEC |
+| 태스크 시간 제한 | 감시 300초, 나머지 1800초 | 감시 60초 | MONITOR_TIMEOUT_SEC, TASK_TIMEOUT_SEC (`0` 이면 없음) |
 | 같은 알림 반복 | 같은 실행·같은 종류는 1번 | + 같은 제목은 3분에 1번 | ALERT_COOLDOWN_SEC |
 | 드리프트 검사 | 10분마다, 송신이 5분 멈춘 일차 | 1분마다, 20초 멈춘 일차 | DRIFT_EVERY_SEC, DRIFT_QUIET_SEC |
 | day 없는 판정 묶음 | 100건 이상이면 `drift` 일차로 검사 | 같음 | NODAY_AS (`off` 면 끔), NODAY_MIN_ROWS |
