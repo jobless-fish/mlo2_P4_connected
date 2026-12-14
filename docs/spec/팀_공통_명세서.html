@@ -48,7 +48,7 @@
     <tr><td>기준 코드</td><td>
       <code>part2-api@06e9cc9</code> (API·송신), <code>part3-automation@9b70307</code> (자동화), <code>part5-dashboard@b0e12b3</code> (대시보드),
       <code>part1-model</code> (① v1.1 계약 반영), ④ 드리프트 미착수. 기획서: 파트별 상세기획서 v1</td></tr>
-    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.3: Python 전부 3.11 로 통일 (① 3.11.18 검증). 12/10: 16장 #6·#7 반영 표시, 14장 pandas 확정 (② fde1433), 16장 #12 나쁜 모델 기본값 threshold 0.0 으로 변경(합의). 2-2 폴더 구조에 ② <code>k8s/</code> 추가 (② fe3b952). 12/11: <code>k8s/</code> 는 ⑤ 운영본 기준, ② kind 시연은 <code>k8s/kind/</code> 로 분리 (api.yaml 충돌 정리). 16장 #11 대시보드 방식(실시간 조회 기본·파일 등록 보조), #13 MLflow 서버(⑤ compose, PR #8) 반영 표시. 16장 #9·9-3 알림 기준 4%·10건 확정 표시 (② Day 4 실측). 5장·16장 #15: ① 비교 모델(XGBoost·IsolationForest)·MCC·버전 사유 태그·평가 그림 추가. 16장 #16 재학습 데이터 범위 안건 (① 실측 첨부). 12/14: #16 합의 반영 — 6-1 <code>run(model_type, until_day=None)</code> (training_funcs v2), 16장 #13 PR #8 머지 완료 표시</td></tr>
+    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.3: Python 전부 3.11 로 통일 (① 3.11.18 검증). 12/10: 16장 #6·#7 반영 표시, 14장 pandas 확정 (② fde1433), 16장 #12 나쁜 모델 기본값 threshold 0.0 으로 변경(합의). 2-2 폴더 구조에 ② <code>k8s/</code> 추가 (② fe3b952). 12/11: <code>k8s/</code> 는 ⑤ 운영본 기준, ② kind 시연은 <code>k8s/kind/</code> 로 분리 (api.yaml 충돌 정리). 16장 #11 대시보드 방식(실시간 조회 기본·파일 등록 보조), #13 MLflow 서버(⑤ compose, PR #8) 반영 표시. 16장 #9·9-3 알림 기준 4%·10건 확정 표시 (② Day 4 실측). 5장·16장 #15: ① 비교 모델(XGBoost·IsolationForest)·MCC·버전 사유 태그·평가 그림 추가. 16장 #16 재학습 데이터 범위 안건 (① 실측 첨부). 12/14: #16 합의 반영 — 6-1 <code>run(model_type, until_day=None)</code> (training_funcs v2), 16장 #13 PR #8 머지 완료 표시. 16장 #8 시각 형식 반영(저장 UTC · 화면 KST, 허브 결정 #14), 8-1 에 ③ <code>alert_timing</code> 표 추가</td></tr>
     <tr><td>상태 표시</td><td>
       <span class="tag ok">확정</span> 구현과 문서가 일치, 모든 파트가 따름 &nbsp;
       <span class="tag todo">수정 예정</span> 명세가 정답이며 해당 파트가 코드를 맞출 예정 &nbsp;
@@ -377,20 +377,39 @@ CREATE TABLE IF NOT EXISTS alerts (            -- ③ 씀 → ⑤
   ts TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL, sent_to TEXT);
 CREATE TABLE IF NOT EXISTS drift (             -- ④ 씀 → ③·⑤  (열은 기획서 기준, ④ 구현 시 확정)
   ts TEXT NOT NULL, day TEXT NOT NULL, drift_share REAL, detected INTEGER,
-  report_path TEXT, recall REAL, pred_rate REAL, true_rate REAL);</code></pre>
+  report_path TEXT, recall REAL, pred_rate REAL, true_rate REAL);
+CREATE TABLE IF NOT EXISTS alert_timing (     -- ③ 씀(처음 쓸 때 생성) → ②·⑤ 읽음 (12/14 추가, ③ PR #20)
+  kind TEXT NOT NULL, window_start TEXT NOT NULL, window_end TEXT NOT NULL,
+  total INTEGER NOT NULL, anomalies INTEGER NOT NULL,
+  first_anomaly_ts TEXT, first_anomaly_block TEXT, rule_met_ts TEXT, decided_at TEXT NOT NULL,
+  sent_at TEXT, sent_to TEXT, skipped TEXT NOT NULL DEFAULT '', model_version TEXT);</code></pre>
   <ul>
     <li>모든 연결: <code>PRAGMA journal_mode=WAL</code>, <code>PRAGMA busy_timeout=5000</code>, <code>timeout=5</code>. 표 생성 스크립트 담당은 ⑤, 각 파트는 <code>IF NOT EXISTS</code>로 같은 정의를 만들어도 됨.</li>
     <li>bool 은 0/1 정수. <code>alerts.kind</code> ∈ <code>anomaly, pipeline, rollback, drift, model</code>.</li>
     <li><code>drift.day</code>는 <code>"drift"</code> 배치를 위해 TEXT (③은 <code>CAST(day AS TEXT)</code>로 조회).</li>
+    <li><code>alert_timing</code>: <code>[이상]</code> 알림 한 건의 시각들 (평가 2-4 탐지 지연 · 3-1 반복 억제 증빙). 보낸 알림뿐 아니라 건너뛴 알림도 남음. 정의는 ③ <code>dags/common/opsdb.py</code> <code>ALERT_TIMING</code>, 열 확정은 <code>ops_db</code> 계약 v3 (③ 제안 예정)
+      <table>
+        <tr><th style="width:190px">열</th><th>뜻</th></tr>
+        <tr><td><code>kind</code></td><td><code>anomaly</code></td></tr>
+        <tr><td><code>window_start</code>, <code>window_end</code></td><td>판정 창 [시작, 끝) — 알림 문구의 "구간 … KST" 와 같은 창</td></tr>
+        <tr><td><code>total</code>, <code>anomalies</code></td><td>창 안 판정 건수·이상 건수 (알림 문구 숫자와 같음)</td></tr>
+        <tr><td><code>first_anomaly_ts</code>, <code>first_anomaly_block</code></td><td>창 안 첫 이상 판정 시각(<code>predictions.ts</code>)과 그 블록</td></tr>
+        <tr><td><code>rule_met_ts</code></td><td>창 처음부터 세어 알림 조건(이상 ≥ <code>ALERT_MIN_ANOMALIES</code> · 비율 ≥ <code>ALERT_RATE</code>)을 처음 채운 판정 시각</td></tr>
+        <tr><td><code>decided_at</code></td><td>알림을 보내기로 정한 시각</td></tr>
+        <tr><td><code>sent_at</code></td><td>보내기를 마친 시각 = 그 알림의 <code>alerts.ts</code>. 건너뛰었으면 NULL</td></tr>
+        <tr><td><code>sent_to</code>, <code>skipped</code></td><td><code>alerts.sent_to</code> 와 같음 · 건너뛴 이유 (<code>''</code> 보냄, <code>'같은 실행'</code>, <code>'쿨다운'</code>)</td></tr>
+        <tr><td><code>model_version</code></td><td>알림 문구의 모델 버전</td></tr>
+      </table>
+      시각은 UTC ISO (<code>2026-12-17T05:00:00+00:00</code>). 탐지 지연 = <code>sent_at − first_anomaly_ts</code> (또는 <code>sent_at − rule_met_ts</code>)</li>
   </ul>
-  <h3>8-2. 시각 형식 <span class="tag ask">합의 필요</span></h3>
+  <h3>8-2. 시각 형식 <span class="tag ok">확정</span></h3>
   <table>
     <tr><th style="width:170px">위치</th><th>현재 형식(모두 UTC)</th></tr>
     <tr><td>predictions.ts, labels.arrived_ts (②)</td><td><code>2026-12-10 03:00:00</code> — SQLite <code>datetime('now')</code>와 같은 형식, 구간 비교 쉬움</td></tr>
     <tr><td>alerts.ts (③)</td><td><code>2026-12-10T03:00:00+00:00</code> (ISO 8601)</td></tr>
     <tr><td>내보낸 CSV(②③ → ⑤)</td><td><code>2026-12-10T03:00:00Z</code></td></tr>
   </table>
-  <p>규칙(제안): <b>DB 저장은 항상 UTC</b>, 화면 표시만 KST. 읽는 쪽은 위 세 형식을 모두 파싱(③ <code>parse_ts</code>는 이미 지원). 새로 쓰는 표는 ②와 같은 <code>YYYY-MM-DD HH:MM:SS</code>(UTC)를 권장. 시간대 없는 KST 저장 금지.</p>
+  <p>규칙(12/14 확정, 허브 결정 #14): <b>DB 저장은 항상 UTC</b>, 화면 표시만 KST. 저장된 값은 다시 쓰지 않음. 읽는 쪽은 위 세 형식을 모두 파싱(③ <code>parse_ts</code>는 이미 지원). 새로 쓰는 표는 ②와 같은 <code>YYYY-MM-DD HH:MM:SS</code>(UTC)를 권장. 시간대 없는 KST 저장 금지.</p>
 </section>
 
 <section>
@@ -524,7 +543,7 @@ CREATE TABLE IF NOT EXISTS drift (             -- ④ 씀 → ③·⑤  (열은 
     <tr><td>5</td><td>scikit-learn <span class="tag ok">① 반영</span></td><td>①② 1.9.1</td><td>1.9.1 통일, ① 재학습</td><td>①②④</td></tr>
     <tr><td>6</td><td>pandas <span class="tag ok">반영</span></td><td>①②⑤ 2.3.3 (② <code>part2-api</code> fde1433 에서 고정)</td><td>2.3.3 통일 완료</td><td>전원</td></tr>
     <tr><td>7</td><td>DB 경로 변수 <span class="tag ok">반영</span></td><td>② <code>OPS_DB</code> 우선, 없으면 <code>DB_PATH</code> (fde1433). ③ <code>OPS_DB</code></td><td><code>OPS_DB</code> 로 통일 완료</td><td>②③⑤</td></tr>
-    <tr><td>8</td><td>시각 형식</td><td>② <code>YYYY-MM-DD HH:MM:SS</code>, ③ ISO+00:00 (둘 다 UTC)</td><td>8-2 규칙: UTC 저장, 읽는 쪽은 둘 다 파싱</td><td>②③④⑤</td></tr>
+    <tr><td>8</td><td>시각 형식 <span class="tag ok">반영</span></td><td>반영 (저장 UTC · 화면 KST, 허브 결정 #14). ② <code>YYYY-MM-DD HH:MM:SS</code>, ③ ISO+00:00 (둘 다 UTC)</td><td>12/14 확정. 저장값은 그대로 UTC, 읽는 규칙(시간대 없는 값은 UTC, ISO+00:00, Z) 그대로. ⑤ 화면 기본 시각 KST 로 변경 예정</td><td>②③④⑤</td></tr>
     <tr><td>9</td><td>알림 기준 <span class="tag ok">반영</span></td><td><code>ALERT_RATE</code> 0.04 · <code>ALERT_MIN_ANOMALIES</code> 10건 확정 (② Day 4 실측: 일차 전체로 4% 넘는 날은 5일차 5.31% 뿐). 기획서 5% 는 쓰지 않음</td><td>12/11 확정 (허브 결정 #13, <code>automation</code> 계약 v2). 코드·.env 예시 값 변경 없음</td><td>③</td></tr>
     <tr><td>10</td><td>드리프트 기준</td><td>③ 0.25, 기획서 0.30, ④ 미정</td><td>④가 실측으로 정하고 .env 하나로 공유</td><td>③④</td></tr>
     <tr><td>11</td><td>대시보드 방식 <span class="tag ok">반영</span></td><td>실시간 조회(ops.db·MLflow·Airflow 직접 읽기)가 기본, 파일 등록은 보조 (허브 결정 #12, <code>dashboard_files</code> 계약 v2)</td><td>12/11 결정 완료. 파일 등록 형식은 그대로 유지 (① <code>training.export</code> 등 내보내기 스크립트는 보조용)</td><td>⑤ 전원</td></tr>
