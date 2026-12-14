@@ -4,7 +4,9 @@
 - 시각(ts, arrived_ts)은 UTC "YYYY-MM-DD HH:MM:SS"로 저장한다.
   SQLite의 datetime('now')와 같은 형식이라 ③에서 아래처럼 바로 집계할 수 있다:
       SELECT ... FROM predictions WHERE ts >= datetime('now', '-5 minutes')
-- 표 정의는 기획서 2-4와 같다. 표 생성 스크립트 담당은 ⑤지만, API가 먼저 떠도 되도록
+- 표 정의는 ops_db 계약 v4 와 같다 (predictions · labels · quarantine 을 ② 가 쓴다).
+  quarantine: 판정하지 않은 입력. reason = unknown_template(미지 템플릿, 202 보류) | invalid_input(깨진 입력, 422)
+- 원래 표 정의는 기획서 2-4와 같다. 표 생성 스크립트 담당은 ⑤지만, API가 먼저 떠도 되도록
   IF NOT EXISTS로 같은 정의를 만든다.
 
 환경 변수 (팀 공통 명세서 12장, 16-7)
@@ -36,6 +38,15 @@ CREATE TABLE IF NOT EXISTS labels (
     arrived_ts TEXT    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_labels_block ON labels(block_id);
+CREATE TABLE IF NOT EXISTS quarantine (
+    ts            TEXT NOT NULL,
+    block_id      TEXT,
+    day           INTEGER,
+    reason        TEXT NOT NULL,
+    detail        TEXT,
+    model_version TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_quarantine_ts ON quarantine(ts);
 """
 
 
@@ -82,4 +93,14 @@ def save_label(block_id: str, day: int | None, label: int, path: str | None = No
         conn.execute(
             "INSERT INTO labels (block_id, day, label, arrived_ts) VALUES (?, ?, ?, ?)",
             (block_id, day, int(label), now_utc()),
+        )
+
+
+def save_quarantine(rows: list[tuple], path: str | None = None) -> None:
+    """rows: [(block_id, day, reason, detail_json, model_version), ...]  reason: unknown_template | invalid_input"""
+    ts = now_utc()
+    with connect(path) as conn:
+        conn.executemany(
+            "INSERT INTO quarantine (ts, block_id, day, reason, detail, model_version) VALUES (?, ?, ?, ?, ?, ?)",
+            [(ts, b, d, r, det, v) for b, d, r, det, v in rows],
         )

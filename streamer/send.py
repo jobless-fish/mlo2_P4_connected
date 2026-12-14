@@ -10,14 +10,19 @@
   3. 정답은 labels 표에 따로 넣는다. --label-delay 초만큼 늦게 넣어 "정답은 나중에 도착"을 흉내 낼 수 있다.
   4. API가 응답하지 않으면 1초, 2초, 4초 간격으로 3번 다시 시도하고, 그래도 안 되면 그 건을 건너뛰고 기록한다.
      송신기 자체는 멈추지 않는다.
-  5. 끝나면 보낸 건수, 이상 판정 수, 실패 건수, 응답시간(p50/p95)을 출력한다.
+  5. 끝나면 판정·이상·보류·거절·실패 건수와 응답시간(p50/p95)을 출력한다.
+     - 보류(202): 미지 템플릿이 있어 API 가 판정을 미룸 → quarantine 에 기록됨. 재시도하지 않는다
+     - 거절(422): 깨진 입력 → quarantine 에 기록됨. 다시 보내도 같으므로 재시도하지 않는다
+     - 실패: API 가 응답하지 않음(재시도 후에도) → ③ 이 [실패] 알림
 
 입력 파일 열: block_id(또는 BlockId), E1~E29, label(0/1 또는 Success/Fail), seq(선택)
+  E1~E29 밖의 E 열(E30 등)이 있으면 0이 아닌 값만 같이 보낸다 (미지 템플릿 시연, dev/make_unknown_samples.py)
 """
 
 import argparse
 import collections
 import logging
+import re
 import sys
 import time
 from pathlib import Path
@@ -49,22 +54,41 @@ def load_rows(path: Path, limit: int | None) -> pd.DataFrame:
     return df.head(limit) if limit else df
 
 
+def extra_template_columns(df: pd.DataFrame) -> list[str]:
+    """E1~E29 밖의 템플릿 열 (E30 등). 미지 템플릿 시연 파일에만 있다."""
+    known = set(FEATURES)
+    return [c for c in df.columns if re.fullmatch(r"E[1-9][0-9]*", str(c)) and c not in known]
+
+
+def make_counts(rec: dict, extra: list[str]) -> dict:
+    counts = {f: int(rec[f]) for f in FEATURES}
+    for c in extra:  # 미지 템플릿은 0이 아닐 때만 보낸다
+        if pd.notna(rec[c]) and int(rec[c]) != 0:
+            counts[c] = int(rec[c])
+    return counts
+
+
 def post_with_retry(session: requests.Session, url: str, payload: dict, timeout: float):
-    """성공하면 (응답 JSON, 걸린 ms), 끝내 실패하면 (None, None)."""
+    """(응답 JSON 또는 None, 걸린 ms 또는 None, 결과) 를 돌려준다.
+    결과: "ok"(200 판정) · "held"(202 보류) · "rejected"(422 거절) · "failed"(재시도 후에도 응답 없음·5xx)."""
     for attempt, wait in enumerate((0, *RETRY_WAITS)):
         if wait:
             time.sleep(wait)
         start = time.perf_counter()
         try:
             r = session.post(url, json=payload, timeout=timeout)
+            ms = (time.perf_counter() - start) * 1000
             if r.status_code == 200:
-                return r.json(), (time.perf_counter() - start) * 1000
+                return r.json(), ms, "ok"
+            if r.status_code == 202:  # 미지 템플릿 → 보류. 다시 보내도 같다
+                return r.json(), ms, "held"
+            if r.status_code == 422:  # 깨진 입력 → 거절. 다시 보내도 같다
+                log.warning("거절(422) %s: %s", payload.get("block_id"), r.text[:200])
+                return None, ms, "rejected"
             log.warning("시도 %d: HTTP %s %s", attempt + 1, r.status_code, r.text[:200])
-            if r.status_code == 422:  # 입력이 잘못된 건 다시 보내도 같다
-                return None, None
         except requests.RequestException as e:
             log.warning("시도 %d: %s", attempt + 1, e)
-    return None, None
+    return None, None, "failed"
 
 
 def main() -> None:
@@ -92,7 +116,10 @@ def main() -> None:
     session = requests.Session()
     interval = 1.0 / args.rate if args.rate > 0 else 0.0
     pending = collections.deque()  # (기록할 시각, block_id, label)
-    sent = anomalies = failed = 0
+    extra = extra_template_columns(df)
+    if extra:
+        log.info("미지 템플릿 열 %s 도 같이 보냅니다 (API 가 202 보류 예정)", extra)
+    sent = anomalies = failed = held = rejected = 0
     latencies: list[float] = []
     failed_ids: list[str] = []
     next_at = time.perf_counter()
@@ -100,12 +127,18 @@ def main() -> None:
 
     for row in df.itertuples(index=False):
         rec = row._asdict()
-        payload = {"block_id": str(rec["block_id"]), "day": day,
-                   "counts": {f: int(rec[f]) for f in FEATURES}}
-        res, ms = post_with_retry(session, url, payload, args.timeout)
-        if res is None:
+        payload = {"block_id": str(rec["block_id"]), "day": day, "counts": make_counts(rec, extra)}
+        if int(rec.get("broken") or 0):  # 깨진 입력 시연 열: 음수 값을 넣어 보낸다
+            payload["counts"]["E1"] = -1
+        res, ms, outcome = post_with_retry(session, url, payload, args.timeout)
+        if outcome == "failed":
             failed += 1
             failed_ids.append(payload["block_id"])
+        elif outcome == "held":
+            held += 1
+            latencies.append(ms)
+        elif outcome == "rejected":
+            rejected += 1
         else:
             sent += 1
             anomalies += int(res["is_anomaly"])
@@ -115,8 +148,9 @@ def main() -> None:
         while pending and pending[0][0] <= time.monotonic():
             _, b, lab = pending.popleft()
             db.save_label(b, day, lab)
-        if (sent + failed) % 500 == 0:
-            log.info("진행: %d건 (이상 %d, 실패 %d)", sent + failed, anomalies, failed)
+        done = sent + held + rejected + failed
+        if done % 500 == 0:
+            log.info("진행: %d건 (이상 %d, 보류 %d, 거절 %d, 실패 %d)", done, anomalies, held, rejected, failed)
         next_at += interval
         sleep = next_at - time.perf_counter()
         if sleep > 0:
@@ -130,7 +164,8 @@ def main() -> None:
         db.save_label(b, day, lab)
 
     lat = pd.Series(latencies) if latencies else pd.Series([float("nan")])
-    print(f"\n보낸 건수 {sent} · 이상 판정 {anomalies} ({anomalies / max(sent, 1):.2%}) · 실패 {failed}")
+    print(f"\n판정 {sent}건 · 이상 판정 {anomalies} ({anomalies / max(sent, 1):.2%}) · "
+          f"보류(미지 템플릿) {held} · 거절(깨진 입력) {rejected} · 실패 {failed}")
     print(f"응답시간 p50 {lat.quantile(0.5):.1f} ms · p95 {lat.quantile(0.95):.1f} ms (재시도 포함 왕복 기준)")
     if failed_ids:
         print("실패한 블록 (앞 10개):", ", ".join(failed_ids[:10]))

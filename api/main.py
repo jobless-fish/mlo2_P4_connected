@@ -7,23 +7,28 @@ Swagger 문서: http://localhost:8000/docs
 엔드포인트
   GET  /health         서버·모델 상태. 모델이 없으면 503 (③ monitor_dag가 호출)
   POST /predict        블록 1건 판정 후 predictions 표에 저장 (송신기, Swagger 시연)
+                       미지 템플릿(E1~E29 밖)이 있으면 판정 보류 202 + quarantine 기록
+                       깨진 입력은 422 + quarantine 기록 (predict_api v2, 평가서 2-5)
   POST /predict/batch  여러 건 판정 (최대 1,000건). 기본은 저장하지 않음 (④ 점검·테스트)
   GET  /model          현재 모델 이름·별칭·버전·기준값·로드 시각 (⑤ 대시보드)
   POST /reload         champion을 다시 불러옴. 서버 재시작 없이 새 버전 반영 (③ train_dag, 롤백)
 """
 
+import json
 import logging
 import socket
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from api import db
 from api.model_loader import ModelState
-from api.schemas import (BatchRequest, BatchResponse, HealthResponse, ModelInfo,
-                         PredictRequest, PredictResponse, ReloadResponse)
+from api.schemas import (BatchRequest, BatchResponse, Counts, HealthResponse, HeldResponse, ModelInfo,
+                         PredictRequest, PredictResponse, ReloadResponse, split_counts)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("api")
@@ -44,7 +49,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="HDFS 장애 예측 API",
-    version="1.0",
+    version="2.0",
     description="HDFS 블록의 이벤트 개수(E1~E29)로 장애 여부를 판정합니다. "
                 "운영 모델은 MLflow Registry의 champion 별칭이 가리키는 버전입니다.",
     lifespan=lifespan,
@@ -67,14 +72,43 @@ def _require_model():
         raise HTTPException(status_code=503, detail="모델이 로드되지 않았습니다. /reload를 호출하거나 champion 별칭을 확인하세요.")
 
 
-def _judge(items: list[PredictRequest]) -> list[PredictResponse]:
-    rows = [it.counts.model_dump() for it in items]
+def _judge(items: list[PredictRequest]) -> list[PredictResponse | HeldResponse]:
+    """아는 템플릿(E1~E29)으로 점수를 내고, 미지 템플릿이 있는 건은 판정을 보류한다."""
+    split = [split_counts(it.counts) for it in items]
+    rows = [Counts(**known).model_dump() for known, _ in split]
     probs, used = state.predict(rows)
-    return [
-        PredictResponse(block_id=it.block_id, anomaly_prob=p, is_anomaly=p >= used.threshold,
-                        model_version=used.version, threshold=used.threshold)
-        for it, p in zip(items, probs)
-    ]
+    out: list[PredictResponse | HeldResponse] = []
+    for it, (_, unknown), p in zip(items, split, probs):
+        if unknown:
+            out.append(HeldResponse(block_id=it.block_id, unknown_templates=list(unknown), anomaly_prob_known=p,
+                                    model_version=used.version, threshold=used.threshold))
+        else:
+            out.append(PredictResponse(block_id=it.block_id, anomaly_prob=p, is_anomaly=p >= used.threshold,
+                                       model_version=used.version, threshold=used.threshold))
+    return out
+
+
+def _held_row(it: PredictRequest, res: HeldResponse) -> tuple:
+    _, unknown = split_counts(it.counts)
+    return (res.block_id, it.day, "unknown_template", json.dumps({"unknown_templates": unknown}), res.model_version)
+
+
+@app.exception_handler(RequestValidationError)
+async def record_invalid_input(request: Request, exc: RequestValidationError):
+    """깨진 입력은 422 로 거절하되, 판정 경로면 quarantine 에 invalid_input 으로 남긴다 (수집 이상 감시용)."""
+    if request.url.path in ("/predict", "/predict/batch"):
+        try:
+            body = exc.body if isinstance(exc.body, dict) else {}
+            block_id = body.get("block_id") if request.url.path == "/predict" else None
+            day = body.get("day") if isinstance(body.get("day"), int) else None
+            errors = [{"loc": [str(x) for x in e.get("loc", [])][1:], "msg": e.get("msg", "")} for e in exc.errors()[:5]]
+            detail = json.dumps({"path": request.url.path, "errors": errors, "error_count": len(exc.errors())},
+                                ensure_ascii=False)
+            version = state.current.version if state.current else None
+            db.save_quarantine([(str(block_id) if block_id is not None else None, day, "invalid_input", detail, version)])
+        except Exception:  # 기록이 실패해도 422 응답은 그대로 보낸다
+            log.exception("quarantine 기록 실패")
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.get("/health", response_model=HealthResponse, tags=["상태"],
@@ -86,10 +120,15 @@ def health():
     return HealthResponse(status="ok", model_loaded=True, model_version=cur.version)
 
 
-@app.post("/predict", response_model=PredictResponse, tags=["판정"])
+@app.post("/predict", response_model=PredictResponse, tags=["판정"],
+          responses={202: {"model": HeldResponse, "description": "미지 템플릿 → 판정 보류, quarantine 기록"},
+                     422: {"description": "깨진 입력 → 거절, quarantine 기록"}})
 def predict(req: PredictRequest):
     _require_model()
     res = _judge([req])[0]
+    if isinstance(res, HeldResponse):
+        db.save_quarantine([_held_row(req, res)])
+        return JSONResponse(status_code=202, content=res.model_dump())
     db.save_predictions([(res.block_id, req.day, res.anomaly_prob, res.is_anomaly, res.model_version)])
     return res
 
@@ -98,10 +137,14 @@ def predict(req: PredictRequest):
 def predict_batch(req: BatchRequest):
     _require_model()
     results = _judge(req.items)
+    judged = [(r, it) for r, it in zip(results, req.items) if isinstance(r, PredictResponse)]
+    held = [(r, it) for r, it in zip(results, req.items) if isinstance(r, HeldResponse)]
     if req.save:
-        db.save_predictions([(r.block_id, it.day, r.anomaly_prob, r.is_anomaly, r.model_version)
-                             for r, it in zip(results, req.items)])
-    return BatchResponse(count=len(results), anomalies=sum(r.is_anomaly for r in results), results=results)
+        db.save_predictions([(r.block_id, it.day, r.anomaly_prob, r.is_anomaly, r.model_version) for r, it in judged])
+        if held:
+            db.save_quarantine([_held_row(it, r) for r, it in held])
+    return BatchResponse(count=len(results), anomalies=sum(r.is_anomaly for r, _ in judged), held=len(held),
+                         results=results)
 
 
 @app.get("/model", response_model=ModelInfo, tags=["모델"])
