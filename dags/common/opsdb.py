@@ -3,8 +3,10 @@
     predictions  ts, block_id, day, anomaly_prob, is_anomaly, model_version   ② 가 씀 → ③ 이 집계
     alerts       ts, kind, message, sent_to                                    ③ 이 씀 → ⑤ 가 보여 줌
     drift        ts, day, drift_share, detected, report_path, recall, ...      ④ 가 씀 → ③ 이 읽음
+    alert_timing 판정 창 · 첫 이상 판정 · 조건 충족 · 발송 시각 (ALERT_TIMING)   ③ 이 씀 → ②·⑤ 가 읽음 (탐지 지연)
 
 표 생성 스크립트는 ⑤ 가 만든다. ③ 이 먼저 돌아도 멈추지 않게 alerts 만 없으면 같은 열로 만든다.
+alert_timing 은 ③ 만 쓰는 덧붙임 표라 ③ 이 처음 쓸 때 만든다 (기존 표·열은 바꾸지 않는다).
 시각은 UTC ISO 문자열(2026-12-17T05:00:00+00:00)로 쓴다. 읽을 때는 ISO(Z·+09:00 포함),
 시간대 없는 ISO(UTC 로 봄), 유닉스 초를 모두 받는다.
 """
@@ -96,6 +98,44 @@ def ensure_alerts(con: sqlite3.Connection) -> None:
                 "message TEXT NOT NULL, sent_to TEXT)")
 
 
+# 알림 한 건의 시각들 (평가 2-4 탐지 지연 · 3-1 반복 억제 증빙). 시각은 alerts.ts 와 같은 UTC ISO.
+#   kind                 anomaly
+#   window_start/_end    판정 창 [시작, 끝) — 알림 문구 꼬리표 "구간 … KST" 와 같은 창
+#   total, anomalies     창 안 판정 건수·이상 건수 (알림 문구의 숫자와 같다)
+#   first_anomaly_ts     창 안 첫 이상 판정 시각 (predictions.ts) · first_anomaly_block 그 블록
+#   rule_met_ts          창 처음부터 세어 알림 조건(이상 ≥ ALERT_MIN_ANOMALIES · 비율 ≥ ALERT_RATE)을 처음 채운 판정 시각
+#   decided_at           알림을 보내기로 정한 시각 (send_alert 시작)
+#   sent_at              보내기를 마친 시각 = 그 알림의 alerts.ts. 건너뛰었으면 NULL
+#   sent_to, skipped     alerts.sent_to 와 같음 · 건너뛴 이유 ('' 보냄, '같은 실행', '쿨다운')
+#   model_version        알림 문구의 모델 버전
+ALERT_TIMING = ("kind", "window_start", "window_end", "total", "anomalies", "first_anomaly_ts",
+                "first_anomaly_block", "rule_met_ts", "decided_at", "sent_at", "sent_to", "skipped", "model_version")
+
+
+def ensure_alert_timing(con: sqlite3.Connection) -> None:
+    con.execute("CREATE TABLE IF NOT EXISTS alert_timing (kind TEXT NOT NULL, window_start TEXT NOT NULL, "
+                "window_end TEXT NOT NULL, total INTEGER NOT NULL, anomalies INTEGER NOT NULL, "
+                "first_anomaly_ts TEXT, first_anomaly_block TEXT, rule_met_ts TEXT, decided_at TEXT NOT NULL, "
+                "sent_at TEXT, sent_to TEXT, skipped TEXT NOT NULL DEFAULT '', model_version TEXT)")
+
+
+def log_alert_timing(con: sqlite3.Connection, row: dict) -> None:
+    """alert_timing 에 한 줄. row 의 열 이름은 ALERT_TIMING (없는 열은 NULL, skipped 는 '')."""
+    ensure_alert_timing(con)
+    values = tuple(row.get(c, "" if c == "skipped" else None) for c in ALERT_TIMING)
+    with con:
+        con.execute(f"INSERT INTO alert_timing ({', '.join(ALERT_TIMING)}) "
+                    f"VALUES ({', '.join('?' * len(ALERT_TIMING))})", values)
+
+
+def alert_timings(con: sqlite3.Connection, limit: int = 500) -> list[dict]:
+    """alert_timing 의 최근 limit 줄을 오래된 것부터."""
+    if not has_table(con, "alert_timing"):
+        return []
+    rows = con.execute("SELECT * FROM alert_timing ORDER BY rowid DESC LIMIT ?", (limit,)).fetchall()
+    return [dict(r) for r in reversed(rows)]
+
+
 @dataclass
 class Bucket:
     """한 집계 구간 [start, end) 의 판정 모음."""
@@ -146,12 +186,9 @@ class Bucket:
         return [b for _, b in sorted(self.top, reverse=True)[:n]]
 
 
-def buckets(con: sqlite3.Connection, edges: list[tuple[datetime, datetime]], limit: int = 300_000) -> list[Bucket]:
-    """구간 여러 개를 한 번에 집계한다. 표는 넣은 순서가 시간 순서라 뒤에서부터 읽다가 가장 이른 시작 전이면 멈춘다."""
-    out = [Bucket(s, e) for s, e in edges]
-    if not out or not has_table(con, "predictions"):
-        return out
-    earliest = min(b.start for b in out)
+def _recent(con: sqlite3.Connection, earliest: datetime, limit: int):
+    """earliest 이후의 판정을 최근 것부터 (시각, 줄). 표는 넣은 순서가 시간 순서라 뒤에서부터 읽다가
+    earliest 전 줄이 이어지면 멈춘다."""
     cur = con.execute("SELECT ts, block_id, day, anomaly_prob, is_anomaly, model_version FROM predictions "
                       "ORDER BY rowid DESC LIMIT ?", (limit,))
     older_streak = 0
@@ -165,14 +202,42 @@ def buckets(con: sqlite3.Connection, edges: list[tuple[datetime, datetime]], lim
                 break
             continue
         older_streak = 0
+        yield ts, row
+
+
+def _version(row) -> str:
+    return "?" if row["model_version"] is None else str(row["model_version"])
+
+
+def buckets(con: sqlite3.Connection, edges: list[tuple[datetime, datetime]], limit: int = 300_000) -> list[Bucket]:
+    """구간 여러 개를 한 번에 집계한다."""
+    out = [Bucket(s, e) for s, e in edges]
+    if not out or not has_table(con, "predictions"):
+        return out
+    for ts, row in _recent(con, min(b.start for b in out), limit):
         for b in out:
             if b.start <= ts < b.end:
                 flag = as_bool(row["is_anomaly"])
                 if flag is None:
                     b.unknown += 1
                 else:
-                    ver = "?" if row["model_version"] is None else str(row["model_version"])
-                    b.add(row["block_id"], row["anomaly_prob"], flag, ver, row["day"])
+                    b.add(row["block_id"], row["anomaly_prob"], flag, _version(row), row["day"])
+    return out
+
+
+def window_rows(con: sqlite3.Connection, start: datetime, end: datetime,
+                limit: int = 300_000) -> list[tuple[datetime, str, bool, str]]:
+    """판정 창 [start, end) 의 판정을 시각 순서대로 (시각, 블록, 이상 여부, 버전).
+    이상 여부를 알 수 없는 줄은 집계(Bucket)와 똑같이 뺀다. 시각이 같으면 들어온 순서."""
+    if not has_table(con, "predictions"):
+        return []
+    out = []
+    for ts, row in _recent(con, start, limit):
+        flag = as_bool(row["is_anomaly"])
+        if ts < end and flag is not None:
+            out.append((ts, str(row["block_id"]), flag, _version(row)))
+    out.reverse()                       # 최근 것부터 읽었으므로 들어온 순서로
+    out.sort(key=lambda r: r[0])        # 안정 정렬: 시각이 같으면 들어온 순서 유지
     return out
 
 

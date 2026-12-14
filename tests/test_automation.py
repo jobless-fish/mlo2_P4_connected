@@ -5,6 +5,9 @@ WBS 완료 기준과 맞춘 시험
 - 3.3 5일차 송신 중 알림 도착                          → MonitorTests.test_day5_rate_sends_one_alert
 - 3.4 API 를 멈추면 실패 알림 1건                      → MonitorTests.test_api_down_one_failure_alert
 - 3.5 나쁜 모델 투입 후 2주기 안에 롤백, 이전 버전으로 판정 → MonitorTests.test_bad_model_rolls_back_in_two_cycles
+- 평가 2-4 알림의 판정 창·첫 이상·조건 충족·발송 시각 기록 → MonitorTests.test_alert_records_window_timing,
+  CheckTests.test_window_timing_*, MonitorTests.test_latency_report_csv
+- 평가 3-1 건너뛴(반복 억제) 알림도 기록                → DemoMonitorTests.test_demo_cooldown_suppressed_alert_recorded
 - 기획서 7-6 변형 배치 → 드리프트 감지 → 재학습 → 승격/거부 알림 → DriftTests
 - 팀 공통 명세서 8-1 DB 연결 · 12장 DB 경로 변수 · 15장 CLI JSON → test_connect_pragmas, test_db_path_order,
   test_send_test_reaches_both
@@ -19,8 +22,10 @@ import json
 import os
 import sys
 import unittest
+import csv
 from datetime import timedelta
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "dags"))
@@ -149,6 +154,19 @@ class OpsDbTests(Base):
         self.assertEqual(len(cur.examples(3)), 3)
         self.assertEqual(cur.days, {"5"})
 
+    def test_window_rows_in_order_without_unknown(self):
+        self.w.add_predictions(T0 - FIVE, 10, 0, "3")                      # 창 앞
+        self.w.add_predictions(T0, 20, 2, "3", ts_format="naive")          # 창 안 (② 시각 형식)
+        self.w.add_predictions(T0 + FIVE, 5, 5, "3")                       # 창 뒤
+        with opsdb.opened(self.w.db) as con:
+            con.execute("INSERT INTO predictions VALUES ('2026-12-17 05:01:00','blk_x',5,0.5,'maybe','3')")
+            con.commit()
+            rows = opsdb.window_rows(con, T0, T0 + FIVE)
+        self.assertEqual(len(rows), 20)                                    # 이상 여부를 모르는 줄은 뺀다
+        self.assertEqual(rows[0], (T0, "blk_3_0", True, "3"))
+        self.assertEqual([r[0] for r in rows], sorted(r[0] for r in rows))
+        self.assertEqual(sum(r[2] for r in rows), 2)
+
     def test_no_tables_yet(self):
         self.w.db.unlink()
         with opsdb.opened(self.w.db) as con:
@@ -169,6 +187,33 @@ class CheckTests(Base):
         self.assertFalse(checks.decide_alert(self.bucket(2000, 79)))   # 1일차 3.97%
         self.assertFalse(checks.decide_alert(self.bucket(18, 9)))      # 50% 지만 이상 9건
         self.assertFalse(checks.decide_alert(self.bucket(0, 0)))
+
+    def rows(self, flags, step=timedelta(seconds=1)):
+        return [(T0 + step * i, f"blk_{i}", flag, "3") for i, flag in enumerate(flags)]
+
+    def test_window_timing_first_anomaly_and_rule_met(self):
+        flags = [False] * 3 + [True] + [False] * 16 + [True] * 9   # 4번째 줄이 첫 이상, 29번째 줄에 10건째(34%)
+        self.assertEqual(checks.window_timing(self.rows(flags)), {
+            "first_anomaly_ts": opsdb.iso(T0 + timedelta(seconds=3)), "first_anomaly_block": "blk_3",
+            "rule_met_ts": opsdb.iso(T0 + timedelta(seconds=28))})
+
+    def test_window_timing_waits_for_rate(self):
+        # 30건마다 이상 1건(3.3%): 10건째(271번째 줄)는 4% 미만 → 바로 다음 이상에서 4.04% 로 충족
+        flags = [i % 30 == 0 for i in range(271)] + [True, True]
+        t = checks.window_timing(self.rows(flags))
+        self.assertEqual(t["first_anomaly_ts"], opsdb.iso(T0))
+        self.assertEqual(t["rule_met_ts"], opsdb.iso(T0 + timedelta(seconds=271)))
+        self.assertIsNone(checks.window_timing(self.rows([i % 30 == 0 for i in range(600)]))["rule_met_ts"])
+        self.assertEqual(set(checks.window_timing([]).values()), {None})
+
+    def test_latency_seconds(self):
+        t = {"window_end": opsdb.iso(T0 + FIVE), "first_anomaly_ts": opsdb.iso(T0 + timedelta(seconds=3)),
+             "rule_met_ts": opsdb.iso(T0 + timedelta(seconds=28)),
+             "decided_at": opsdb.iso(T0 + FIVE + timedelta(seconds=2)),
+             "sent_at": opsdb.iso(T0 + FIVE + timedelta(seconds=3))}
+        self.assertEqual(checks.latency(t), {"first_to_sent": 300.0, "rule_to_sent": 275.0,
+                                             "end_to_sent": 3.0, "decided_to_sent": 1.0})
+        self.assertEqual(set(checks.latency({**t, "sent_at": None}).values()), {None})   # 건너뛴 알림
 
     def test_alert_message_format(self):
         msg = checks.alert_message(self.bucket(2000, 112), "3")
@@ -235,6 +280,7 @@ class NotifyTests(Base):
         c = notify.notify("anomaly", "[이상] 다른 구간", tag="구간 B")
         self.assertEqual((a["skipped"], b["skipped"], c["skipped"]), ("", "같은 실행", ""))
         self.assertEqual(len(self.w.alerts("anomaly")), 2)
+        self.assertEqual([a["ts"], c["ts"]], [r["ts"] for r in self.w.alerts("anomaly")])   # 돌려준 ts = alerts.ts
         self.assertTrue(self.w.alerts("anomaly")[0]["message"].endswith("· 구간 A"))
 
     def test_cooldown(self):
@@ -291,6 +337,67 @@ class MonitorTests(Base):
         out = jobs.monitor_once(now=T0 + FIVE)
         self.assertIsNone(out["alert"])
         self.assertEqual(self.w.alerts(), [])
+        self.assertEqual(self.w.timings(), [])     # 알림을 정하지 않은 창은 기록하지 않는다
+
+    def test_alert_records_window_timing(self):
+        self.w.add_predictions(T0, 2000, 106, "3", ts_format="naive")   # 5일차 5.3%, ② 시각 형식
+        out = jobs.monitor_once(now=T0 + FIVE + timedelta(seconds=3))
+        alert = self.w.alerts("anomaly")[0]
+        rows = self.w.timings()
+        self.assertEqual(len(rows), 1)
+        t = rows[0]
+        self.assertEqual((t["kind"], t["window_start"], t["window_end"], t["total"], t["anomalies"]),
+                         ("anomaly", opsdb.iso(T0), opsdb.iso(T0 + FIVE), 2000, 106))
+        # 첫 이상은 창 첫 줄, 10건째(1.35초 → 초 단위 1초)에 조건 충족
+        self.assertEqual((t["first_anomaly_ts"], t["first_anomaly_block"], t["rule_met_ts"]),
+                         (opsdb.iso(T0), "blk_3_0", opsdb.iso(T0 + timedelta(seconds=1))))
+        self.assertEqual((t["sent_at"], t["sent_to"], t["skipped"], t["model_version"]),
+                         (alert["ts"], alert["sent_to"], "", "3"))
+        self.assertLessEqual(opsdb.parse_ts(t["decided_at"]), opsdb.parse_ts(t["sent_at"]))
+        self.assertIn("구간 12-17 14:00~14:05 KST", alert["message"])      # 알림 문구의 창과 같은 창
+        timing = out["alert"]["timing"]
+        self.assertEqual(timing["first_anomaly_block"], "blk_3_0")
+        self.assertIsNotNone(timing["decided_to_sent"])
+        jobs.monitor_once(now=T0 + FIVE + timedelta(seconds=40))   # 같은 구간을 다시 돌리면
+        self.assertEqual(len(self.w.alerts("anomaly")), 1)          # 알림은 1번, 건너뛴 기록이 남는다
+        self.assertEqual([(r["skipped"], r["sent_at"]) for r in self.w.timings()],
+                         [("", alert["ts"]), ("같은 실행", None)])
+        with opsdb.opened(self.w.db) as con:                        # alerts 표의 열은 계약(ops_db) 그대로
+            self.assertEqual([r[1] for r in con.execute("PRAGMA table_info(alerts)")],
+                             ["ts", "kind", "message", "sent_to"])
+
+    def test_timing_failure_does_not_block_alert(self):
+        self.w.add_predictions(T0, 2000, 106, "3")
+        boom = mock.Mock(side_effect=opsdb.sqlite3.OperationalError("database is locked"))
+        with mock.patch.object(jobs, "log_alert_timing", boom), self.assertLogs("hdfs.jobs", "WARNING") as logs:
+            out = jobs.monitor_once(now=T0 + FIVE + timedelta(seconds=3))
+        self.assertTrue(out["alert"]["sent_to"].startswith("slack#alerts"))   # 알림은 그대로 간다
+        self.assertNotIn("timing", out["alert"])
+        self.assertEqual(len(self.w.alerts("anomaly")), 1)
+        self.assertIn("alert_timing", logs.output[0])
+
+    def test_latency_report_csv(self):
+        with opsdb.opened(self.w.db) as con:
+            opsdb.log_alert_timing(con, {
+                "kind": "anomaly", "window_start": opsdb.iso(T0), "window_end": opsdb.iso(T0 + FIVE),
+                "total": 2000, "anomalies": 106, "first_anomaly_ts": opsdb.iso(T0 + timedelta(seconds=3)),
+                "first_anomaly_block": "blk_1", "rule_met_ts": opsdb.iso(T0 + timedelta(seconds=28)),
+                "decided_at": opsdb.iso(T0 + FIVE + timedelta(seconds=2)),
+                "sent_at": opsdb.iso(T0 + FIVE + timedelta(seconds=3)), "sent_to": "slack#alerts,email",
+                "model_version": "3"})
+        path = self.w.dir / "evidence" / "alert_latency.csv"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            jobs.main(["latency", "--csv", str(path)])
+        out = json.loads(buf.getvalue())
+        self.assertEqual(len(out), 1)
+        self.assertEqual((out[0]["window_kst"], out[0]["first_to_sent"], out[0]["rule_to_sent"], out[0]["end_to_sent"]),
+                         ("구간 12-17 14:00~14:05 KST", 300.0, 275.0, 3.0))
+        with path.open(encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(list(rows[0]), list(jobs.LATENCY_COLUMNS))
+        self.assertEqual((rows[0]["first_anomaly_block"], rows[0]["skipped"], rows[0]["decided_to_sent"]),
+                         ("blk_1", "", "1.0"))
 
     def test_bad_model_rolls_back_in_two_cycles(self):
         jobs.bad_model()                              # 시연 6단계: v4 강제 투입 + /reload
@@ -349,6 +456,20 @@ class DemoMonitorTests(Base):
             notify.on_failure({"task_instance": ti, "exception": api.ApiError("down")})
         self.assertEqual(len(self.w.alerts("pipeline")), 1)
         self.assertTrue(self.w.slack.texts("pipeline")[0].startswith("(시연) [실패]"))
+
+    def test_demo_cooldown_suppressed_alert_recorded(self):
+        half = timedelta(seconds=30)                                   # 시연 감시 주기
+        self.w.add_predictions(T0, 600, 60, "3", span=half)            # 10% · 60건
+        jobs.monitor_once(now=T0 + half + timedelta(seconds=1))
+        self.w.add_predictions(T0 + half, 600, 60, "3", span=half)     # 다음 창도 10%
+        second = jobs.monitor_once(now=T0 + 2 * half + timedelta(seconds=1))
+        self.assertEqual(second["alert"]["skipped"], "쿨다운")          # 3분 쿨다운 → 보내지 않음
+        self.assertEqual(len(self.w.alerts("anomaly")), 1)
+        rows = self.w.timings()
+        self.assertEqual([(r["window_start"], r["skipped"]) for r in rows],
+                         [(opsdb.iso(T0), ""), (opsdb.iso(T0 + half), "쿨다운")])
+        self.assertIsNone(rows[1]["sent_at"])
+        self.assertIsNone(second["alert"]["timing"]["first_to_sent"])
 
 
 class TrainTests(Base):
