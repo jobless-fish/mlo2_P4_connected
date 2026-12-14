@@ -71,7 +71,7 @@ TAG_TRAIN_UNTIL_DAY = "train_until_day" # 재학습에 넣은 마지막 운영 �
 METRICS = ("precision", "recall", "f1", "pr_auc", "alerts_per_1k")   # MLflow metrics 이름 (접두사 없음)
 EXTRA_METRICS = ("mcc",)            # 추가 기록 (불균형에 강한 한 숫자, -1~1). 게이트·대시보드 등록 파일 열은 그대로
 
-DEFAULT_THRESHOLD = 0.5
+DEFAULT_THRESHOLD = 0.4             # 12/14 0.5 → 0.4 (16장 #17, 검증 구간 비용 최소). 새 버전 태그 threshold 로 ② 에 전달
 DEFAULT_MODEL_TYPE = "random_forest"
 MODEL_TYPES = ("logreg", "random_forest", "xgboost", "isolation_forest")
 # ② API·Airflow 이미지가 불러올 수 있는 모델만 champion 이 될 수 있다.

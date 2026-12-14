@@ -78,7 +78,7 @@ def evaluate_day(y: np.ndarray, proba: np.ndarray, t: float) -> dict:
             "alerts": alerts, "false_alerts": false_alerts, "delays": delays}
 
 
-def run(thresholds=THRESHOLDS, out_dir=C.REPORT_DIR / "ops_eval") -> dict:
+def run(thresholds=THRESHOLDS, out_dir=C.REPORT_DIR / "ops_eval", case_threshold=C.DEFAULT_THRESHOLD) -> dict:
     tr, _ = time_split(load_split(C.TRAIN_FILE))
     model, _ = build_model("random_forest")
     model.fit(*to_xy(tr))
@@ -120,7 +120,7 @@ def run(thresholds=THRESHOLDS, out_dir=C.REPORT_DIR / "ops_eval") -> dict:
     truth_alerts = [sum(window_alert(labels[d][s:s + WINDOW]) for s in range(0, len(labels[d]), WINDOW))
                     for d in days]
 
-    cases, case_summary = error_cases(days, probs, labels, C.DEFAULT_THRESHOLD)
+    cases, case_summary = error_cases(days, probs, labels, case_threshold)
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -213,9 +213,10 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--thresholds", nargs="+", type=float, default=list(THRESHOLDS))
     p.add_argument("--window", type=int, default=WINDOW, help="판정 창 블록 수 (③ 실제 창과 맞출 때)")
+    p.add_argument("--case-threshold", type=float, default=C.DEFAULT_THRESHOLD, help="오탐·미탐 사례를 볼 기준값")
     a = p.parse_args(argv)
     globals()["WINDOW"] = a.window
-    res = run(tuple(a.thresholds))
+    res = run(tuple(a.thresholds), case_threshold=a.case_threshold)
     with pd.option_context("display.width", 250, "display.max_columns", 30):
         print(res["table"].to_string(index=False))
     print(json.dumps(res["summary"], ensure_ascii=False, indent=1, default=str))
