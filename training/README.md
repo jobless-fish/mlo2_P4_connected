@@ -27,6 +27,8 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 | `training/train.py` | `run(model_type) -> str` (계약), `train_and_register() -> dict` (자세한 결과) |
 | `training/registry.py` | `gate`, `promote`, `reject`, `rollback`, `make_bad_model`, `load_champion` (계약) + `gate_detail`, `status` |
 | `training/export.py` | 대시보드 등록용 CSV |
+| `training/ops_eval.py` | 운영 기준 검증: 기준값별 검출률·알림 수·지연·비용, 오탐·미탐 사례 |
+| `training/dataset.py` | 재학습 데이터 범위 (`until_day`), 데이터 지문 |
 | `training/compare.py` | 모델 4종 비교 (등록 없음) → `reports/part1/model_comparison.csv|png` |
 | `training/models.py` | IsolationForest 를 0~1 점수로 바꾸는 래퍼 (비교 전용) |
 | `training/requirements-extra.txt` | xgboost (비교 실험 때만 설치, 팀 이미지에는 없음) |
@@ -144,6 +146,25 @@ curl.exe http://localhost:8000/model
 
 정답 섞은 모델은 2·3·4·5·10일차에 ③ 롤백 기준(15%, 2주기 연속)을 넘지 못합니다. 기본값은 어느 날로 시연해도 넘습니다.
 예전 방식은 `bad-model --mode shuffled` 로 남아 있습니다.
+
+## 요구사항 용어 대응 (Staging·Production ↔ 별칭)
+
+MLflow 2.9 부터 Registry 의 단계(stage)는 권장되지 않고 **별칭(alias)** 을 씁니다. 과제 요구사항의 단계와 우리 별칭은 이렇게 대응합니다.
+
+| 과제 요구사항 (MLflow stage) | 우리 별칭 | 언제 붙나 | 누가 읽나 |
+| --- | --- | --- | --- |
+| **Staging** (검증 대기 후보) | `challenger` | `run()` 으로 학습·등록 직후 | `gate()` 가 champion 과 비교 |
+| **Production** (운영 모델) | `champion` | `gate()` 통과 → `promote()` (또는 시연용 강제 승격) | ② API `/reload`, ④ `load_champion()` |
+| Archived (이전 운영, 롤백 대상) | `previous` | 새 champion 이 올라올 때 기존 champion | `rollback()` |
+| Archived (보관) | 태그 `status=archived` / `rejected` / `rolled_back` | previous 가 밀려나거나 게이트 탈락·롤백될 때 | ⑤ 대시보드, `training.export` |
+
+승격 흐름: `run()` → challenger(Staging) → `gate()` → 통과면 `promote()` → champion(Production), 기존 champion → previous / 탈락이면 `reject()` → champion 그대로.
+
+## 운영 기준 검증 (평가 1-1 · 1-4 · 1-5)
+
+`python -m training.ops_eval` → 기준값별 장애 블록 검출률·하루 알림 수·판정 지연·운영 비용, 오탐·미탐 사례.
+결과와 해석: [docs/evidence/part1_ops_eval.md](../docs/evidence/part1_ops_eval.md). 요약: 기준값 0.4 가 검증 구간·운영 10일치 모두에서
+미탐을 크게 줄이고(운영 하루 21.8 → 3.7블록) 오탐은 그대로(하루 0.4블록) → 16장 #17 합의 필요. 일일 알림 예산 24시간 12건 제안(16장 #18).
 
 ## 모델 선택 근거 (검증 구간, threshold 0.5, 12/11 `training.compare`)
 
