@@ -21,12 +21,13 @@ FAKE_TRAIN = '''
 import json, os
 from pathlib import Path
 
-def run(model_type="random_forest"):
+def run(model_type="random_forest", until_day="-"):
+    """training_funcs v2: until_day 를 안 주면 "-" 로 기록 (v1 처럼 부른 것)."""
     p = Path(os.environ["FAKE_STATE"]); d = json.loads(p.read_text())
     if d.get("train_fails"):
         raise RuntimeError("가짜 학습 실패")
     ver = str(d["next"]); d["next"] += 1
-    d["challenger"] = ver; d.setdefault("log", []).append(["train", ver, model_type])
+    d["challenger"] = ver; d.setdefault("log", []).append(["train", ver, model_type, until_day])
     p.write_text(json.dumps(d)); return ver
 '''
 

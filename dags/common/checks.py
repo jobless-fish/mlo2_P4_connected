@@ -121,6 +121,28 @@ def rollback_message(recent: list[Bucket], bad: str | None, back: str | None, s:
 
 # ── train_dag ──────────────────────────────────────────────────
 
+def until_day(day, activity: list[tuple[str, datetime | None]], now: datetime, quiet: timedelta) -> int | None:
+    """재학습에 넣을 마지막 일차 (명세서 16장 #16, training_funcs v2 의 run(..., until_day)).
+
+    ① 은 송신이 끝난 일차를 모르므로 ③ 이 정한다 (아직 안 보낸 일차가 학습에 섞이면 미래 데이터 누수).
+    - day 가 숫자(5, "05")면 그 일차 — drift_dag 가 검사한 일차를 그대로 넘긴다.
+    - 비었거나 숫자가 아니면("drift" 변형 배치) 송신이 끝난(마지막 판정 뒤 quiet 만큼 조용한) 숫자 일차 중
+      가장 최근에 끝난 것. 변형 배치를 보내기 직전 일차가 된다.
+    - 그런 일차가 없으면 None → train.csv 만 (v1 과 같음).
+    """
+    text = "" if day is None else str(day).strip()
+    if text.isdigit():
+        return int(text)
+    done = [(ts, int(d)) for d, ts in activity
+            if str(d).strip().isdigit() and ts is not None and now - ts >= quiet]
+    return max(done)[1] if done else None
+
+
+def until_text(until: int | None) -> str:
+    """로그·결과용: train.csv + day_01~05 / train.csv 만."""
+    return "train.csv 만" if until is None else f"train.csv + day_01~{until:02d}"
+
+
 def gate_choice(result) -> str:
     """① gate() 결과를 "promote" / "reject" 로. (값, 사유) 묶음이 와도 받는다."""
     if isinstance(result, (tuple, list)) and result:
