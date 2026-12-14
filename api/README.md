@@ -102,6 +102,26 @@ $env:MLFLOW_TRACKING_URI="http://127.0.0.1:5000"
 - 지금 대시보드는 파일 등록 방식이라 `streamer/export_csv.py`로 만든 CSV를 등록하면 된다. 열 이름이 예시와 같다.
 - `.gitignore`에 `db/`, `mlruns/`, `mlartifacts/`, `mlflow.db`, `reports/part2/` 추가를 제안한다.
 
+## 미지 템플릿 · 깨진 입력 처리 (predict_api v2, 평가서 2-5 · 3-2)
+
+| 입력 | 예 | 응답 | 기록 |
+|---|---|---|---|
+| 정상 | counts 키가 모두 E1~E29 | **200** `status="ok"` 판정 | predictions |
+| 미지 템플릿 | `"E30": 2` — E+숫자 형식인데 학습 목록에 없음 | **202** `status="held"` 판정 보류 (`unknown_templates`, 참고값 `anomaly_prob_known`) | quarantine `unknown_template` |
+| 깨진 입력 | 음수 · 정수 아님 · `foo`/`label` 같은 다른 키 · block_id 없음 | **422** 거절 | quarantine `invalid_input` |
+
+- 보류·거절은 predictions 에 넣지 않아 **③ 경보율·알림에 섞이지 않는다**. ④ 는 quarantine 으로 미지 템플릿 비율을, ⑤ 는 건수를 화면에 쓴다
+- 미지 템플릿 값이 0 이면 없는 것으로 보고 판정한다. `/predict/batch` 는 `save=true` 일 때만 quarantine 에 기록
+- 송신기는 202·422 를 재시도하지 않고 **판정 · 보류 · 거절 · 실패**를 따로 센다 (실패만 API 장애)
+
+시연 (저장소 루트, data/day_XX.csv 가 있는 상태)
+```
+python dev/make_unknown_samples.py --day 3 --rows 600 --unknown 0.10 --broken 0.03
+python streamer/send.py --file data/day_unknown.csv --rate 20
+```
+12/14 확인 (3일차 앞 600건, 시연용 RF 모델): 판정 522 · 보류(미지 템플릿) 60 · 거절(깨진 입력) 18 · 실패 0
+→ quarantine `unknown_template` 60행 · `invalid_input` 18행, predictions 522행 (합 600)
+
 ## Day 4 실측 (`streamer/measure.py`)
 
 ```
