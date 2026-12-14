@@ -396,6 +396,17 @@ class World:
         con.close()
         return rows
 
+    def timings(self) -> list[sqlite3.Row]:
+        """③ alert_timing 표 (없으면 빈 목록)."""
+        con = sqlite3.connect(self.db)
+        con.row_factory = sqlite3.Row
+        try:
+            return con.execute("SELECT * FROM alert_timing ORDER BY rowid").fetchall()
+        except sqlite3.OperationalError:
+            return []
+        finally:
+            con.close()
+
     def write_day_file(self, day: str, rows: int = 1):
         from common.checks import day_file  # noqa: import 경로는 시험 파일이 맞춘다
         body = "".join(f"b{day}_{i},{i},0,0\n" for i in range(rows))

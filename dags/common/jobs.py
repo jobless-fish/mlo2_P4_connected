@@ -14,9 +14,11 @@ Airflow 가 Day 1~2 에 안 뜨면 같은 일을 순수 Python 으로 돌린다 
     python dags/common/jobs.py bad-model     # 시연 6단계: 나쁜 모델 강제 투입 + /reload
     python dags/common/jobs.py cleanup       # 24시간 운영: 오래된 판정·정답·Airflow 로그 정리
     python dags/common/jobs.py export        # 24시간 운영: 운영 요약을 Cloudflare D1 에 올리기
+    python dags/common/jobs.py latency [--csv docs/evidence/2-4/alert_latency.csv]   # 알림 판정 창·발송 시각과 지연(초)
 """
 from __future__ import annotations
 
+import csv
 import importlib
 import logging
 import os
@@ -33,8 +35,9 @@ if __package__ in (None, ""):  # 파일을 직접 실행할 때
 from common import api, checks  # noqa: E402
 from common import settings as cfg  # noqa: E402
 from common.notify import notify  # noqa: E402
-from common.opsdb import (Bucket, buckets, day_activity, drift_checked_at, drift_row, iso,  # noqa: E402
-                          latest_version, opened, parse_ts, prune_before, rows_after, utcnow)
+from common.opsdb import (ALERT_TIMING, Bucket, alert_timings, buckets, day_activity, drift_checked_at,  # noqa: E402
+                          drift_row, iso, latest_version, log_alert_timing, opened, parse_ts, prune_before,
+                          rows_after, utcnow, window_rows)
 
 log = logging.getLogger("hdfs.jobs")
 
@@ -93,11 +96,36 @@ def decide_alert(summary: dict) -> bool:
 
 
 def send_alert(summary: dict) -> dict:
-    """Slack #alerts + 메일. 같은 구간은 한 번만, 시연 모드는 쿨다운 동안 한 번만."""
+    """Slack #alerts + 메일. 같은 구간은 한 번만, 시연 모드는 쿨다운 동안 한 번만.
+    보냈든 건너뛰었든 판정 창·발송 시각을 alert_timing 에 남긴다 (평가 2-4 탐지 지연, 3-1 반복 억제)."""
     b = _load(summary["buckets"][-1])
-    return notify("anomaly", checks.alert_message(b, summary.get("champion")),
-                  tag=checks.kst_range(b.start, b.end),
-                  cooldown=cfg.S.alert_cooldown, cooldown_key="[이상]")
+    version = summary.get("champion") or b.main_version()
+    decided = utcnow()
+    out = notify("anomaly", checks.alert_message(b, version),
+                 tag=checks.kst_range(b.start, b.end),
+                 cooldown=cfg.S.alert_cooldown, cooldown_key="[이상]")
+    timing = record_timing(b, version, decided, out)
+    if timing is not None:
+        out["timing"] = timing
+    return out
+
+
+def record_timing(b: Bucket, version: str | None, decided: datetime, out: dict, kind: str = "anomaly") -> dict | None:
+    """알림 한 건의 판정 창 시각을 alert_timing 에 한 줄 남기고 그 줄(+지연 초)을 돌려준다.
+    알림은 이미 보냈으므로 기록에 실패해도 경고만 남기고 None (알림·태스크를 실패시키지 않는다)."""
+    try:
+        with opened(cfg.S.ops_db) as con:
+            row = {"kind": kind, "window_start": iso(b.start), "window_end": iso(b.end),
+                   "total": b.total, "anomalies": b.anomalies,      # 알림 문구의 숫자와 같게
+                   **checks.window_timing(window_rows(con, b.start, b.end)),
+                   "decided_at": iso(decided), "sent_at": None if out.get("skipped") else out.get("ts"),
+                   "sent_to": out.get("sent_to", ""), "skipped": out.get("skipped", ""),
+                   "model_version": None if version in (None, "") else str(version)}
+            log_alert_timing(con, row)
+    except Exception as error:
+        log.warning("알림 시각 기록(alert_timing)에 실패했습니다 (알림은 그대로): %s: %s", type(error).__name__, error)
+        return None
+    return {**row, **checks.latency(row)}
 
 
 def check_spike(summary: dict) -> bool:
@@ -261,7 +289,7 @@ def drift_once(conf: dict | None = None, now: datetime | None = None) -> dict | 
 # ── cleanup_dag · export_dag (24시간 운영) ──────────────────────
 
 def prune_ops_db(now: datetime | None = None) -> dict:
-    """predictions·labels 를 KEEP_DAYS 일만 남긴다. alerts·drift 는 작아서 그대로 둔다."""
+    """predictions·labels 를 KEEP_DAYS 일만 남긴다. alerts·alert_timing·drift 는 작아서 그대로 둔다."""
     s = cfg.S
     if s.keep_days <= 0:
         return {"skipped": "KEEP_DAYS=0 (지우지 않음)"}
@@ -316,6 +344,30 @@ def export_d1(now: datetime | None = None) -> dict:
     from common import d1
 
     return d1.export(now=now)
+
+
+# ── 증빙: 알림 탐지 지연 (평가 2-4) ─────────────────────────────
+
+LATENCY_COLUMNS = ("window_kst", *ALERT_TIMING, *(name for name, _ in checks.LATENCY))
+
+
+def latency_report(limit: int = 500, csv_path: str | Path | None = None) -> list[dict]:
+    """alert_timing 최근 limit 줄 + 지연(초). csv_path 를 주면 같은 내용을 CSV 로 쓴다 (docs/evidence 용)."""
+    with opened(cfg.S.ops_db) as con:
+        rows = alert_timings(con, limit)
+    out = []
+    for r in rows:
+        start, end = parse_ts(r["window_start"]), parse_ts(r["window_end"])
+        label = checks.kst_range(start, end) if start and end else ""
+        out.append({"window_kst": label, **{c: r.get(c) for c in ALERT_TIMING}, **checks.latency(r)})
+    if csv_path:
+        path = Path(csv_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", newline="", encoding="utf-8-sig") as f:   # 엑셀에서 한글이 깨지지 않게 BOM
+            w = csv.DictWriter(f, fieldnames=LATENCY_COLUMNS)
+            w.writeheader()
+            w.writerows(out)
+    return out
 
 
 # ── Airflow 없이 돌리기 ─────────────────────────────────────────
@@ -373,6 +425,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("cleanup", help="24시간 운영: 오래된 판정·정답·Airflow 로그 정리")
     sub.add_parser("export", help="24시간 운영: 운영 요약을 Cloudflare D1 에 올리기")
     sub.add_parser("loop", help="순수 Python 스케줄러 (Airflow 대신)")
+    lat = sub.add_parser("latency", help="알림 판정 창·발송 시각과 지연(초) (평가 2-4 증빙)")
+    lat.add_argument("--limit", type=int, default=500, help="최근 몇 건 (기본 500)")
+    lat.add_argument("--csv", help="같은 내용을 CSV 로 저장할 경로 (예: docs/evidence/2-4/alert_latency.csv)")
     a = p.parse_args(argv)
     if a.cmd == "monitor":
         out = monitor_once()
@@ -386,6 +441,8 @@ def main(argv: list[str] | None = None) -> int:
         out = cleanup()
     elif a.cmd == "export":
         out = export_d1()
+    elif a.cmd == "latency":
+        out = latency_report(a.limit, a.csv)
     else:
         loop()
         return 0

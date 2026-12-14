@@ -71,6 +71,41 @@ MailHog 두 곳에 도착한 것이다. 빠진 곳이 있으면 `"hint"` 대로 
 | model | #pipeline | `[승격] v3 → v4 champion · F1 0.912` / `[거부] v6 · 사유` / `[강제 투입] v7 champion · 시연용 나쁜 모델` |
 | drift | #alerts | `[드리프트] day_drift · 드리프트 열 비율 0.276 ≥ 0.25 → 재학습 시작` |
 
+### 알림 시각 기록과 탐지 지연 (평가 2-4 · 3-1)
+
+`[이상]` 알림을 정할 때마다 `db/ops.db` 의 `alert_timing` 표에 한 줄을 남긴다. 보낸 알림뿐 아니라 같은 실행·쿨다운으로
+**건너뛴 알림도 남는다**(반복 억제 증빙). `alerts` 표와 알림 문구는 그대로이고, `alert_timing` 은 ③ 이 처음 쓸 때 만든다.
+시각은 모두 `alerts.ts` 와 같은 UTC ISO 다.
+
+| 열 | 뜻 |
+|---|---|
+| `window_start`, `window_end` | 판정 창 [시작, 끝). 알림 문구 꼬리표 `구간 … KST` 와 같은 창 |
+| `total`, `anomalies` | 창 안 판정 건수·이상 건수 (알림 문구의 숫자) |
+| `first_anomaly_ts`, `first_anomaly_block` | 창 안 첫 이상 판정 시각(`predictions.ts`)과 그 블록. ② 송신 기록과 블록으로 맞추면 도착 → 판정 지연 |
+| `rule_met_ts` | 창 처음부터 세어 알림 조건(이상 ≥ 10건 · 비율 ≥ 4%)을 처음 채운 판정 시각 |
+| `decided_at` | 알림을 보내기로 정한 시각 (send_alert 시작) |
+| `sent_at`, `sent_to` | 보내기를 마친 시각(= 그 알림의 `alerts.ts`)과 간 곳. 건너뛰었으면 `sent_at` 이 비어 있다 |
+| `skipped` | 건너뛴 이유: 빈 값(보냄) · `같은 실행` · `쿨다운` |
+| `model_version` | 알림 문구의 모델 버전 |
+
+지연(초)은 아래 명령으로 본다. `--csv` 를 주면 같은 내용을 증빙 폴더에 저장한다 (엑셀에서 바로 열린다).
+
+```powershell
+docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project/dags/common/jobs.py latency --csv /opt/project/docs/evidence/2-4/alert_latency.csv
+```
+
+| 지연 열 | 계산 | 뜻 |
+|---|---|---|
+| `first_to_sent` | 발송 − 첫 이상 판정 | ③ 쪽 탐지 지연 전체 |
+| `rule_to_sent` | 발송 − 조건 충족 | 감시 주기를 기다린 시간 + 처리 |
+| `end_to_sent` | 발송 − 창 끝 | 스케줄러가 늦게 돈 시간 + 집계·발송 |
+| `decided_to_sent` | 발송 − 판단 | Slack·메일 보내는 데 걸린 시간 |
+
+읽는 법: ③ 은 감시 주기(평소 5분, 시연 30초)마다 창 하나를 보고, 창 안에 이상이 10건 이상이면서 4% 이상이어야 알린다.
+그래서 `first_to_sent` 는 대부분 "창이 끝날 때까지 기다린 시간"이고, 길어야 주기 + 처리 시간이다. 조건을 일찍 채워도
+창이 끝나야 알리므로 `rule_to_sent` 가 그 대기 시간을 보여 준다. 블록 도착 → 판정(②) 지연은 ② 송신 기록과
+`first_anomaly_block` 으로 이어 붙인다. ② 와 ③ 은 같은 서버의 시계를 쓴다(compose·k3s 한 대).
+
 ## 3. 기준값과 시연 모드 (WBS 3.4)
 
 | 항목 | 평소 | `DEMO_MODE=1` | `.env` 키 |
@@ -119,6 +154,7 @@ MailHog 두 곳에 도착한 것이다. 빠진 곳이 있으면 `"hint"` 대로 
 - **⑤ 통합·대시보드**
   - ⑤ 통합 `compose.yml` 이 `compose.airflow.yml` 의 서비스를 `extends` 로 그대로 가져다 쓴다 (`--profile automation`, PR #8). 저장소는 컨테이너의 `/opt/project` 로 마운트하고 `AIRFLOW__CORE__DAGS_FOLDER=/opt/project/dags`, `PYTHONPATH=/opt/project`.
   - `alerts` 표 열: `ts, kind, message, sent_to` (③ 은 표가 없으면 같은 열로 만든다).
+  - `alert_timing` 표(③ 만 쓰는 덧붙임 표): `[이상]` 알림의 판정 창·첫 이상 판정·조건 충족·발송 시각 (위 2절). ② 는 탐지 지연 측정(평가 2-4)에, ⑤ 는 화면의 탐지 지연 표시(평가 3-5)에 읽기 전용으로 쓴다.
   - 대시보드는 **직접 조회가 기본**이다 (합의 #11 → 허브 결정 #12, dashboard_files 계약 v2): `alerts` 표를 읽기 전용으로 읽고, DAG 상태는 Airflow 2.x REST API `/api/v1/dags/{id}/dagRuns` (basic auth)에서 DAG 다섯 개(monitor·train·drift·export·cleanup)를 읽는다. 그래서 `compose.airflow.yml` 은 `AIRFLOW__API__AUTH_BACKENDS` 에 basic_auth 를 켜 둔다.
   - 재생 상태 `reports/replay/state.json` 의 `label, status, slot_start, slot_end, rows, next_drift_at` 을 ⑤ 가 읽는다. 시각은 시간대가 붙은 ISO(UTC)로 쓴다.
   - 파일 등록은 보조로 남아 있다. 파일로 올릴 때는 `python dags/common/export.py --out reports/automation` → `alerts.csv`·`dag_runs.csv` (대시보드의 '알림 이력'·'DAG 실행 상태' 형식).
