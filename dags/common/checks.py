@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from common import settings as cfg
-from common.opsdb import Bucket
+from common.opsdb import Bucket, iso, parse_ts
 
 SEP = " · "
 
@@ -48,6 +48,48 @@ def alert_message(b: Bucket, version: str | None) -> str:
     return SEP.join(parts)
 
 
+def window_timing(rows, s: cfg.Settings | None = None) -> dict:
+    """판정 창 안의 시각 두 개 (평가 2-4 탐지 지연). rows 는 시각 순서의 (시각, 블록, 이상 여부, 버전).
+
+    first_anomaly_ts  창 안 첫 이상 판정 시각 (그 블록 first_anomaly_block → ② 송신 시각과 맞추면 도착→판정)
+    rule_met_ts       창 처음부터 세어 알림 조건(이상 ≥ 10건 · 비율 ≥ 4%)을 처음 채운 판정 시각.
+                      쉬지 않고 감시했다면 이때 알릴 수 있었다는 뜻이고, 그 뒤 발송까지는 감시 주기를 기다린 시간이다.
+    """
+    s = s or cfg.S
+    n = k = 0
+    first = met = None
+    for ts, block, flag, _ in rows:
+        n += 1
+        if flag:
+            k += 1
+            if first is None:
+                first = (ts, block)
+        if met is None and k >= s.alert_min and k / n >= s.alert_rate:
+            met = ts
+    return {"first_anomaly_ts": iso(first[0]) if first else None, "first_anomaly_block": first[1] if first else None,
+            "rule_met_ts": iso(met) if met else None}
+
+
+LATENCY = (("first_to_sent", "first_anomaly_ts"), ("rule_to_sent", "rule_met_ts"),
+           ("end_to_sent", "window_end"), ("decided_to_sent", "decided_at"))
+
+
+def latency(timing: dict) -> dict:
+    """alert_timing 한 줄 → 발송까지 걸린 초. 보내지 않은(건너뛴) 줄이나 시각이 빈 칸은 None.
+
+    first_to_sent    첫 이상 판정 → 발송 (③ 이 보는 탐지 지연 전체)
+    rule_to_sent     조건 충족 → 발송 (감시 주기를 기다린 시간 + 처리)
+    end_to_sent      창 끝 → 발송 (스케줄러가 늦게 돈 시간 + 집계·발송)
+    decided_to_sent  판단 → 발송 (Slack·메일 보내는 데 걸린 시간)
+    """
+    sent = parse_ts(timing.get("sent_at"))
+    out = {}
+    for name, key in LATENCY:
+        at = parse_ts(timing.get(key))
+        out[name] = None if sent is None or at is None else round((sent - at).total_seconds(), 1)
+    return out
+
+
 def is_spike(b: Bucket, version: str | None, s: cfg.Settings | None = None) -> bool:
     """한 주기의 경보 급증: 그 버전 판정 중 이상 비율 ≥ 15% 그리고 이상 10건 이상.
 
@@ -78,6 +120,28 @@ def rollback_message(recent: list[Bucket], bad: str | None, back: str | None, s:
 
 
 # ── train_dag ──────────────────────────────────────────────────
+
+def until_day(day, activity: list[tuple[str, datetime | None]], now: datetime, quiet: timedelta) -> int | None:
+    """재학습에 넣을 마지막 일차 (명세서 16장 #16, training_funcs v2 의 run(..., until_day)).
+
+    ① 은 송신이 끝난 일차를 모르므로 ③ 이 정한다 (아직 안 보낸 일차가 학습에 섞이면 미래 데이터 누수).
+    - day 가 숫자(5, "05")면 그 일차 — drift_dag 가 검사한 일차를 그대로 넘긴다.
+    - 비었거나 숫자가 아니면("drift" 변형 배치) 송신이 끝난(마지막 판정 뒤 quiet 만큼 조용한) 숫자 일차 중
+      가장 최근에 끝난 것. 변형 배치를 보내기 직전 일차가 된다.
+    - 그런 일차가 없으면 None → train.csv 만 (v1 과 같음).
+    """
+    text = "" if day is None else str(day).strip()
+    if text.isdigit():
+        return int(text)
+    done = [(ts, int(d)) for d, ts in activity
+            if str(d).strip().isdigit() and ts is not None and now - ts >= quiet]
+    return max(done)[1] if done else None
+
+
+def until_text(until: int | None) -> str:
+    """로그·결과용: train.csv + day_01~05 / train.csv 만."""
+    return "train.csv 만" if until is None else f"train.csv + day_01~{until:02d}"
+
 
 def gate_choice(result) -> str:
     """① gate() 결과를 "promote" / "reject" 로. (값, 사유) 묶음이 와도 받는다."""

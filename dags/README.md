@@ -50,7 +50,8 @@ Airflow 가 안 뜨면 (기획서 8-3 대응) 같은 일을 순수 Python 으로
 python dags/common/jobs.py loop          # 감시 주기마다 감시, 드리프트 주기마다 드리프트 검사
 python dags/common/jobs.py monitor       # 감시 한 번
 python dags/common/jobs.py drift --day drift
-python dags/common/jobs.py train
+python dags/common/jobs.py train         # 송신이 끝난 마지막 일차까지 누적 재학습
+python dags/common/jobs.py train --day 5 # train.csv + day_01~05 로 재학습
 ```
 
 ## 2. 알림 시험 (WBS 3.2)
@@ -70,6 +71,41 @@ MailHog 두 곳에 도착한 것이다. 빠진 곳이 있으면 `"hint"` 대로 
 | rollback | #alerts + #pipeline + 메일 | `[롤백] 경보 비율 100.0% 이상 2주기 연속 → champion v4 → v3` |
 | model | #pipeline | `[승격] v3 → v4 champion · F1 0.912` / `[거부] v6 · 사유` / `[강제 투입] v7 champion · 시연용 나쁜 모델` |
 | drift | #alerts | `[드리프트] day_drift · 드리프트 열 비율 0.276 ≥ 0.25 → 재학습 시작` |
+
+### 알림 시각 기록과 탐지 지연 (평가 2-4 · 3-1)
+
+`[이상]` 알림을 정할 때마다 `db/ops.db` 의 `alert_timing` 표에 한 줄을 남긴다. 보낸 알림뿐 아니라 같은 실행·쿨다운으로
+**건너뛴 알림도 남는다**(반복 억제 증빙). `alerts` 표와 알림 문구는 그대로이고, `alert_timing` 은 ③ 이 처음 쓸 때 만든다.
+시각은 모두 `alerts.ts` 와 같은 UTC ISO 다.
+
+| 열 | 뜻 |
+|---|---|
+| `window_start`, `window_end` | 판정 창 [시작, 끝). 알림 문구 꼬리표 `구간 … KST` 와 같은 창 |
+| `total`, `anomalies` | 창 안 판정 건수·이상 건수 (알림 문구의 숫자) |
+| `first_anomaly_ts`, `first_anomaly_block` | 창 안 첫 이상 판정 시각(`predictions.ts`)과 그 블록. ② 송신 기록과 블록으로 맞추면 도착 → 판정 지연 |
+| `rule_met_ts` | 창 처음부터 세어 알림 조건(이상 ≥ 10건 · 비율 ≥ 4%)을 처음 채운 판정 시각 |
+| `decided_at` | 알림을 보내기로 정한 시각 (send_alert 시작) |
+| `sent_at`, `sent_to` | 보내기를 마친 시각(= 그 알림의 `alerts.ts`)과 간 곳. 건너뛰었으면 `sent_at` 이 비어 있다 |
+| `skipped` | 건너뛴 이유: 빈 값(보냄) · `같은 실행` · `쿨다운` |
+| `model_version` | 알림 문구의 모델 버전 |
+
+지연(초)은 아래 명령으로 본다. `--csv` 를 주면 같은 내용을 증빙 폴더에 저장한다 (엑셀에서 바로 열린다).
+
+```powershell
+docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project/dags/common/jobs.py latency --csv /opt/project/docs/evidence/2-4/alert_latency.csv
+```
+
+| 지연 열 | 계산 | 뜻 |
+|---|---|---|
+| `first_to_sent` | 발송 − 첫 이상 판정 | ③ 쪽 탐지 지연 전체 |
+| `rule_to_sent` | 발송 − 조건 충족 | 감시 주기를 기다린 시간 + 처리 |
+| `end_to_sent` | 발송 − 창 끝 | 스케줄러가 늦게 돈 시간 + 집계·발송 |
+| `decided_to_sent` | 발송 − 판단 | Slack·메일 보내는 데 걸린 시간 |
+
+읽는 법: ③ 은 감시 주기(평소 5분, 시연 30초)마다 창 하나를 보고, 창 안에 이상이 10건 이상이면서 4% 이상이어야 알린다.
+그래서 `first_to_sent` 는 대부분 "창이 끝날 때까지 기다린 시간"이고, 길어야 주기 + 처리 시간이다. 조건을 일찍 채워도
+창이 끝나야 알리므로 `rule_to_sent` 가 그 대기 시간을 보여 준다. 블록 도착 → 판정(②) 지연은 ② 송신 기록과
+`first_anomaly_block` 으로 이어 붙인다. ② 와 ③ 은 같은 서버의 시계를 쓴다(compose·k3s 한 대).
 
 ## 3. 기준값과 시연 모드 (WBS 3.4)
 
@@ -97,7 +133,7 @@ MailHog 두 곳에 도착한 것이다. 빠진 곳이 있으면 `"hint"` 대로 
 |---|---|---|
 | 3 준실시간 운영 | `python streamer/send.py --day 5 --rate 20 --limit 2000` | 다음 감시 주기에 Slack #alerts·MailHog 에 `[이상]` 알림 |
 | 4 실패와 재시도 | `docker compose stop api` → 재시작 | Airflow 에서 check_api_health 노란색(재시도) → 빨간색, `[실패]` 알림 1건 → 재시작 뒤 다음 주기 정상 |
-| 5 드리프트와 재학습 | 변형 배치 송신 (`python streamer/send.py --file data/day_drift.csv --rate 20`), 또는 drift_dag 를 conf `{"day": "drift"}` 로 실행 | `[드리프트]` 알림 → train_dag 자동 실행 → `[승격]` 또는 `[거부]` |
+| 5 드리프트와 재학습 | 변형 배치 송신 (`python streamer/send.py --file data/day_drift.csv --rate 20`), 또는 drift_dag 를 conf `{"day": "drift"}` 로 실행 | `[드리프트]` 알림 → train_dag 자동 실행 (로그 `재학습 데이터: train.csv + day_01~NN`) → `[승격]` 또는 `[거부]` |
 | 6 나쁜 모델과 롤백 | `python dags/common/jobs.py bad-model` (① make_bad_model + /reload) 뒤 송신 계속 | 2주기 안에 `[롤백] … champion v7 → v6`, API 가 이전 버전으로 판정 |
 
 ## 5. 다른 파트와 맞출 것 (계약 확인)
@@ -105,7 +141,7 @@ MailHog 두 곳에 도착한 것이다. 빠진 곳이 있으면 `"hint"` 대로 
 ③ 은 아래 모양을 기대한다. 시험(`tests/automation_fakes.py`)의 가짜가 이 모양을 그대로 흉내 낸다.
 
 - **① training**
-  - `train.run(model_type)` 은 새 버전 번호를 돌려준다. `registry.gate(ver)` 는 `"promote"` 또는 `"reject"` 를 돌려주고 사유는 버전 태그 `gate_reason` 에 남긴다 (③ 이 읽어 `[거부]` 알림에 넣는다). `rollback()` 은 되돌린 버전을 돌려준다.
+  - `train.run(model_type, until_day)` 은 새 버전 번호를 돌려준다 (training_funcs v2). `until_day` 는 ③ 이 정한다 — 아래 "재학습 일차". `registry.gate(ver)` 는 `"promote"` 또는 `"reject"` 를 돌려주고 사유는 버전 태그 `gate_reason` 에 남긴다 (③ 이 읽어 `[거부]` 알림에 넣는다). `rollback()` 은 되돌린 버전을 돌려준다.
   - `make_bad_model()` 은 나쁜 버전을 champion 으로 지정하기 **전에 지금 champion 을 previous 로 옮긴다** (이슈 #1 요청 → 팀 공통 명세서 5-6 에 반영). 그래야 롤백하면 원래 champion(v6)으로 돌아간다.
   - 승격 알림의 F1 은 학습 run 지표 `f1` 을 읽는다 (명세서 5-3. ① 이 지금 쓰는 `valid_f1` 은 `f1` 으로 바꾸기로 함).
 - **② API** (part2-api 1차 구현 06e9cc9 과 맞춰 봄)
@@ -119,9 +155,24 @@ MailHog 두 곳에 도착한 것이다. 빠진 곳이 있으면 `"hint"` 대로 
 - **⑤ 통합·대시보드**
   - ⑤ 통합 `compose.yml` 이 `compose.airflow.yml` 의 서비스를 `extends` 로 그대로 가져다 쓴다 (`--profile automation`, PR #8). 저장소는 컨테이너의 `/opt/project` 로 마운트하고 `AIRFLOW__CORE__DAGS_FOLDER=/opt/project/dags`, `PYTHONPATH=/opt/project`.
   - `alerts` 표 열: `ts, kind, message, sent_to` (③ 은 표가 없으면 같은 열로 만든다).
+  - `alert_timing` 표(③ 만 쓰는 덧붙임 표): `[이상]` 알림의 판정 창·첫 이상 판정·조건 충족·발송 시각 (위 2절). ② 는 탐지 지연 측정(평가 2-4)에, ⑤ 는 화면의 탐지 지연 표시(평가 3-5)에 읽기 전용으로 쓴다.
   - 대시보드는 **직접 조회가 기본**이다 (합의 #11 → 허브 결정 #12, dashboard_files 계약 v2): `alerts` 표를 읽기 전용으로 읽고, DAG 상태는 Airflow 2.x REST API `/api/v1/dags/{id}/dagRuns` (basic auth)에서 DAG 다섯 개(monitor·train·drift·export·cleanup)를 읽는다. 그래서 `compose.airflow.yml` 은 `AIRFLOW__API__AUTH_BACKENDS` 에 basic_auth 를 켜 둔다.
   - 재생 상태 `reports/replay/state.json` 의 `label, status, slot_start, slot_end, rows, next_drift_at` 을 ⑤ 가 읽는다. 시각은 시간대가 붙은 ISO(UTC)로 쓴다.
   - 파일 등록은 보조로 남아 있다. 파일로 올릴 때는 `python dags/common/export.py --out reports/automation` → `alerts.csv`·`dag_runs.csv` (대시보드의 '알림 이력'·'DAG 실행 상태' 형식).
+
+### 재학습 일차 (16장 #16 → training_funcs v2)
+
+① 은 송신이 어디까지 끝났는지 모르므로 ③ 이 학습에 넣을 마지막 일차(`until_day`)를 정해 `run(model_type, until_day)` 로 넘긴다.
+아직 보내지 않은 일차가 학습에 섞이면 미래 데이터 누수가 되기 때문이다. ① 은 `train.csv + day_01~NN` 을 이어 학습하고,
+게이트는 같은 범위의 마지막 20% 로 잰다 (버전 태그 `train_until_day`).
+
+| 들어온 일차 (drift_dag 검사 일차 · train_dag conf `day` · `jobs.py train --day`) | 넘기는 until_day |
+|---|---|
+| 숫자 (`5`, `"05"`) | 그 일차 그대로 |
+| `"drift"`(변형 배치) 또는 비었음 | ops.db 에서 송신이 끝난(마지막 판정 뒤 `DRIFT_QUIET_SEC` 만큼 조용한) 숫자 일차 중 가장 최근에 끝난 것 — 변형 배치 직전 일차 |
+| 끝난 숫자 일차가 없음 | 넘기지 않는다 → `run(model_type)` (train.csv 만, v1 과 같음) |
+
+train 태스크 로그에 `재학습 데이터: train.csv + day_01~05 (요청 일차 'drift')` 처럼 남는다.
 
 ### 팀 공통 명세서 v1.0 과 맞춤 (12.10)
 
@@ -196,7 +247,7 @@ python dags/common/replay.py             # 지금 칸 보내기 (k3s CronJob 이
 | 장면 | 언제 | 무엇을 보면 되나 |
 |---|---|---|
 | 준실시간 감시 | 1분마다 | 판정 12건/분은 알림 기준(이상 10건)에 못 미쳐 조용하다. 이상이 많은 일차에서만 알림 (같은 알림은 30분에 한 번) |
-| 드리프트 → 재학습 | 변형 배치 칸이 끝나고 5~15분 뒤 (하루 2번, 모델 버전이 하루 2개씩 는다) | `[드리프트]` → train_dag → `[승격]` 또는 `[거부]`. 같은 일차도 새 판정이 100건 쌓이면 다시 잰다 |
+| 드리프트 → 재학습 | 변형 배치 칸이 끝나고 5~15분 뒤 (하루 2번, 모델 버전이 하루 2개씩 는다) | `[드리프트]` → train_dag(변형 배치 직전에 끝난 일차까지 누적 학습) → `[승격]` 또는 `[거부]`. 같은 일차도 새 판정이 100건 쌓이면 다시 잰다 |
 | 나쁜 모델 → 롤백 | 사람이 `python dags/common/jobs.py bad-model` 할 때 | 다음 1~2분 감시에서 `[롤백] … champion vN → vM` |
 | 정리 | 매일 03:30 (한국) | cleanup_dag: 판정·정답 7일, Airflow 로그·실행 기록 3일 |
 | D1 요약 | 10분마다 (설정했을 때) | export_dag: ops_hourly·ops_alerts·ops_drift·ops_status |

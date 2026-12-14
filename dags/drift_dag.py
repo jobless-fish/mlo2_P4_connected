@@ -9,7 +9,7 @@
 | run_drift | ④ run_drift(day, 파일) → 감지 여부, drift 표에서 드리프트 열 비율을 읽음 |
 | decide | 감지되면 notify_drift, 아니면 끝 |
 | notify_drift | Slack #alerts: "[드리프트] day_drift · 드리프트 열 비율 0.28 ≥ 0.25 → 재학습 시작" |
-| trigger_train | train_dag 실행 (conf reason=drift) |
+| trigger_train | train_dag 실행 (conf reason=drift, day=검사한 일차 → 그 일차까지 누적 재학습) |
 
 일차 → 파일: 5 → data/day_05.csv, drift → data/day_drift.csv.
 송신기가 변형 배치를 보낼 때 day 를 "drift" 로 넣으면 자동으로 잡힌다. 아니면 conf 로 손 실행.

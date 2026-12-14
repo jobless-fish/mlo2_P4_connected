@@ -111,7 +111,8 @@ def in_cooldown(con: sqlite3.Connection, kind: str, key: str, cooldown: timedelt
 def notify(kind: str, message: str, *, tag: str | None = None, cooldown: timedelta | None = None,
            cooldown_key: str | None = None, con: sqlite3.Connection | None = None,
            s: cfg.Settings | None = None) -> dict:
-    """알림을 보내고 alerts 에 기록한다. 중복이면 보내지 않고 skipped 에 이유를 적어 돌려준다."""
+    """알림을 보내고 alerts 에 기록한다. 중복이면 보내지 않고 skipped 에 이유를 적어 돌려준다.
+    ts 는 보냈으면 그 알림의 alerts.ts, 건너뛰었으면 건너뛴 시각."""
     s = s or cfg.S
     if kind not in ROUTES:
         raise ValueError(f"알림 종류는 {', '.join(cfg.ALERT_KINDS)} 중 하나여야 합니다: {kind!r}")
@@ -126,11 +127,11 @@ def notify(kind: str, message: str, *, tag: str | None = None, cooldown: timedel
         ensure_alerts(con)
         if tag and already_sent(con, kind, tag):
             log.info("같은 실행에서 이미 보낸 알림이라 건너뜀: [%s] %s", kind, tag)
-            return {"kind": kind, "message": message, "sent_to": "", "skipped": "같은 실행"}
+            return {"kind": kind, "message": message, "sent_to": "", "skipped": "같은 실행", "ts": iso(utcnow())}
         key = cooldown_key or message.split(SEP, 1)[0]
         if cooldown is not None and in_cooldown(con, kind, key, cooldown):
             log.info("쿨다운 중이라 건너뜀: [%s] %s", kind, key)
-            return {"kind": kind, "message": message, "sent_to": "", "skipped": "쿨다운"}
+            return {"kind": kind, "message": message, "sent_to": "", "skipped": "쿨다운", "ts": iso(utcnow())}
         text = f"(시연) {message}" if s.demo else message
         sent = []
         for route in ROUTES[kind]:
@@ -140,9 +141,10 @@ def notify(kind: str, message: str, *, tag: str | None = None, cooldown: timedel
             elif send_slack(text, route, s):
                 sent.append(f"slack#{route}")
         sent_to = ",".join(sent) or "-"
-        log_alert(con, kind, message, sent_to)
+        at = utcnow()   # 보내기를 마친 시각 = alerts.ts
+        log_alert(con, kind, message, sent_to, at)
         log.info("알림 [%s] %s → %s", kind, message, sent_to)
-        return {"kind": kind, "message": message, "sent_to": sent_to, "skipped": ""}
+        return {"kind": kind, "message": message, "sent_to": sent_to, "skipped": "", "ts": iso(at)}
     finally:
         if own:
             con.close()

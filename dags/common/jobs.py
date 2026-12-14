@@ -1,7 +1,7 @@
 """DAG 태스크가 부르는 일 (기획서 5-3 ~ 5-5). DAG 파일과 떼어 두어 Airflow 없이도 돌고 시험할 수 있다.
 
 ①·④ 코드는 계약대로 부른다 (저장소 루트를 import 경로에 넣는다).
-    training.train.run(model_type)     → 새 버전 번호 (challenger)
+    training.train.run(model_type, until_day) → 새 버전 번호 (challenger). until_day 는 ③ 이 정한다 (16장 #16)
     training.registry.gate(ver)        → "promote" | "reject"
     training.registry.promote(ver) / reject(ver) / rollback() → 되돌린 버전 / make_bad_model() → 버전
     monitoring.drift.run_drift(day, current_path) → 감지되면 True (리포트 저장·drift 표 기록은 ④)
@@ -10,13 +10,15 @@ Airflow 가 Day 1~2 에 안 뜨면 같은 일을 순수 Python 으로 돌린다 
     python dags/common/jobs.py loop          # monitor 주기마다 감시, drift 주기마다 드리프트 검사
     python dags/common/jobs.py monitor       # 감시 한 번
     python dags/common/jobs.py drift [--day drift]
-    python dags/common/jobs.py train [--model-type random_forest]
+    python dags/common/jobs.py train [--model-type random_forest] [--day 5]   # --day 없으면 송신이 끝난 마지막 일차까지
     python dags/common/jobs.py bad-model     # 시연 6단계: 나쁜 모델 강제 투입 + /reload
     python dags/common/jobs.py cleanup       # 24시간 운영: 오래된 판정·정답·Airflow 로그 정리
     python dags/common/jobs.py export        # 24시간 운영: 운영 요약을 Cloudflare D1 에 올리기
+    python dags/common/jobs.py latency [--csv docs/evidence/2-4/alert_latency.csv]   # 알림 판정 창·발송 시각과 지연(초)
 """
 from __future__ import annotations
 
+import csv
 import importlib
 import logging
 import os
@@ -33,8 +35,9 @@ if __package__ in (None, ""):  # 파일을 직접 실행할 때
 from common import api, checks  # noqa: E402
 from common import settings as cfg  # noqa: E402
 from common.notify import notify  # noqa: E402
-from common.opsdb import (Bucket, buckets, day_activity, drift_checked_at, drift_row, iso,  # noqa: E402
-                          latest_version, opened, parse_ts, prune_before, rows_after, utcnow)
+from common.opsdb import (ALERT_TIMING, Bucket, alert_timings, buckets, day_activity, drift_checked_at,  # noqa: E402
+                          drift_row, iso, latest_version, log_alert_timing, opened, parse_ts, prune_before,
+                          rows_after, utcnow, window_rows)
 
 log = logging.getLogger("hdfs.jobs")
 
@@ -93,11 +96,36 @@ def decide_alert(summary: dict) -> bool:
 
 
 def send_alert(summary: dict) -> dict:
-    """Slack #alerts + 메일. 같은 구간은 한 번만, 시연 모드는 쿨다운 동안 한 번만."""
+    """Slack #alerts + 메일. 같은 구간은 한 번만, 시연 모드는 쿨다운 동안 한 번만.
+    보냈든 건너뛰었든 판정 창·발송 시각을 alert_timing 에 남긴다 (평가 2-4 탐지 지연, 3-1 반복 억제)."""
     b = _load(summary["buckets"][-1])
-    return notify("anomaly", checks.alert_message(b, summary.get("champion")),
-                  tag=checks.kst_range(b.start, b.end),
-                  cooldown=cfg.S.alert_cooldown, cooldown_key="[이상]")
+    version = summary.get("champion") or b.main_version()
+    decided = utcnow()
+    out = notify("anomaly", checks.alert_message(b, version),
+                 tag=checks.kst_range(b.start, b.end),
+                 cooldown=cfg.S.alert_cooldown, cooldown_key="[이상]")
+    timing = record_timing(b, version, decided, out)
+    if timing is not None:
+        out["timing"] = timing
+    return out
+
+
+def record_timing(b: Bucket, version: str | None, decided: datetime, out: dict, kind: str = "anomaly") -> dict | None:
+    """알림 한 건의 판정 창 시각을 alert_timing 에 한 줄 남기고 그 줄(+지연 초)을 돌려준다.
+    알림은 이미 보냈으므로 기록에 실패해도 경고만 남기고 None (알림·태스크를 실패시키지 않는다)."""
+    try:
+        with opened(cfg.S.ops_db) as con:
+            row = {"kind": kind, "window_start": iso(b.start), "window_end": iso(b.end),
+                   "total": b.total, "anomalies": b.anomalies,      # 알림 문구의 숫자와 같게
+                   **checks.window_timing(window_rows(con, b.start, b.end)),
+                   "decided_at": iso(decided), "sent_at": None if out.get("skipped") else out.get("ts"),
+                   "sent_to": out.get("sent_to", ""), "skipped": out.get("skipped", ""),
+                   "model_version": None if version in (None, "") else str(version)}
+            log_alert_timing(con, row)
+    except Exception as error:
+        log.warning("알림 시각 기록(alert_timing)에 실패했습니다 (알림은 그대로): %s: %s", type(error).__name__, error)
+        return None
+    return {**row, **checks.latency(row)}
 
 
 def check_spike(summary: dict) -> bool:
@@ -135,8 +163,24 @@ def monitor_once(now: datetime | None = None) -> dict:
 
 # ── train_dag ──────────────────────────────────────────────────
 
-def train(model_type: str = "random_forest") -> str:
-    ver = project("training.train").run(model_type=model_type)
+def resolve_until_day(day=None, now: datetime | None = None) -> int | None:
+    """재학습에 넣을 마지막 일차 (checks.until_day). 숫자가 아니면 ops.db 에서 송신이 끝난 마지막 숫자 일차."""
+    text = "" if day is None else str(day).strip()
+    if text.isdigit():
+        return int(text)
+    s = cfg.S
+    with opened(s.ops_db) as con:
+        activity = day_activity(con, s.noday_as, s.noday_min)
+    return checks.until_day(text, activity, now or utcnow(), s.drift_quiet)
+
+
+def train(model_type: str = "random_forest", day=None, now: datetime | None = None) -> str:
+    """① run(model_type, until_day) → 새 버전. day 는 drift_dag 가 검사한 일차(conf day) 또는 손으로 준 일차.
+    until_day 가 None 이면 v1 과 같은 호출(run(model_type))이라 until_day 를 모르는 ① 과도 돈다."""
+    until = resolve_until_day(day, now)
+    log.info("재학습 데이터: %s (요청 일차 %r)", checks.until_text(until), day)
+    run = project("training.train").run
+    ver = run(model_type=model_type) if until is None else run(model_type=model_type, until_day=until)
     if ver in (None, ""):
         raise RuntimeError("training.train.run() 이 새 버전 번호를 돌려주지 않았습니다")
     return str(ver)
@@ -196,9 +240,10 @@ def bad_model() -> dict:
     return notify("model", f"[강제 투입] {checks.vtag(ver)} champion · 시연용 나쁜 모델 (게이트 건너뜀)")
 
 
-def train_flow(model_type: str = "random_forest", tag: str | None = None) -> dict:
-    """train_dag 와 같은 순서 (Airflow 없이 돌릴 때)."""
-    ver = train(model_type)
+def train_flow(model_type: str = "random_forest", tag: str | None = None, day=None,
+               now: datetime | None = None) -> dict:
+    """train_dag 와 같은 순서 (Airflow 없이 돌릴 때). day 는 train() 과 같다."""
+    ver = train(model_type, day, now)
     if gate(ver) == "promote":
         return reload_api(promote(ver), tag)
     return reject(ver, tag)
@@ -254,14 +299,14 @@ def drift_once(conf: dict | None = None, now: datetime | None = None) -> dict | 
         # 24시간 재생에서는 같은 일차가 바퀴마다 다시 감지된다: 검사 시각을 꼬리표에 넣어 바퀴마다 따로 알린다
         stamp = iso(now or utcnow())
         notify_drift(result, tag=f"검사 {result['day']} {stamp}")
-        result["train"] = train_flow(tag=f"재학습 {result['day']} {stamp}")
+        result["train"] = train_flow(tag=f"재학습 {result['day']} {stamp}", day=result["day"], now=now)
     return result
 
 
 # ── cleanup_dag · export_dag (24시간 운영) ──────────────────────
 
 def prune_ops_db(now: datetime | None = None) -> dict:
-    """predictions·labels 를 KEEP_DAYS 일만 남긴다. alerts·drift 는 작아서 그대로 둔다."""
+    """predictions·labels 를 KEEP_DAYS 일만 남긴다. alerts·alert_timing·drift 는 작아서 그대로 둔다."""
     s = cfg.S
     if s.keep_days <= 0:
         return {"skipped": "KEEP_DAYS=0 (지우지 않음)"}
@@ -318,6 +363,30 @@ def export_d1(now: datetime | None = None) -> dict:
     return d1.export(now=now)
 
 
+# ── 증빙: 알림 탐지 지연 (평가 2-4) ─────────────────────────────
+
+LATENCY_COLUMNS = ("window_kst", *ALERT_TIMING, *(name for name, _ in checks.LATENCY))
+
+
+def latency_report(limit: int = 500, csv_path: str | Path | None = None) -> list[dict]:
+    """alert_timing 최근 limit 줄 + 지연(초). csv_path 를 주면 같은 내용을 CSV 로 쓴다 (docs/evidence 용)."""
+    with opened(cfg.S.ops_db) as con:
+        rows = alert_timings(con, limit)
+    out = []
+    for r in rows:
+        start, end = parse_ts(r["window_start"]), parse_ts(r["window_end"])
+        label = checks.kst_range(start, end) if start and end else ""
+        out.append({"window_kst": label, **{c: r.get(c) for c in ALERT_TIMING}, **checks.latency(r)})
+    if csv_path:
+        path = Path(csv_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", newline="", encoding="utf-8-sig") as f:   # 엑셀에서 한글이 깨지지 않게 BOM
+            w = csv.DictWriter(f, fieldnames=LATENCY_COLUMNS)
+            w.writeheader()
+            w.writerows(out)
+    return out
+
+
 # ── Airflow 없이 돌리기 ─────────────────────────────────────────
 
 def _with_retries(name: str, fn, *args):
@@ -369,23 +438,29 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--day", help="검사할 일차 (예: 5, drift). 없으면 송신이 끝난 일차 중 아직 안 잰 것")
     t = sub.add_parser("train", help="학습 → 게이트 → 승격/거부")
     t.add_argument("--model-type", default="random_forest")
+    t.add_argument("--day", help="학습에 넣을 마지막 일차 (예: 5). 없으면 송신이 끝난 마지막 일차까지")
     sub.add_parser("bad-model", help="시연용 나쁜 모델 강제 투입 + /reload")
     sub.add_parser("cleanup", help="24시간 운영: 오래된 판정·정답·Airflow 로그 정리")
     sub.add_parser("export", help="24시간 운영: 운영 요약을 Cloudflare D1 에 올리기")
     sub.add_parser("loop", help="순수 Python 스케줄러 (Airflow 대신)")
+    lat = sub.add_parser("latency", help="알림 판정 창·발송 시각과 지연(초) (평가 2-4 증빙)")
+    lat.add_argument("--limit", type=int, default=500, help="최근 몇 건 (기본 500)")
+    lat.add_argument("--csv", help="같은 내용을 CSV 로 저장할 경로 (예: docs/evidence/2-4/alert_latency.csv)")
     a = p.parse_args(argv)
     if a.cmd == "monitor":
         out = monitor_once()
     elif a.cmd == "drift":
         out = drift_once({"day": a.day} if a.day else None)
     elif a.cmd == "train":
-        out = train_flow(a.model_type)
+        out = train_flow(a.model_type, day=a.day)
     elif a.cmd == "bad-model":
         out = bad_model()
     elif a.cmd == "cleanup":
         out = cleanup()
     elif a.cmd == "export":
         out = export_d1()
+    elif a.cmd == "latency":
+        out = latency_report(a.limit, a.csv)
     else:
         loop()
         return 0
