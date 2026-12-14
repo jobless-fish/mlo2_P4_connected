@@ -30,7 +30,8 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 from training import config as C
-from training.features import load_split, time_split, to_xy
+from training.dataset import load_training_data
+from training.features import time_split, to_xy
 
 log = logging.getLogger(__name__)
 
@@ -98,20 +99,24 @@ def _drop_alias_if(client, alias: str, version: str) -> None:
 # ---------------------------------------------------------------------------
 def gate_detail(version: str, train_path=C.TRAIN_FILE) -> dict:
     """같은 검증 구간에서 challenger 와 champion 을 다시 채점해 비교한다 (별칭은 안 바꿈).
+    검증 구간 = challenger 학습 데이터(태그 train_until_day 범위)의 시간순 뒤 20%.
 
     통과 조건 (둘 다): 1) F1 >= champion F1 - 허용오차 (champion 없으면 생략)
                        2) alerts_per_1k <= GATE_MAX_ALERTS_PER_1K
     판정 근거는 버전 태그 gate_reason 에 기록한다.
     """
     version = str(version)
-    model_type = get_client().get_model_version(C.MODEL_NAME, version).tags.get(C.TAG_MODEL_TYPE)
+    mv_tags = get_client().get_model_version(C.MODEL_NAME, version).tags or {}
+    model_type = mv_tags.get(C.TAG_MODEL_TYPE)
     if model_type and model_type not in C.SERVING_MODEL_TYPES:
         # ② API·Airflow 이미지가 못 불러오는 모델 → 채점 없이 거부 (비교 실험 전용)
         reason = f"서빙 미지원 모델({model_type}): 비교 실험 전용, 승격 대상 아님"
         _tag(get_client(), version, **{C.TAG_GATE_REASON: reason})
         return {"version": version, "decision": C.GATE_REJECT, "passed": False, "reason": reason,
                 "challenger": None, "champion": None, "champion_version": _ver(get_version_by_alias(C.ALIAS_CHAMPION))}
-    _, va = time_split(load_split(train_path))
+    # challenger 를 학습한 것과 같은 데이터 범위의 검증 구간(뒤 20%)에서 둘 다 채점한다
+    until_day = mv_tags.get(C.TAG_TRAIN_UNTIL_DAY)
+    _, va = time_split(load_training_data(until_day, train_path))
     X_va, y_va = to_xy(va)
 
     new = score_version(version, X_va, y_va)
