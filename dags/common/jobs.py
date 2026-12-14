@@ -14,6 +14,7 @@ Airflow 가 Day 1~2 에 안 뜨면 같은 일을 순수 Python 으로 돌린다 
     python dags/common/jobs.py bad-model     # 시연 6단계: 나쁜 모델 강제 투입 + /reload
     python dags/common/jobs.py cleanup       # 24시간 운영: 오래된 판정·정답·Airflow 로그 정리
     python dags/common/jobs.py export        # 24시간 운영: 운영 요약을 Cloudflare D1 에 올리기
+    python dags/common/jobs.py hub-push [--force]   # 운영 기록을 뷰엉이 허브로 (PC 가 꺼져도 허브에서 대시보드가 보이게)
     python dags/common/jobs.py latency [--csv docs/evidence/2-4/alert_latency.csv]   # 알림 판정 창·발송 시각과 지연(초)
 """
 from __future__ import annotations
@@ -363,6 +364,13 @@ def export_d1(now: datetime | None = None) -> dict:
     return d1.export(now=now)
 
 
+def push_hub(force: bool = False) -> dict:
+    """운영 DB·재생 상태·드리프트 리포트를 뷰엉이 허브로 보낸다 (hubpush.py, 서버 사본 대시보드). 설정이 없으면 건너뛴다."""
+    from common import hubpush
+
+    return hubpush.push(force=force)
+
+
 # ── 증빙: 알림 탐지 지연 (평가 2-4) ─────────────────────────────
 
 LATENCY_COLUMNS = ("window_kst", *ALERT_TIMING, *(name for name, _ in checks.LATENCY))
@@ -411,7 +419,7 @@ def _with_retries(name: str, fn, *args):
 def loop(stop_after: int | None = None) -> None:
     s = cfg.S
     log.info("순수 Python 스케줄러 시작: %s", s.summary())
-    next_drift = utcnow()
+    next_drift = next_hub = utcnow()
     rounds = 0
     while stop_after is None or rounds < stop_after:
         rounds += 1
@@ -420,6 +428,9 @@ def loop(stop_after: int | None = None) -> None:
         if s.drift_every and started >= next_drift:
             _with_retries("drift.run_drift", drift_once)
             next_drift = started + s.drift_every
+        if s.hub_on and started >= next_hub:     # 허브 설정이 있을 때만 (hubpush_dag 와 같은 주기)
+            _with_retries("hubpush.push", push_hub)
+            next_hub = started + s.hub_every
         wait = s.monitor_every.total_seconds() - (utcnow() - started).total_seconds()
         if wait > 0 and (stop_after is None or rounds < stop_after):
             time.sleep(wait)
@@ -442,6 +453,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("bad-model", help="시연용 나쁜 모델 강제 투입 + /reload")
     sub.add_parser("cleanup", help="24시간 운영: 오래된 판정·정답·Airflow 로그 정리")
     sub.add_parser("export", help="24시간 운영: 운영 요약을 Cloudflare D1 에 올리기")
+    hp = sub.add_parser("hub-push", help="운영 기록을 뷰엉이 허브로 보내기 (PC 가 꺼져도 허브에서 대시보드가 보이게)")
+    hp.add_argument("--force", action="store_true", help="운영 DB 가 그대로여도 보냄")
     sub.add_parser("loop", help="순수 Python 스케줄러 (Airflow 대신)")
     lat = sub.add_parser("latency", help="알림 판정 창·발송 시각과 지연(초) (평가 2-4 증빙)")
     lat.add_argument("--limit", type=int, default=500, help="최근 몇 건 (기본 500)")
@@ -459,6 +472,8 @@ def main(argv: list[str] | None = None) -> int:
         out = cleanup()
     elif a.cmd == "export":
         out = export_d1()
+    elif a.cmd == "hub-push":
+        out = push_hub(force=a.force)
     elif a.cmd == "latency":
         out = latency_report(a.limit, a.csv)
     else:

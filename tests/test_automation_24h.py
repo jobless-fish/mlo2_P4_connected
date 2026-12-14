@@ -5,6 +5,7 @@
 - 다음 바퀴에 같은 일차가 다시 들어오면 드리프트를 다시 잰다                 → DriftRecheckTests
 - 7일 보관 정리·Airflow 로그·airflow db clean                               → CleanupTests
 - Cloudflare D1 요약 올리기 (가짜 D1 서버, 토큰은 Authorization 머리에만)    → D1Tests
+- 뷰엉이 허브 서버 사본 보내기 (가짜 허브, 열쇠는 X-Dash-Key 머리에만)      → HubPushTests
 """
 from __future__ import annotations
 
@@ -25,16 +26,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "dags"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from automation_fakes import FakeD1, World, utc  # noqa: E402
+from automation_fakes import FakeD1, FakeHub, World, utc  # noqa: E402
 
-from common import d1, jobs, opsdb, replay  # noqa: E402
+from common import d1, hubpush, jobs, opsdb, replay  # noqa: E402
 from common import settings as cfg  # noqa: E402
 
 T0 = utc(2026, 12, 17, 5, 0)
 ENV_KEYS = ("ALWAYS_ON", "DEMO_MODE", "CF_ACCOUNT_ID", "D1_DATABASE_ID", "CF_API_TOKEN", "CF_API_BASE",
             "D1_EXPORT_EVERY_SEC", "REPLAY_ITEMS", "REPLAY_SLOT_SEC", "REPLAY_RATE", "REPLAY_FILL", "KEEP_DAYS",
             "AIRFLOW_LOG_KEEP_DAYS", "AIRFLOW_LOG_DIR", "AIRFLOW_DB_CLEAN", "DRIFT_RECHECK_MIN_ROWS",
-            "FAKE_SEND_EXIT", "SLACK_WEBHOOK_URL")
+            "FAKE_SEND_EXIT", "SLACK_WEBHOOK_URL", "HUB_URL", "HUB_DASH_KEY", "HUB_PUSH_EVERY_SEC")
 
 
 class Base(unittest.TestCase):
@@ -90,6 +91,23 @@ class AlwaysOnSettingsTests(Base):
         self.assertIn("D1 켜짐", s.summary())
         self.assertNotIn("tok-SECRET-1", s.summary())
         self.assertNotIn("tok-SECRET-1", repr(s.summary()))
+
+    def test_hub_needs_both_and_key_hidden(self):
+        self.assertFalse(self.setenv(HUB_URL="https://hub.example.test/").hub_on)
+        self.assertIsNone(cfg.S.hub_schedule)                             # 열쇠가 없으면 돌지 않는다
+        s = self.setenv(HUB_DASH_KEY="vhd_SECRET-KEY-1")
+        self.assertTrue(s.hub_on)
+        self.assertEqual(s.hub_url, "https://hub.example.test")           # 끝의 / 는 뗀다
+        self.assertEqual(s.hub_schedule, timedelta(minutes=10))
+        self.assertIn("허브 사본 켜짐", s.summary())
+        for text in (s.summary(), repr(s), str(s)):
+            self.assertNotIn("vhd_SECRET-KEY-1", text)
+        for k, v in (("HUB_PUSH_EVERY_SEC", "30"), ("HUB_URL", "hub.example.test")):
+            os.environ[k] = v
+            with self.assertRaises(ValueError, msg=k):
+                cfg.reload()
+            os.environ[k] = {"HUB_PUSH_EVERY_SEC": "600", "HUB_URL": "https://hub.example.test"}[k]
+        cfg.reload()
 
     def test_replay_items_and_bad_values(self):
         self.assertEqual(cfg.replay_items("1,3-5,drift"), ("1", "3", "4", "5", "drift"))
@@ -429,6 +447,161 @@ class D1Tests(Base):
         self.assertEqual(self.d1.calls, [])
         with self.assertRaises(d1.D1Error):
             d1.D1()
+
+
+class HubPushTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.hub = FakeHub()
+        self.setenv(**self.hub.env())
+        self.reports = self.w.dir / "reports"
+
+    def tearDown(self):
+        self.hub.close()
+        super().tearDown()
+
+    def insert(self, table: str, rows: list[tuple]):
+        con = sqlite3.connect(self.w.db)
+        marks = ",".join("?" * len(rows[0]))
+        con.executemany(f"INSERT INTO {table} VALUES ({marks})", rows)
+        con.commit()
+        con.close()
+
+    def fill(self):
+        self.w.add_predictions(utc(2026, 12, 17, 4, 10), 20, 3, "3", day=1)
+        self.insert("alerts", [(f"2026-12-17T04:{m:02d}:00+00:00", "anomaly", f"[이상] 시험 {m}", "slack#alerts")
+                               for m in (1, 2)])
+        self.insert("drift", [("2026-12-17 04:30:00", "drift", 0.276, 1, "reports/drift_drift.html", None, None, None)])
+        (self.reports / "replay").mkdir(parents=True, exist_ok=True)
+        (self.reports / "replay" / "state.json").write_text(json.dumps({
+            "label": "2일차", "status": "sending", "slot_start": "2026-12-17T05:00:00+00:00",
+            "slot_end": "2026-12-17T06:00:00+00:00", "rows": 648, "next_drift_at": "2026-12-17T14:00:00+00:00",
+            "upcoming": ["3일차", "4일차"], "rate": 0.2}), encoding="utf-8")
+        for name in ("drift_1.html", "drift_drift.html", "notes.html", "drift_bad name.html"):
+            (self.reports / name).write_text(f"<html>{name}</html>", encoding="utf-8")
+
+    def test_first_push_sends_all_and_key_only_in_header(self):
+        self.fill()
+        out = hubpush.push()
+        self.assertEqual(out["db"]["rows"], {"predictions": 20, "labels": 0, "alerts": 2, "drift": 1})
+        self.assertEqual(self.hub.rows_in_db(), out["db"]["rows"])
+        self.assertEqual(self.hub.replay, {"label": "2일차", "status": "sending", "slot_start": "2026-12-17T05:00:00+00:00",
+                                           "slot_end": "2026-12-17T06:00:00+00:00", "rows": 648,
+                                           "next_drift_at": "2026-12-17T14:00:00+00:00"})   # 대시보드가 읽는 열쇠만
+        self.assertEqual(sorted(self.hub.reports), ["drift_1.html", "drift_drift.html"])   # 이름 규칙에 맞는 것만
+        self.assertEqual(sorted(out["reports"]["sent"]), ["drift_1.html", "drift_drift.html"])
+        db_put = self.hub.puts("/api/dash/local/db")[0]
+        self.assertEqual(db_put["headers"]["Content-Type"], "application/gzip")
+        self.assertEqual(self.hub.db[18:20], b"\x01\x01")                 # WAL 이 아니라 한 파일(DELETE 저널)
+        for call in self.hub.calls:
+            self.assertEqual(call["headers"]["X-Dash-Key"], self.hub.key)
+            self.assertNotIn(self.hub.key.encode(), call["body"])
+            self.assertNotIn(self.hub.key, call["path"])
+        self.assertNotIn(self.hub.key, json.dumps(out, ensure_ascii=False) + hubpush.describe(out))
+        self.assertIn("운영 DB predictions 20", hubpush.describe(out))
+        self.assertTrue((self.w.dir / "db" / ".hub_push.json").exists())
+        self.assertNotIn(self.hub.key, (self.w.dir / "db" / ".hub_push.json").read_text())
+
+    def test_only_changes_are_sent_again(self):
+        self.fill()
+        hubpush.push()
+        before = len(self.hub.calls)
+        out = hubpush.push()
+        self.assertEqual(out["db"], {"skipped": "바뀐 기록 없음"})
+        self.assertEqual((out["reports"]["sent"], out["reports"]["same"]), ([], 2))
+        self.assertEqual([c["method"] + " " + c["path"] for c in self.hub.calls[before:]],
+                         ["PUT /api/dash/local/replay", "GET /api/dash/local/reports"])   # DB·리포트는 안 보냄
+        (self.reports / "drift_1.html").write_text("<html>바뀜</html>", encoding="utf-8")
+        self.w.add_predictions(utc(2026, 12, 17, 5, 0), 5, 0, "3", day=2)
+        out = hubpush.push()
+        self.assertEqual((out["db"]["rows"]["predictions"], out["reports"]["sent"]), (25, ["drift_1.html"]))
+        self.assertEqual(self.hub.reports["drift_1.html"].decode(), "<html>바뀜</html>")
+        self.assertIn("rows", hubpush.push(force=True)["db"])                # --force 면 그대로여도 보냄
+        self.setenv(HUB_URL=self.hub.url + "/")                             # 같은 허브 (끝의 / 는 같은 주소)
+        self.assertEqual(hubpush.push()["db"], {"skipped": "바뀐 기록 없음"})
+
+    def test_consistent_copy_while_db_is_being_written(self):
+        self.fill()
+        writer = sqlite3.connect(self.w.db)
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("INSERT INTO alerts VALUES ('2026-12-17T05:00:00+00:00', 'pipeline', '[실패] 시험', 'email')")
+        writer.commit()                                   # WAL 에만 있고 본 파일엔 아직 안 들어간 줄
+        writer.execute("BEGIN")
+        writer.execute("INSERT INTO alerts VALUES ('2026-12-17T05:01:00+00:00', 'pipeline', '[실패] 쓰는 중', 'email')")
+        try:
+            out = hubpush.push()                          # 쓰는 중이어도 막히지 않고, 커밋된 것까지만
+        finally:
+            writer.rollback()
+            writer.close()
+        self.assertEqual(out["db"]["rows"]["alerts"], 3)
+        self.assertEqual(self.hub.rows_in_db()["alerts"], 3)
+        self.assertEqual(self.hub.db[18:20], b"\x01\x01")
+
+    def test_wrong_key_stops_and_hides_key(self):
+        self.fill()
+        wrong = "vhd_WRONG-KEY-456"
+        self.setenv(HUB_DASH_KEY=wrong)
+        self.hub.echo_key = True                           # 열쇠를 되돌려 주는 서버
+        with self.assertRaises(hubpush.HubError) as ctx:
+            hubpush.push()
+        self.assertEqual(ctx.exception.status, 401)
+        self.assertNotIn(wrong, str(ctx.exception))
+        self.assertIn("***", str(ctx.exception))
+        self.assertIn("전송 열쇠를 확인", str(ctx.exception))
+        self.assertEqual(len(self.hub.calls), 1)          # 401 이면 나머지는 보내지 않는다
+        self.setenv(HUB_DASH_KEY=self.hub.key)
+        self.assertIn("rows", hubpush.push()["db"])         # 실패한 것은 '보냄' 으로 적지 않는다 → 다음에 보냄
+
+    def test_one_part_failing_still_sends_the_rest(self):
+        self.fill()
+        (self.reports / "replay" / "state.json").write_text("{깨진", encoding="utf-8")
+        with self.assertRaises(hubpush.HubError) as ctx:
+            hubpush.push()
+        self.assertIn("재생 상태", str(ctx.exception))
+        self.assertIsNotNone(self.hub.db)
+        self.assertEqual(len(self.hub.reports), 2)
+        (self.reports / "replay" / "state.json").write_text(json.dumps({"label": "x", "status": "done"}), encoding="utf-8")
+        with self.assertRaises(hubpush.HubError) as ctx:   # 허브가 거절한 형식 (400) 도 알림으로
+            hubpush.push()
+        self.assertEqual(ctx.exception.status, 400)
+
+    def test_hub_down_and_nothing_to_send(self):
+        self.setenv(HUB_URL="http://127.0.0.1:9")
+        with self.assertRaises(hubpush.HubError) as ctx:
+            hubpush.push()
+        self.assertIn("닿지 못함", str(ctx.exception))
+        self.setenv(HUB_URL=self.hub.url)
+        self.hub.fail = (503, "점검 중")
+        with self.assertRaises(hubpush.HubError) as ctx:
+            hubpush.push()
+        self.assertEqual(ctx.exception.status, 503)
+        self.hub.fail = None
+        self.w.db.unlink()                                  # DB·재생 상태·리포트 폴더가 아직 없어도 오류가 아니다
+        out = hubpush.push()
+        self.assertEqual((out["db"], out["replay"], out["reports"]["sent"]),
+                         ({"skipped": "운영 DB 없음"}, {"skipped": "재생 상태 없음"}, []))
+
+    def test_not_configured_is_skipped(self):
+        os.environ.pop("HUB_DASH_KEY")
+        cfg.reload()
+        self.assertIn("skipped", jobs.push_hub())
+        self.assertEqual(self.hub.calls, [])
+        with self.assertRaises(hubpush.HubError):
+            hubpush.Hub()
+
+    def test_cli_and_loop(self):
+        self.fill()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(jobs.main(["hub-push"]), 0)
+        printed = json.loads(buf.getvalue())
+        self.assertEqual(printed["db"]["rows"]["predictions"], 20)
+        self.assertNotIn(self.hub.key, buf.getvalue())
+        self.hub.calls.clear()
+        with mock.patch.object(jobs, "monitor_once", return_value={}), \
+                mock.patch.object(jobs, "drift_once", return_value={}):
+            jobs.loop(stop_after=1)                          # 순수 Python 스케줄러도 설정이 있으면 보낸다
+        self.assertTrue(any(c["path"] == "/api/dash/local/replay" for c in self.hub.calls))
 
 
 if __name__ == "__main__":
