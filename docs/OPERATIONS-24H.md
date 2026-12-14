@@ -102,7 +102,7 @@ k3s kubectl -n hdfs get cronjob replay
 
 대시보드 이미지에는 wget이 없으므로 같은 연결 검사를 Python 표준 라이브러리로 한다. Airflow→k3s 연결이 안 되면 host-gateway·서버 iptables를 확인하고 서버 기본 IP로 시험해 결과를 기록한다.
 
-정각에 기본 648건을 0.2건/초로 약 54분 동안 보내고 `reports/replay/state.json`을 갱신한다. sending→done, 판정 증가, 다음 변형 배치 시각을 확인한다. 파일이 없거나 손상되면 화면의 재생 줄은 생략된다. 표시된 재생 칸의 날짜·UTC 시각을 보고 최신 상태인지 판단한다.
+정각에 기본 648건을 0.2건/초로 약 54분 동안 보내고 `reports/replay/state.json`을 갱신한다. sending→done, 판정 증가, 다음 변형 배치 시각을 확인한다. 파일이 없거나 손상되면 화면의 재생 줄은 생략된다. 표시된 재생 칸의 날짜·KST 시각(DB·재생 상태 파일 저장은 UTC)을 보고 최신 상태인지 판단한다.
 
 수동 재생은 예약 작업과 겹치지 않을 때만 사용한다. 수동 Job은 CronJob의 Forbid 제약 밖에서 실행된다.
 

@@ -48,7 +48,7 @@ class SharedContractTests(unittest.TestCase):
                 total, predictions = read_table(database, 'predictions')
                 self.assertEqual(total, 2)
                 self.assertEqual({row['is_anomaly'] for row in predictions}, {True, False})
-                self.assertEqual(predictions[0]['ts'], '2026-12-11T03:00:00+00:00')
+                self.assertEqual(predictions[0]['ts'], '2026-12-11T12:00:00+09:00')
                 self.assertEqual(read_table(database, 'labels')[1][0]['label'], True)
                 self.assertEqual(read_table(database, 'alerts')[1][0]['kind'], 'anomaly')
                 self.assertEqual(read_alert_history(database)['buckets'][-1]['rate'], .5)

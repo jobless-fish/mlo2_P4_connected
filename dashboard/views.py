@@ -9,7 +9,16 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from dashboard.charts import prediction_days, probability_histogram, drift_history, read_report
-from dashboard.live import read_evaluation_artifacts, read_alert_history
+from dashboard.live import read_evaluation_artifacts, read_alert_history, display_time
+
+
+def kst_axis_ms(value):
+    """KST 벽시계를 UTC 축에 그려 브라우저 시간대와 관계없이 같은 눈금을 표시한다.
+
+    그래프 전용 좌표이며 실제 시각은 +09:00 문자열로 툴팁에 보존한다.
+    DB 조회·집계 경계에는 사용하지 않는다.
+    """
+    return pd.Timestamp(display_time(value)).tz_localize(None).value // 1_000_000
 
 
 def render_alert_history(path):
@@ -30,7 +39,11 @@ def render_alert_history(path):
     if not history['buckets']:
         st.info('시간 집계가 가능한 판정 기록이 없습니다.')
         return
-    st.caption(f"마지막 판정·롤백 기록 기준 최근 60분 · {interval}초 구간 · UTC")
+    # 조회 결과는 UTC 집계 그대로 유지하고 화면용 복사본만 KST로 바꾼다.
+    history = dict(history, **{key: display_time(history[key]) for key in ('start', 'end', 'latest')},
+        rollbacks=[dict(row, ts=display_time(row['ts']), kst_axis=kst_axis_ms(row['ts']))
+                   for row in history['rollbacks']])
+    st.caption(f"마지막 판정·롤백 기록 기준 최근 60분 · {interval}초 구간 · KST")
     st.caption(f"표시 범위 {history['start']} ~ {history['end']} · 마지막 판정 {history['latest']}")
     st.caption('표의 최근 1,000행 제한과 별개로 해당 구간 전체를 집계합니다. 빈 구간·미확인 판정은 정상 0%로 채우지 않습니다.')
     unknown = sum(row['total'] - row['known'] for row in history['buckets'])
@@ -43,14 +56,14 @@ def render_alert_history(path):
         if row['rate'] is None:
             segment += 1
         else:
-            points.append(dict(row, segment=segment))
-    x = {'field': 'ts', 'type': 'temporal', 'scale': {'type': 'utc',
-         'domain': [history['start'], history['end']]}, 'axis': {'title': '기록 시각 (UTC)', 'format': '%H:%M:%S'}}
+            points.append(dict(row, ts=display_time(row['ts']), kst_axis=kst_axis_ms(row['ts']), segment=segment))
+    x = {'field': 'kst_axis', 'type': 'temporal', 'scale': {'type': 'utc',
+         'domain': [kst_axis_ms(history['start']), kst_axis_ms(history['end'])]}, 'axis': {'title': '기록 시각 (KST)', 'format': '%H:%M:%S'}}
     layers = [{'data': {'values': points}, 'mark': {'type': 'line', 'point': True},
         'encoding': {'x': x, 'y': {'field': 'rate', 'type': 'quantitative',
             'scale': {'domain': [0, 1]}, 'axis': {'title': '이상 판정 비율', 'format': '.0%'}},
             'detail': {'field': 'segment', 'type': 'nominal'},
-            'tooltip': [{'field': 'ts', 'title': '구간 시작 (UTC)'},
+            'tooltip': [{'field': 'ts', 'type': 'nominal', 'title': '구간 시작 (KST)'},
                         {'field': 'rate', 'title': '경보율', 'format': '.1%'},
                         {'field': 'known', 'title': '판정 확인 건수'},
                         {'field': 'anomalies', 'title': '이상 건수'},
@@ -63,7 +76,7 @@ def render_alert_history(path):
     if history['rollbacks']:
         layers.append({'data': {'values': history['rollbacks']},
             'mark': {'type': 'rule', 'color': '#7c3aed', 'strokeWidth': 2},
-            'encoding': {'x': x, 'tooltip': [{'field': 'ts', 'title': '롤백 기록 시각 (UTC)'},
+            'encoding': {'x': x, 'tooltip': [{'field': 'ts', 'type': 'nominal', 'title': '롤백 기록 시각 (KST)'},
                                            {'field': 'message', 'title': '실제 알림 기록'}]}})
     st.vega_lite_chart({'layer': layers}, width='stretch')
     st.caption(f'현재 표시 기준: 알림 {alert_rate:.1%} · 롤백 {rollback_rate:.1%}. 과거 적용값은 아닐 수 있습니다. 실제 자동화는 최소 이상 건수·연속 주기·모델별 집계 조건도 적용합니다.')
@@ -71,7 +84,7 @@ def render_alert_history(path):
         st.warning('롤백 기록 조회 실패 · alerts 표·열을 확인해 주세요. 롤백 없음으로 판단하지 않습니다.')
     elif history['rollbacks']:
         st.caption('보라색 세로선은 같은 구간의 alerts.kind=rollback 기록 시각입니다. 모델 태그에서 추정하지 않습니다.')
-        st.dataframe(pd.DataFrame(history['rollbacks']), hide_index=True, width='stretch')
+        st.dataframe(pd.DataFrame(history['rollbacks']).drop(columns='kst_axis'), hide_index=True, width='stretch')
     else:
         st.info('표시 구간에 기록된 롤백 알림이 없습니다.')
 
@@ -186,8 +199,9 @@ def render_table_charts(table, rows):
         st.bar_chart(frame['kind'].fillna('종류 미확인').value_counts().rename('알림 건수'))
         times = pd.to_datetime(frame['ts'], utc=True, errors='coerce').dropna()
         if not times.empty:
-            st.subheader('시간별 알림 건수 (UTC)')
-            st.bar_chart(times.dt.floor('h').value_counts().sort_index().rename('알림 건수'))
+            st.subheader('시간별 알림 건수 (KST)')
+            hours = times.dt.tz_convert('Asia/Seoul').dt.strftime('%Y-%m-%d %H:00 KST')
+            st.bar_chart(hours.value_counts().sort_index().rename('알림 건수'))
     elif table == 'drift':
         try:
             threshold = float(os.getenv('DRIFT_SHARE_THRESHOLD', '0.25'))

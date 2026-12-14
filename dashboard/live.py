@@ -6,8 +6,10 @@ import re
 import sqlite3
 import tempfile
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
+
+KST = timezone(timedelta(hours=9), name='KST')
 
 TABLES = {'predictions', 'labels', 'alerts', 'drift'}
 MODEL_NAME = 'hdfs-anomaly'
@@ -22,7 +24,7 @@ def display_time(value):
         stamp = datetime.fromisoformat(str(value).strip().replace('Z', '+00:00'))
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=timezone.utc)
-        return stamp.astimezone(timezone.utc).isoformat(timespec='seconds')
+        return stamp.astimezone(KST).isoformat(timespec='seconds')
     except (ValueError, TypeError):
         return f'{value} (시각 형식 미확인)'
 
@@ -150,7 +152,7 @@ def read_models(uri, client=None, limit=100):
             'mcc': metrics.get('mcc'),
             'threshold': tags.get('threshold'), 'gate_result': tags.get('gate_result'),
             'reason': tags.get('gate_reason'),
-            'ts': datetime.fromtimestamp(stamp / 1000, timezone.utc).isoformat() if stamp else None,
+            'ts': display_time(datetime.fromtimestamp(stamp / 1000, timezone.utc).isoformat()) if stamp else None,
             **{key: metrics.get(key) for key in METRICS},
         })
     return rows, truncated
@@ -222,16 +224,16 @@ def read_replay_state(path=None):
         stamps = [datetime.fromisoformat(value[key].replace('Z', '+00:00')) for key in ('slot_start', 'slot_end')]
         if any(stamp.tzinfo is None for stamp in stamps):
             return None
-        start, end = [stamp.astimezone(timezone.utc) for stamp in stamps]
+        start, end = [stamp.astimezone(KST) for stamp in stamps]
         if end <= start:
             return None
         state = {'sending': '보내는 중', 'done': '완료', 'failed': '실패'}.get(value['status'], '상태 미확인')
-        text = f"지금: {value['label']} {value['rows']:,}건 ({start:%m-%d %H:%M}~{end:%m-%d %H:%M} UTC, {state})"
+        text = f"지금: {value['label']} {value['rows']:,}건 ({start:%m-%d %H:%M}~{end:%m-%d %H:%M} KST, {state})"
         if value.get('next_drift_at'):
             drift = datetime.fromisoformat(value['next_drift_at'].replace('Z', '+00:00'))
             if drift.tzinfo is None:
                 return None
-            text += f" · 다음 변형 배치 {drift.astimezone(timezone.utc):%m-%d %H:%M} UTC"
+            text += f" · 다음 변형 배치 {drift.astimezone(KST):%m-%d %H:%M} KST"
         return text
     except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         return None

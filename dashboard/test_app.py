@@ -38,6 +38,9 @@ class AppTests(unittest.TestCase):
                 self.assertTrue(any('5일차 648건' in item.value for item in app.info))
                 self.assertEqual(set(app.dataframe[-1].value['dag_id']),
                     {'monitor_dag', 'train_dag', 'drift_dag', 'export_dag', 'cleanup_dag'})
+                self.assertTrue(any('12-10 21:00~12-10 22:00 KST' in item.value for item in app.info))
+                self.assertEqual(app.dataframe[-1].value.iloc[0]['ts'], '2026-12-10T21:00:00+09:00')
+                self.assertTrue(any('조회 시각(KST)' in item.value for item in app.caption))
                 self.assertFalse(absent_db.exists())
 
     def test_live_menus_and_file_mode(self):

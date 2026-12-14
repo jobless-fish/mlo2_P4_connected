@@ -51,7 +51,7 @@ class ServerTests(unittest.TestCase):
                 text = read_replay_state(path)
                 self.assertIn(translated, text)
                 self.assertIn('648건', text)
-                self.assertIn('다음 변형 배치 12-10 14:00 UTC', text)
+                self.assertIn('다음 변형 배치 12-10 23:00 KST', text)
             state['rows'] = None
             path.write_text(json.dumps(state), encoding='utf-8')
             self.assertIsNone(read_replay_state(path))
