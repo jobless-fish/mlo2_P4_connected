@@ -38,7 +38,7 @@ def _make_train(n: int = 6000, seed: int = 0) -> Path:
     df.insert(0, C.SEQ_COLUMN, np.arange(n))
     df.insert(0, C.ID_COLUMN, [f"blk_{i}" for i in range(n)])
     df[C.LABEL_COLUMN] = y
-    C.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    C.TRAIN_FILE.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(C.TRAIN_FILE, index=False)
     return C.TRAIN_FILE
 

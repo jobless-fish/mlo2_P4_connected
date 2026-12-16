@@ -8,7 +8,7 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 
 | 항목 | 상태 | 근거 |
 | --- | --- | --- |
-| 시간순 분할 (`data_prep/split.py`) | 구현·검증 | train 345,036행(이상 3.23%), day 1~10 각 23,002~23,003행 — 명세서 4-2 와 일치 |
+| 시간순 분할 (`data_prep/hdfs/split.py`) | 구현·검증 | train 345,036행(이상 3.23%), day 1~10 각 23,002~23,003행 — 명세서 4-2 와 일치 |
 | 학습·MLflow 기록·등록 (`training/train.py`) | 구현·검증 | LR F1 0.753, RF F1 0.973 (검증 구간, threshold 0.5) |
 | 게이트·승격·거부·롤백·나쁜 모델 (`training/registry.py`) | 구현·검증 | `python -m training.demo --reset` 6단계 통과 |
 | ③ 계약 (명세서 6-1) | 구현·검증 | `tests/test_part1_contract.py` — 반환 타입·별칭 이동·지표 이름 |
@@ -33,7 +33,7 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 | `training/models.py` | IsolationForest 를 0~1 점수로 바꾸는 래퍼 (비교 전용) |
 | `training/requirements-extra.txt` | xgboost (비교 실험 때만 설치, 팀 이미지에는 없음) |
 | `training/demo.py` | 전체 시나리오 확인 |
-| `data_prep/split.py` | 원본 → `data/train.csv`, `data/day_01~10.csv`, `data/analysis/anomaly_type.csv` |
+| `data_prep/hdfs/split.py` | 원본 → `data/occurrence_split/train.csv`, `test.csv`, `split_summary.json` |
 | `tests/test_part1_contract.py` | 합성 데이터 + 임시 MLflow 로 계약 시험 (원본 데이터 불필요) |
 | `training/requirements.txt`, `requirements.lock.txt` | 버전 고정 (scikit-learn 1.9.1, pandas 2.3.3, mlflow 3.18.1) |
 
@@ -51,8 +51,10 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 ## 실행 (저장소 루트)
 
 ```powershell
-# 1) 분할 — 원본 경로를 주거나 data\raw\Event_occurrence_matrix.csv 에 둔다
-.venv\Scripts\python -m data_prep.split --raw "<HDFS_v1 폴더>\preprocessed\Event_occurrence_matrix.csv"
+# 1) 분할 — 원본은 data\HDFS.log, data\preprocessed\ 에 둔다 (최초 학습 파이프라인 기획안 배치)
+#    결과: data\occurrence_split\train.csv(앞 120,000블록)·test.csv. 원본 열 그대로, 학습 때 팀 열로 바꿔 읽는다
+.venv\Scripts\python -m data_prep.hdfs.split
+.venv\Scripts\python -m data_prep.hdfs.split --raw data\preprocessed\Event_traces.csv --out data\traces_split
 
 # 2) 학습·승격 (팀 공용 MLflow 서버를 쓰면 먼저 $env:MLFLOW_TRACKING_URI="http://localhost:5000")
 .venv\Scripts\python -m training.train --model logreg --promote

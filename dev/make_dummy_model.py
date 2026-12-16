@@ -25,14 +25,16 @@ NAME = "hdfs-anomaly"
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--train", type=Path, default=Path("data/train.csv"))
+    ap.add_argument("--train", type=Path, default=Path("data/occurrence_split/train.csv"))
     ap.add_argument("--threshold", type=float, default=0.5)
     ap.add_argument("--no-alias", action="store_true")
     ap.add_argument("--joblib", type=Path, default=None, help="MLflow 대신 이 파일로 저장")
     args = ap.parse_args()
 
     df = pd.read_csv(args.train)
-    X, y = df[FEATURES], df["label"]
+    # 분할 파일은 원본 열(Label=Success/Fail) 그대로다
+    y = df["label"] if "label" in df else (df["Label"] == "Fail").astype(int)
+    X = df[FEATURES]
     model = RandomForestClassifier(n_estimators=50, class_weight="balanced", n_jobs=-1, random_state=0).fit(X, y)
 
     if args.joblib:
