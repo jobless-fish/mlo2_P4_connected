@@ -101,12 +101,17 @@ def gate_detail(version: str, train_path=C.TRAIN_FILE) -> dict:
     """같은 검증 구간에서 challenger 와 champion 을 다시 채점해 비교한다 (별칭은 안 바꿈).
     검증 구간 = challenger 학습 데이터(태그 train_until_day 범위)의 시간순 뒤 20%.
 
+    태그 pipeline=stream 인 버전은 training.stream_train.gate_stream_detail 로 보낸다 (로그 단위 게이트).
     통과 조건 (둘 다): 1) F1 >= champion F1 - 허용오차 (champion 없으면 생략)
                        2) alerts_per_1k <= GATE_MAX_ALERTS_PER_1K
     판정 근거는 버전 태그 gate_reason 에 기록한다.
     """
     version = str(version)
     mv_tags = get_client().get_model_version(C.MODEL_NAME, version).tags or {}
+    if mv_tags.get(C.TAG_PIPELINE) == "stream":
+        # 로그 단위 모델 (training.stream_train): 검증 24,000블록 로그 단위 재생으로 비교
+        from training.stream_train import gate_stream_detail
+        return gate_stream_detail(version)
     model_type = mv_tags.get(C.TAG_MODEL_TYPE)
     if model_type and model_type not in C.SERVING_MODEL_TYPES:
         # ② API·Airflow 이미지가 못 불러오는 모델 → 채점 없이 거부 (비교 실험 전용)

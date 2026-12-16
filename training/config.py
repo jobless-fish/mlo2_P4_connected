@@ -31,6 +31,15 @@ TRACES_TRAIN_FILE = TRACES_SPLIT_DIR / "train.csv"       # 파싱 검증 기준 
 TRACES_TEST_FILE = TRACES_SPLIT_DIR / "test.csv"
 SPLIT_SUMMARY_NAME = "split_summary.json"
 
+# 원본 로그 파싱 결과 (training/log_parser.py): train 블록 줄만, 한 행 = 로그 한 줄
+PARSED_DIR = DATA_DIR / "parsed"
+TRAIN_EVENTS_FILE = PARSED_DIR / "train_events.parquet"
+PARSE_SUMMARY_FILE = PARSED_DIR / "parse_summary.json"
+
+# 즉시 경보 규칙 (training/rules.py): 학습 구간 이상 블록에만 나온 이벤트. MLflow 아티팩트 rules.json 의 로컬 사본
+RULES_DIR = DATA_DIR / "rules"
+RULES_FILE = RULES_DIR / "rules.json"
+
 # 학습 스냅샷 (DAG 가 학습 직전에 만든다): data/snapshots/<날짜>/prefix_train.parquet
 SNAPSHOT_DIR = DATA_DIR / "snapshots"
 SNAPSHOT_FILE_NAME = "prefix_train.parquet"
@@ -75,11 +84,19 @@ TABLE_RAW_LOGS = "raw_logs"         # ops.db 원본 층: 로그 한 줄 = 한 �
 TABLE_BLOCK_STATE = "block_state"   # ops.db 집계 층: 블록 하나 = 한 행
 BLOCK_STATUS_OPEN = "open"
 BLOCK_STATUS_CLOSED = "closed"
-CUT_COLUMN = "cut"                  # 스냅샷 행의 자른 시점 (로그 k개째, 또는 "last")
-N_EVENTS_COLUMN = "n_events"        # 지금까지 들어온 로그 수
-ELAPSED_COLUMN = "elapsed_sec"      # 첫 로그부터 경과 초
-PREFIX_CUTS: tuple = (1, 2, 3, 5, 8, 13, 21, "last")
-BLOCK_CLOSE_SEC = 1800              # 마지막 로그 뒤 이 시간 동안 새 로그가 없으면 closed (Type 4 간격 최대 692초보다 길게)
+N_EVENTS_COLUMN = "n_events"        # 지금까지 들어온 E1~E29 로그 수 (E_UNK 는 세지 않음: 학습 데이터에 0건)
+ELAPSED_COLUMN = "elapsed_sec"      # 그 블록 첫 로그 ts 부터 지금 로그 ts 까지 초
+WEIGHT_COLUMN = "weight"            # 스냅샷에서 같은 (특징, 정답) 행을 합친 개수
+SPLIT_COLUMN = "split"              # 스냅샷 행의 구간: learn(앞 96,000블록) / valid(뒤 24,000블록)
+SPLIT_LEARN, SPLIT_VALID = "learn", "valid"
+PREFIX_CUTS = "all"                 # 기획안 v2·v3: 모든 로그 시점 + 중복 가중치 (결정 #9). MLflow param prefix_cuts
+STREAM_FEATURES: list[str] = FEATURES + [N_EVENTS_COLUMN, ELAPSED_COLUMN]   # 중간 시점 모델 입력 (FEATURES 는 그대로)
+# 블록 종료·무로그 규칙 (training/block_rules.py, 기획안 「블록 종료 기준」, 결정 #3·#4·#5). 시계는 로그 ts
+WRITE_DONE_EVENT, WRITE_DONE_COUNT = "E26", 3      # 쓰기 완료: addStoredBlock blockMap updated 3회
+DELETE_DONE_EVENT, DELETE_DONE_COUNT = "E21", 3    # 삭제 완료: Deleting block 3회
+WRITE_SILENCE_SEC = 600             # 쓰기 미완료 블록이 이 시간 무로그 → 이상 경보 + 닫기 (Type 3)
+BLOCK_CLOSE_SEC = 1800              # 삭제 완료 블록이 이 시간 무로그 → 닫기 (train: 3번째 E21 뒤 공백 최대 1,109초)
+IDLE_CLOSE_SEC = 86_400             # 쓰기 완료~삭제 전 블록이 이 시간 무로그 → 정리용 닫기 (블록 안 최대 공백 13.8시간)
 
 # ---------------------------------------------------------------------------
 # 모델 레지스트리 규칙 (명세서 5장)
@@ -112,7 +129,16 @@ TAG_TRAIN_RANGE = "train_range"                       # train_blocks_0_119999 �
 PARAM_PREFIX_CUTS = "prefix_cuts"
 PARAM_BLOCK_CLOSE_SEC = "block_close_sec"
 STREAM_METRICS = ("block_recall", "block_precision", "block_f1",
-                  "detect_delay_logs_p50", "detect_delay_sec_p50")   # 검증 블록을 로그 단위로 재생해 계산
+                  "detect_delay_logs_p50", "detect_delay_sec_p50",
+                  "false_alerts_per_1k_normal", "alerts_per_day", "cost")   # 검증 블록을 로그 단위로 재생해 계산 (stream_eval)
+STREAM_THRESHOLDS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)   # 임계값 비교 (기획안 「임계값 선정」)
+COST_FN_WEIGHT = 10                 # 비용 = 미탐 × 10 + 오탐 (결정 #11 초안). 5·20 으로 민감도 확인
+COST_FN_WEIGHTS_SENSITIVITY = (5, 10, 20)
+GATE_MAX_FALSE_ALERTS_PER_1K_NORMAL = 40.0   # 로그 단위 게이트의 경보 예산: 정상 블록 1,000개당 오경보 (결정 #7 초안)
+GATE_STREAM_F1_TOLERANCE = 0.0      # block_f1 >= champion - 허용오차
+GATE_DELAY_TOLERANCE_LOGS = 0.0     # detect_delay_logs_p50 <= champion + 허용오차 (기획안: 나빠지지 않음)
+GATE_MIN_BLOCK_F1_FIRST = 0.0       # champion 이 없는 첫 학습의 최소 block_f1 (팀 결정 전 0)
+TAG_PIPELINE = "pipeline"           # 로그 단위 모델이면 "stream" (기존 완성 블록 모델은 태그 없음)
 ARTIFACT_TEMPLATE_DIR = "template_dict"   # template_dict/HDFS.log_templates.csv, regex.json
 ARTIFACT_REGEX = "regex.json"
 ARTIFACT_RULES = "rules.json"             # 즉시 경보 이벤트 목록

@@ -16,6 +16,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import sys  # noqa: E402
+
+if "training.config" in sys.modules:
+    # 다른 시험 모듈이 training 을 먼저 불러왔으면 아래 경로 바꾸기가 먹지 않아 실제 data/·mlflow.db 를 덮어쓴다
+    raise unittest.SkipTest("training.config 가 이미 로드됨: 이 모듈만 따로 실행하세요 "
+                            "(python -m unittest tests.test_part1_contract)")
+
 _TMP = Path(tempfile.mkdtemp(prefix="part1_test_"))
 os.environ["DATA_DIR"] = str(_TMP / "data")
 os.environ["MLFLOW_TRACKING_URI"] = f"sqlite:///{(_TMP / 'mlflow.db').as_posix()}"
