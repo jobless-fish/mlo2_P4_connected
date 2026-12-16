@@ -2,7 +2,8 @@
 
 만들기(build)
 - 학습 파일(Event_traces 형태, 시간순)의 앞부분이 기준, 나머지가 val 이다 (기본 96,000 + 24,000)
-- 항목별 임계값 = 기준과 val 의 거리. 팀 합의 전 제안값이다. 구하는 방법은 propose_thresholds 한곳에서 바꾼다
+- 임계값은 지금 모든 항목에 같은 임시값(settings.FIXED_THRESHOLD)을 쓴다. 이 값을 None 으로 두면
+  항목마다 기준과 val 의 거리를 임계값으로 쓴다. 정하는 방법은 propose_thresholds 한곳에 있다
 
 저장하는 것 (폴더 하나에 파일 두 개)
   blocks.csv.gz   기준 블록별 값 표. Evidently 가 거리를 잴 때 기준 데이터가 필요해서 표 전체를 둔다
@@ -33,7 +34,13 @@ from monitoring.distance import distances, exceeds
 
 BLOCKS_FILE = "blocks.csv.gz"
 META_FILE = "baseline.json"
-THRESHOLD_METHOD = "기준과 val 의 Jensen-Shannon 거리 (제안값, 팀 합의 전)"
+
+
+def threshold_method() -> str:
+    """임계값을 정한 방법. 기준과 함께 저장해 나중에 확인할 수 있게 한다."""
+    if S.FIXED_THRESHOLD is not None:
+        return f"모든 항목에 고정값 {S.FIXED_THRESHOLD} (임시값)"
+    return "기준과 val 의 Jensen-Shannon 거리 (제안값, 팀 합의 전)"
 
 
 @dataclass
@@ -43,11 +50,16 @@ class Baseline:
     thresholds: dict[str, float | None]     # 항목별 임계값. None 이면 기록만 하고 판정하지 않는다
     model_version: str
     val_blocks: int                         # 임계값을 구할 때 쓴 val 블록 수 (확정 패턴 제외 뒤)
-    threshold_method: str = THRESHOLD_METHOD
+    threshold_method: str                   # 임계값을 정한 방법
 
 
 def propose_thresholds(val_distances: dict[str, float]) -> dict[str, float | None]:
-    """기준과 val 의 거리 → 항목별 임계값. 읽기 이벤트와 거리가 0 인 항목은 None (최소 임계값이 정해지지 않았다)."""
+    """항목별 임계값. 고정값이 있으면 읽기 이벤트를 뺀 모든 항목에 그 값을 쓴다.
+
+    고정값이 없으면 기준과 val 의 거리를 쓰고, 거리가 0 인 항목은 None 으로 둔다 (최소 임계값이 정해지지 않았다).
+    """
+    if S.FIXED_THRESHOLD is not None:
+        return {c: None if c in S.READ_EVENTS else S.FIXED_THRESHOLD for c in val_distances}
     return {c: None if c in S.READ_EVENTS or not exceeds(d, 0) else d for c, d in val_distances.items()}
 
 
@@ -63,7 +75,8 @@ def build(model_version, train_path: Path | str | None = None, reference_blocks:
     reference, val = (exclude_confirmed(e) for e in (events.iloc[:reference_blocks], events.iloc[reference_blocks:]))
     known = set(reference.map(combination))
     table, val_table = block_table(reference), block_table(val, known)
-    return Baseline(table, known, propose_thresholds(distances(table, val_table)), str(model_version), len(val_table))
+    return Baseline(table, known, propose_thresholds(distances(table, val_table)), str(model_version), len(val_table),
+                    threshold_method())
 
 
 def save(base: Baseline, folder: Path | str) -> Path:

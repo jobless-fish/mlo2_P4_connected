@@ -4,7 +4,7 @@
   DRIFT_BASELINE_DIR      비교 기준을 둔 로컬 폴더. 비우면 MLflow 의 champion 버전에서 불러온다
   MLFLOW_TRACKING_URI, MODEL_NAME   MLflow 주소와 모델 이름 (① training.config 와 같은 이름)
   PROJECT_DIR, DATA_DIR, REPORTS_DIR, OPS_DB(→ DB_PATH)   경로
-항목별 임계값은 여기 없다. 비교 기준과 함께 만들어 저장한다 (monitoring.baseline).
+임계값은 비교 기준을 만들 때 함께 저장된다 (monitoring.baseline). FIXED_THRESHOLD 를 바꾸면 기준도 다시 만들어야 한다.
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ REFERENCE_BLOCKS = 96_000               # train 앞부분 = 모델이 학습한 
 VAL_BLOCKS = 24_000                     # train 뒷부분 = val. 임계값을 구하는 데 쓴다
 CHAMPION_ALIAS = "champion"             # ① training.config 와 같은 별칭
 BASELINE_ARTIFACT = "drift_baseline"    # MLflow 실행에 붙이는 폴더 이름
+FIXED_THRESHOLD: float | None = 0.01    # 모든 항목에 쓰는 임시 임계값. None 이면 항목마다 기준과 val 의 거리로 정한다
 DISTANCE_TOLERANCE = 1e-9               # 이보다 작은 거리 차이는 소수점 계산 오차로 보고 같다고 본다
 
 
