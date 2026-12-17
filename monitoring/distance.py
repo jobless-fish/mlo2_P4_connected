@@ -5,7 +5,7 @@
 HTML 리포트의 표시는 판정(monitoring.drift)과 맞춘다.
 - 항목별 임계값에 계산 오차(DISTANCE_TOLERANCE)를 더해 넘긴다. Evidently 는 "이상"으로 판정하므로 "초과"와 같아진다
 - 임계값이 없는 항목은 거리의 최댓값보다 큰 REPORT_NEVER 를 넘겨 드리프트로 표시되지 않게 한다
-- 한 항목이라도 넘으면 데이터 전체를 드리프트로 표시한다
+- 임계값을 넘은 항목이 MIN_EXCEEDED 개 이상이면 데이터 전체를 드리프트로 표시한다
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ def distances(reference: pd.DataFrame, current: pd.DataFrame, thresholds: dict[s
     limits = {c: (thresholds or {}).get(c) for c in columns}
     definition = DataDefinition(categorical_columns=columns)
     preset = DataDriftPreset(
-        columns=columns, method="jensenshannon", drift_share=1 / len(columns),
+        columns=columns, method="jensenshannon", drift_share=S.MIN_EXCEEDED / len(columns),
         per_column_threshold={c: REPORT_NEVER if t is None else t + S.DISTANCE_TOLERANCE for c, t in limits.items()})
     snap = Report([preset]).run(
         current_data=Dataset.from_pandas(current[columns].astype(str), data_definition=definition),

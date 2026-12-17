@@ -4,7 +4,7 @@
   DRIFT_BASELINE_DIR      비교 기준을 둔 로컬 폴더. 비우면 MLflow 의 champion 버전에서 불러온다
   MLFLOW_TRACKING_URI, MODEL_NAME   MLflow 주소와 모델 이름 (① training.config 와 같은 이름)
   PROJECT_DIR, DATA_DIR, REPORTS_DIR, OPS_DB(→ DB_PATH)   경로
-임계값은 비교 기준을 만들 때 함께 저장된다 (monitoring.baseline). FIXED_THRESHOLD 를 바꾸면 기준도 다시 만들어야 한다.
+임계값은 비교 기준을 만들 때 함께 저장된다 (monitoring.baseline). MIN_THRESHOLD 를 바꾸면 기준도 다시 만들어야 한다.
 """
 from __future__ import annotations
 
@@ -21,9 +21,11 @@ except Exception:                       # part4 브랜치만 단독으로 받았
 FEATURES: list[str] = list(_FEATURES)
 DRIFT_DAY = "drift"                     # 드리프트 배치의 day 값
 CONFIRMED_EVENTS = ["E7", "E8", "E10", "E12", "E13", "E14", "E15", "E17", "E19", "E27"]   # 확정 패턴 (①)
-READ_EVENTS = ["E2", "E3", "E4"]        # 읽기. 평소에도 크게 변해 거리만 기록하고 판정에서 뺀다
+READ_EVENTS = ["E2", "E3", "E4"]        # 읽기. 처음 보는 흐름을 가릴 때 조합에서 뺀다
 EVENT_ITEMS = [e for e in FEATURES if e not in CONFIRMED_EVENTS]
 FLOW_GROUPS = ["쓰기 멈춤", "복제·여분 삭제", "삭제 오류", "삭제 뒤 저장"]
+JUDGED_ITEMS = FLOW_GROUPS              # 판정에 쓰는 항목. 나머지는 거리만 기록한다
+MIN_EXCEEDED = 2                        # 판정 항목 가운데 이 개수 이상이 임계값을 넘으면 드리프트
 FLOW_ALL = "흐름 전체"
 FLOW_NEW = "처음 보는 흐름"
 FLOW_NORMAL = "정상 흐름"
@@ -32,7 +34,7 @@ REFERENCE_BLOCKS = 96_000               # train 앞부분 = 모델이 학습한 
 VAL_BLOCKS = 24_000                     # train 뒷부분 = val. 임계값을 구하는 데 쓴다
 CHAMPION_ALIAS = "champion"             # ① training.config 와 같은 별칭
 BASELINE_ARTIFACT = "drift_baseline"    # MLflow 실행에 붙이는 폴더 이름
-FIXED_THRESHOLD: float | None = 0.01    # 모든 항목에 쓰는 임시 임계값. None 이면 항목마다 기준과 val 의 거리로 정한다
+MIN_THRESHOLD = 0.01                    # 임계값의 최솟값. 기준과 val 의 거리가 이보다 작은 항목에 쓴다
 DISTANCE_TOLERANCE = 1e-9               # 이보다 작은 거리 차이는 소수점 계산 오차로 보고 같다고 본다
 
 
