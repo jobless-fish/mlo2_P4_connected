@@ -35,6 +35,15 @@ Docker bridge가 `172.17.0.1`인지 확인한다. 다르면 `.env`의 `AIRFLOW_B
 
 `ALWAYS_ON=1`은 ③의 상시 감시·정리·내보내기를 켠다. 기본 보관 정책은 판정·정답 7일, Airflow 로그 3일이다. 대시보드의 판정·정답 행 수는 **현재 보관 중인 행 수**이며 아직 정리되지 않은 오래된 행을 포함할 수 있다. 그래프는 최근 최대 1,000행 기준이다. alerts·drift를 7일 누적으로 오해하지 않는다. 보관 정책·표시 기준을 바꾸면 `./ops.sh up`을 다시 실행한다. 같은 .env에서 Airflow와 대시보드로 전달된다.
 
+### 메일 수신과 태스크 시간 제한
+
+기본 메일 서버는 MailHog이며 실제 메일함 발송은 선택 사항이다. `deploy/server.env.example`의 키를 서버 `.env`에 설정하고 `./ops.sh up`으로 Airflow Compose에 다시 반영한다. `.env`를 저장하거나 컨테이너를 단순 restart하는 것만으로 환경변수가 갱신되지는 않는다.
+
+- 실제 Gmail을 사용할 경우 `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER`(발신 계정), `SMTP_PASSWORD`(앱 비밀번호), `ALERT_EMAIL_TO`(수신 주소)를 지정한다. 여러 수신자는 쉼표로 구분한다. 계정·비밀번호는 채팅·Git·공개 설정에 올리지 않는다.
+- `SMTP_SECURITY`가 빈칸이면 587은 STARTTLS, 465는 SSL을 선택한다. `ALERT_EMAIL_FROM`이 빈칸이면 `SMTP_USER`를 쓰고, 그 값도 없으면 기존 MailHog 발신 주소를 사용한다.
+- 설정 후 서버에서 `docker compose -f compose.airflow.yml exec -T airflow-scheduler python /opt/project/dags/common/notify.py --test`로 실제 발송 결과를 확인한다. 이 명령은 Slack #pipeline과 메일에 시험 알림을 보내므로 채널·수신 계정이 준비된 뒤 실행한다. `ok=true`는 두 채널 모두 성공했다는 뜻이며, 메일만 성공하면 `sent_to`에 email이 있어도 `ok=false`일 수 있다. MailHog 확인과 실제 외부 메일함 도착 증빙은 구분한다. 이번 문서 보완에서 실제 Gmail 발송을 수행한 것은 아니다.
+- `MONITOR_TIMEOUT_SEC`, `TASK_TIMEOUT_SEC`는 초 단위이며 빈칸이면 ③ 기본값을 따른다. 감시는 평소 300초·시연 60초·상시 운영 120초, 다른 태스크는 1800초다. `0`은 시간 제한을 해제하므로 멈춘 작업 감지가 필요하면 빈칸 또는 유효한 제한을 유지한다.
+
 ## 4. 데이터 준비
 
 원본과 운영 데이터는 Git에 없다. ①의 [training/README.md](../training/README.md) 시간순 분할 명령으로 `data/occurrence_split/train.csv`, `data/day_01.csv`~`day_10.csv`를 준비한다. Linux에서는 Python 3.11 환경의 다음 모듈을 사용한다.
