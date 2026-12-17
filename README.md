@@ -1,3 +1,93 @@
+# HDFS 로그 이상 탐지 MLOps
+
+HDFS 블록 하나하나가 정상인지 이상인지 판정하고, 학습·배포·감시·재학습·롤백을 자동으로 돌리는 시스템이다. 데이터는 LogHub HDFS_v1(블록 575,061개, 원본 로그 약 1,100만 줄)이다.
+
+> 지금 실제로 동작하는 것은 **블록 단위** 흐름(끝난 블록의 E1~E29 개수를 한 번에 판정)이다. **로그 단위** 흐름(원본 로그를 한 줄씩 받아 블록 진행 중에 판정)은 ① 부분만 구현됐고, ②의 `/ingest`가 생겨야 이어진다. 설계는 로그 단위 조기 탐지 파이프라인 기획안 v4를 따른다.
+
+## 한눈에 보기: 파트와 폴더
+
+| 파트 | 폴더 | 하는 일 |
+| --- | --- | --- |
+| ① 데이터·모델 | `data_prep/`, `training/` | 분할, 학습, MLflow 등록, 게이트(승격 판단), 로그 파서·규칙·로그 단위 평가 |
+| ② API·송신 | `api/`, `streamer/` | FastAPI 판정 서버(`/predict`, `/reload`, `/health`), 판정·정답을 운영 DB에 기록 |
+| ③ 자동화 | `dags/` | Airflow DAG: 감시·알림·롤백, 드리프트 검사, 재학습, 정리, 허브 전송 |
+| ④ 드리프트 | `monitoring/` | 학습 블록 대비 분포 변화 판정, 리포트·DB 기록 |
+| ⑤ 대시보드 | `dashboard/` | Streamlit 화면. 운영 DB·MLflow를 15초마다 조회 |
+| 공통 | `compose*.yml`, `k8s/`, `deploy/`, `docs/`, `tests/` | 실행 구성, 쿠버네티스 시연, 설명서, 시험 |
+
+## 데이터 흐름
+
+```text
+[원본, Git 제외 → data/]
+  HDFS.log (원본 로그)        preprocessed/Event_occurrence_matrix.csv (블록별 E1~E29 개수)
+  preprocessed/HDFS.log_templates.csv (템플릿 29개)   preprocessed/Event_traces.csv (블록별 이벤트 순서)
+        │
+        │ ① python -m data_prep.hdfs.split   (블록 단위 분할: 앞 120,000 = train, 나머지 455,061 = test)
+        ▼
+  data/occurrence_split/{train,test}.csv     data/traces_split/{train,test}.csv
+        │
+        │ train 안에서 다시 앞 96,000 = 학습, 뒤 24,000 = 검증 (training.features.time_split)
+        ▼
+  [블록 단위]  training.train        → 모델 → MLflow(hdfs-anomaly) challenger → 게이트 → champion
+  [로그 단위]  training.log_parser   → data/parsed/train_events.parquet (줄마다 시각·블록·이벤트)
+               training.rules        → data/rules/rules.json (즉시 경보 이벤트 10종)
+               training.snapshot     → data/snapshots/<날짜>/prefix_train.parquet (블록의 모든 중간 시점)
+               training.stream_compare / stream_train → 비교표(reports/part1/stream/), MLflow 등록
+```
+
+- 학습·검증·규칙 추출은 train에서만 한다. test는 운영 재생(송신)과 시연에만 쓴다.
+- `data/`, `reports/`, `mlflow.db`, `mlruns/`, `db/`는 Git에 넣지 않는다. 각자 위 명령으로 만든다.
+
+## 전체 시스템 흐름 (지금 동작하는 블록 단위)
+
+```text
+ 송신(streamer / dags/common/replay.py)
+   │  블록의 E1~E29 개수
+   ▼
+ ② API (FastAPI)  POST /predict ──► champion 모델 판정 ──► db/ops.db: predictions
+   ▲   /reload                                              labels (정답)
+   │                                                        alerts, drift, drift_items
+   │ 새 champion                                                 │
+ MLflow Registry ◄── challenger ── ① 학습·게이트 ◄── ③ train_dag  │
+   (champion / previous)                               ▲          │
+                                                       │ 드리프트  │
+ ③ monitor_dag : 경보율 감시 → 알림 메일, 급증 시 previous로 롤백 ◄┤
+ ④ drift_dag   : monitoring.run_drift → 분포 변화면 재학습 트리거 ◄┤
+ ③ cleanup_dag / export_dag / hubpush_dag : 정리, 요약 내보내기   ◄┤
+                                                                  ▼
+ ⑤ 대시보드 (Streamlit) : ops.db + MLflow 15초 조회, 메뉴 4개(데이터·모델, API·송신, 자동화, 드리프트)
+```
+
+## 로그 단위로 바뀌는 부분 (진행 중)
+
+```text
+ 송신기 ─(원본 로그 한 줄, seq)─► POST /ingest ─► 파싱(E1~E29) ─► block_state 갱신
+                                                    │
+                       즉시 경보 규칙 10종 ─► 모델(31열: E1~E29 + 로그 수 + 경과 초, 임계값 0.4)
+                                                    │
+ monitor_dag : 무로그·종료 규칙 (쓰기 미완료 600초 → 이상, 삭제 완료 뒤 1,800초 → 닫기) → 정답 연결 → 재학습
+```
+
+| 단계 | 상태 |
+| --- | --- |
+| ① 파서·규칙·중간 시점 학습·로그 단위 평가·게이트 | 완료 (`training/`, 검증 블록 F1 0.964) |
+| ② `/ingest`, `raw_logs`·`block_state`·`quarantine` 표, 송신기 | 미구현 |
+| ③ `initial_train` DAG, 종료 규칙 점검, 닫힌 블록 재학습 | 미구현 |
+| ④ 닫힌 블록 기준 드리프트 | 미구현 (지금은 Event_traces 파일 입력) |
+| ⑤ 열린 블록·경보 근거 화면 | 미구현 |
+
+로그 단위 모델은 ②가 준비될 때까지 승격되지 않는다(`STREAM_SERVING_READY=1`일 때만 게이트 통과).
+
+## 파트별 자세한 설명
+
+- ①: [training/README.md](training/README.md)
+- ③: [dags/README.md](dags/README.md)
+- ④: [monitoring/README.md](monitoring/README.md)
+- ⑤: [dashboard/README.md](dashboard/README.md)
+- 통합 실행: [docs/INTEGRATION.md](docs/INTEGRATION.md), 설치: [docs/INSTALLATION.md](docs/INSTALLATION.md), 운영: [docs/OPERATIONS.md](docs/OPERATIONS.md)
+
+---
+
 # 파트별 데이터 대시보드
 
 공용 운영 DB와 MLflow를 직접 조회하는 Streamlit 대시보드다. 파트별 결과 파일 등록은 보조 기능으로 유지한다.
