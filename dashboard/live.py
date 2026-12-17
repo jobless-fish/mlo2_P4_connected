@@ -116,6 +116,10 @@ def read_alert_history(path, bucket_seconds=60, minutes=60):
         connection.close()
 
 
+STREAM_METRICS = ('block_recall', 'block_precision', 'block_f1', 'detect_delay_logs_p50', 'detect_delay_sec_p50',
+                  'false_alerts_per_1k_normal', 'alerts_per_day', 'cost')   # ① training.config.STREAM_METRICS
+
+
 def read_models(uri, client=None, limit=100):
     if client is None:
         from mlflow.tracking import MlflowClient
@@ -150,6 +154,11 @@ def read_models(uri, client=None, limit=100):
             'version_reason': tags.get('version_reason'), 'trigger': tags.get('trigger'),
             'data_version': tags.get('data_version'), 'base_champion': tags.get('base_champion'),
             'mcc': metrics.get('mcc'),
+            # 로그 단위 모델(① stream_train): 태그 pipeline=stream, 지표는 블록 단위 재생 평가값
+            'pipeline': tags.get('pipeline') or run_tags.get('pipeline'),
+            'template_dict_version': tags.get('template_dict_version'), 'rules_hash': tags.get('rules_hash'),
+            'train_range': tags.get('train_range'),
+            **{key: metrics.get(key) for key in STREAM_METRICS},
             'threshold': tags.get('threshold'), 'gate_result': tags.get('gate_result'),
             'reason': tags.get('gate_reason'),
             'ts': display_time(datetime.fromtimestamp(stamp / 1000, timezone.utc).isoformat()) if stamp else None,
@@ -159,7 +168,8 @@ def read_models(uri, client=None, limit=100):
 
 
 ARTIFACTS = ('confusion_matrix.png', 'feature_importance.png',
-             'feature_importance.csv', 'recall_by_anomaly_type.csv')
+             'feature_importance.csv', 'recall_by_anomaly_type.csv',
+             'thresholds.csv', 'types.csv', 'error_cases.csv')      # 뒤 3개: 로그 단위 모델 evaluation/
 
 
 def read_evaluation_artifacts(uri, run_id, client=None, max_bytes=20 * 1024 * 1024):
@@ -237,3 +247,15 @@ def read_replay_state(path=None):
         return text
     except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         return None
+
+
+HEALTH_KEYS = ('status', 'model_version', 'rules_version', 'template_dict_version', 'threshold', 'mode', 'last_received')
+
+
+def read_health(url, timeout=3):
+    """② API /health 를 읽는다(기획안 v4: status·버전·임계값·mode·마지막 수신 시각). 없는 키는 None 으로 둔다."""
+    with urllib.request.urlopen(url, timeout=timeout) as response:
+        value = json.loads(response.read(64 * 1024).decode('utf-8'))
+    if not isinstance(value, dict):
+        raise ValueError('health 응답이 JSON 객체가 아닙니다.')
+    return {key: value.get(key) for key in HEALTH_KEYS}

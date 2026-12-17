@@ -10,12 +10,12 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dashboard import hub_auth
-from dashboard.catalog import FIELD_LABELS, KINDS, PARTS
+from dashboard.catalog import FIELD_ALIASES, FIELD_LABELS, KINDS, PARTS
 from dashboard.storage import BOOLEAN, MAX_BYTES, Registry, normalize, parse_table, validate_mapping
-from dashboard.live import read_table, read_models, read_dag_runs, read_replay_state, display_time
-from dashboard.views import render_models, render_table_charts, render_dag_chart, evaluation_files, render_alert_history
+from dashboard.live import read_replay_state, display_time
+from dashboard import screens, stream_monitor, stream_screens
 
-st.set_page_config(page_title='HDFS · 파트별 데이터 허브', page_icon='📊', layout='wide')
+st.set_page_config(page_title='HDFS · 운영 대시보드', page_icon='📊', layout='wide', initial_sidebar_state='collapsed')
 
 
 def check_access():
@@ -67,7 +67,8 @@ def register_data(registry, part):
     mapping, bool_values = {}, {}
     for index, field in enumerate(required + optional):
         options = [''] + columns
-        match = next((column for column in columns if column.casefold().replace('_', '') == field.casefold().replace('_', '')), '')
+        names = {name.casefold().replace('_', '') for name in [field] + FIELD_ALIASES.get(field, [])}
+        match = next((column for column in columns if column.casefold().replace('_', '') in names), '')
         selected = st.selectbox(
             f'{FIELD_LABELS[field]} ({field})' + (' · 필수' if field in required else ' · 선택'),
             options, index=options.index(match), format_func=lambda value: value or '연결하지 않음',
@@ -138,6 +139,20 @@ def render_dataset(metadata, records):
             st.line_chart(values)
     elif kind == 'dag_runs':
         st.caption('파일에 담긴 실행 상태입니다. Airflow의 현재 상태를 직접 조회하지 않습니다.')
+    elif kind == 'stream_comparison':
+        metrics = [c for c in ['block_f1', 'block_recall', 'block_precision'] if c in frame]
+        if metrics:
+            st.bar_chart(frame.set_index('config')[metrics])
+    elif kind == 'stream_thresholds':
+        for column, title in (('false_alerts_per_1k_normal', '정상 1,000개당 오경보 (게이트 40 이하)'), ('cost', '비용')):
+            if column in frame and frame['threshold'].notna().any():
+                st.caption(title)
+                st.line_chart(frame.dropna(subset=['threshold']).pivot_table(index='threshold', columns='config', values=column))
+    elif kind == 'stream_types':
+        if 'recall' in frame:
+            st.bar_chart(frame.set_index('type')[['recall']])
+    elif kind == 'stream_error_cases':
+        st.bar_chart(frame['case_kind'].value_counts().rename('사례 수'))
     st.dataframe(frame.head(100), hide_index=True, use_container_width=True)
     st.caption(f'앞 {min(len(frame), 100):,}행 표시 / 전체 {len(frame):,}행')
     with st.expander('이 파일의 열 연결 설정'):
@@ -146,103 +161,27 @@ def render_dataset(metadata, records):
                      hide_index=True, use_container_width=True)
 
 
-@st.fragment(run_every='15s')
-def render_live(part):
-    from datetime import datetime, timezone
-    st.caption('운영 DB·MLflow 직접 조회 · 15초마다 갱신 · 화면 시각은 KST · DB 저장은 UTC')
-    if st.button('지금 새로 조회', key=f'refresh_{part}') and part == 'model':
-        evaluation_files.clear()
-    st.caption('조회 시각(KST): ' + display_time(datetime.now(timezone.utc).isoformat()))
-    replay = read_replay_state()
-    if replay:
-        st.info(replay)
-    if part == 'model':
-        try:
-            rows, truncated = read_models(os.getenv('MLFLOW_TRACKING_URI', 'http://localhost:5000'))
-            st.subheader('MLflow 모델 버전·별칭')
-            st.caption('hdfs-anomaly의 별칭·태그·검증 지표입니다. API가 현재 로드한 버전과는 다를 수 있습니다.')
-            if truncated:
-                st.warning('일반 버전은 최대 100개까지 조회합니다. champion·previous 대상은 목록 밖에서도 추가 조회합니다.')
-            if rows:
-                render_models(rows, os.getenv('MLFLOW_TRACKING_URI', 'http://localhost:5000'))
-                st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-                aliases = [row for row in rows if {'champion', 'previous'} & set(row['alias'].split(', '))]
-                st.write('운영·직전 모델 별칭')
-                if aliases:
-                    st.dataframe(pd.DataFrame(aliases), hide_index=True, use_container_width=True)
-                else:
-                    st.info('조회한 버전 목록에 champion·previous 별칭이 없습니다.')
-            else:
-                st.info('연결은 성공했으나 등록된 hdfs-anomaly 버전이 없습니다.')
-        except Exception as error:
-            st.error(f'MLflow 조회 실패 ({type(error).__name__}). 서버 주소와 실행 상태를 확인해 주세요.')
-        return
-    tables = {'api': ['predictions', 'labels'], 'automation': ['alerts'], 'drift': ['drift']}[part]
-    path = os.getenv('OPS_DB') or os.getenv('DB_PATH') or 'db/ops.db'
-    if part in ('api', 'automation'):
-        render_alert_history(path)
-    for table in tables:
-        st.subheader(table)
-        try:
-            total, rows = read_table(path, table)
-            retained = table in ('predictions', 'labels') and os.getenv('ALWAYS_ON') == '1'
-            scope = f"보관 중 {total:,}행 · 보관 정책 {os.getenv('KEEP_DAYS', '7')}일" if retained else f'전체 {total:,}행'
-            st.caption(scope + ' · 최근 삽입 순 최대 1,000행 표시')
-            if rows:
-                render_table_charts(table, rows)
-                st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-            else:
-                st.info('표 조회 성공 · 아직 기록이 없습니다.')
-        except Exception as error:
-            st.error(f'{table} 조회 실패 ({type(error).__name__}). DB 파일·표·공유 경로를 확인해 주세요.')
-    if part == 'automation':
-        st.subheader('Airflow DAG 실행 상태')
-        url = os.getenv('AIRFLOW_API_URL', '')
-        if not url:
-            st.info('Airflow API 주소 미설정 · 알림 표만 조회합니다.')
-        else:
-            try:
-                rows = read_dag_runs(url, os.getenv('AIRFLOW_API_USER', ''), os.getenv('AIRFLOW_API_PASSWORD', ''))
-                st.caption('DAG별 최근 20개 실행 · 개별 태스크의 재시도 횟수는 조회하지 않습니다.')
-                if rows:
-                    render_dag_chart(rows)
-                    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-                else:
-                    st.info('API 조회 성공 · 아직 DAG 실행 기록이 없습니다.')
-            except Exception as error:
-                st.error(f'Airflow API 조회 실패 ({type(error).__name__}). 실행 상태·계정·DAG 등록 여부를 확인해 주세요.')
+STREAM_TABS = ['실시간', '블록', '누적', '모델', '자동화', '드리프트', '등록 파일']
+TABS = ['실시간', '누적', '모델', '자동화', '드리프트', '등록 파일']
 
 
-def main():
-    check_access()
-    if notice := os.getenv('DASHBOARD_DATA_NOTICE', ''):
-        st.warning(notice)
-    with st.sidebar:
-        st.markdown('### HDFS · 데이터 허브')
-        part = st.radio('파트별 메뉴', list(PARTS), format_func=lambda value: PARTS[value])
-        st.divider()
-        st.caption('운영 기록과 모델 정보를 직접 조회합니다.')
-        if url := os.getenv('DASHBOARD_PUBLIC_URL', ''):
-            st.link_button('팀 공동 접속 주소', url)
-        source = st.radio('조회 방식', ['실시간 조회', '등록 파일 조회·추가'])
-    st.title(PARTS[part])
-    if source == '실시간 조회':
-        render_live(part)
-        return
-    st.caption('보조 기능 · 데이터 종류 지정 → 열 의미 연결 → 서버 등록 → 화면 반영')
+def registered_files():
+    st.caption('보조 기능 · 파트별 결과 파일을 서버에 등록하고 조회합니다. 서버의 라이브 상태가 아닙니다.')
     registry = Registry(os.getenv('DASHBOARD_DATA_DIR', 'storage/dashboard'))
-    registered = registry.list(part)
-    a, b, c = st.columns(3)
-    a.metric('등록 데이터', f'{len(registered)}개')
-    b.metric('등록 행 수', f"{sum(row['row_count'] for row in registered):,}행")
-    c.metric('외부 서비스 연결', '미연결')
-    if message := st.session_state.pop('saved_notice', None):
-        st.success(message)
-    view, settings = st.tabs(['등록 데이터 보기', '데이터 추가·설정'])
-    with view:
-        if not registered:
+    left, right = st.columns([1, 3])
+    with left:
+        part = st.radio('파트', list(PARTS), format_func=lambda value: PARTS[value], key='file_part')
+        registered = registry.list(part)
+        st.metric('등록 데이터', f'{len(registered)}개')
+        st.metric('등록 행 수', f"{sum(row['row_count'] for row in registered):,}행")
+        mode = st.radio('작업', ['등록 데이터 보기', '데이터 추가·설정'], key='file_mode')
+    with right:
+        if message := st.session_state.pop('saved_notice', None):
+            st.success(message)
+        if mode == '데이터 추가·설정':
+            register_data(registry, part)
+        elif not registered:
             st.info('이 파트에 등록한 데이터가 없습니다. 데이터 추가·설정에서 시작해 주세요.')
-            st.markdown('#### 이 파트가 받을 데이터')
             for value in KINDS.values():
                 if value[1] == part:
                     st.write('• ' + value[0])
@@ -256,9 +195,91 @@ def main():
                 render_dataset(metadata, records)
             except (ValueError, OSError) as error:
                 st.error(f'등록 파일을 읽지 못했습니다: {error}')
-    with settings:
-        register_data(registry, part)
 
+
+def topbar():
+    from datetime import datetime, timezone
+    with st.container(key='topbar'):
+        title, status, options = st.columns([2.3, 3.2, 1.2], vertical_alignment='center')
+        title.markdown('#### HDFS 로그 이상 탐지 · 운영 대시보드')
+        notes = [f"조회 {display_time(datetime.now(timezone.utc).isoformat())[11:19]} KST"]
+        if stream_monitor.is_stream(screens.db_path()):
+            notes.append('로그 단위 표(raw_logs·block_state) 기준 화면')
+        if replay := read_replay_state():
+            notes.append(replay)
+        if notice := os.getenv('DASHBOARD_DATA_NOTICE', ''):
+            notes.append('⚠ ' + notice)
+        status.caption(' · '.join(notes))
+        with options.popover('화면 설정', icon=':material/tune:', width='stretch'):
+            st.radio('실시간 범위', [30, 60, 180], index=1, format_func=lambda m: f'최근 {m}분', key='rt_minutes', horizontal=True)
+            st.radio('집계 간격', [30, 60, 300], index=1, format_func=lambda s: f'{s}초' if s < 60 else f'{s // 60}분',
+                     key='rt_bucket', horizontal=True)
+            st.toggle('자동 갱신 (15초)', value=True, key='auto_refresh')
+            if st.button('지금 새로 조회', icon=':material/refresh:', width='stretch'):
+                st.cache_data.clear()
+                st.rerun()
+            if url := os.getenv('DASHBOARD_PUBLIC_URL', ''):
+                st.link_button('팀 공동 접속 주소', url)
+            st.caption('DB 저장은 UTC · 화면 표시는 KST · 미확인 값은 0으로 채우지 않습니다.')
+
+
+def main():
+    check_access()
+    screens.css()
+    topbar()
+    every = '15s' if st.session_state.get('auto_refresh', True) else None
+    minutes = st.session_state.get('rt_minutes', 60)
+    bucket = st.session_state.get('rt_bucket', 60)
+    if stream_monitor.is_stream(screens.db_path()):
+        stream_main(every, minutes, bucket)
+        return
+    tabs = st.tabs(TABS, key='tab', on_change='rerun')
+    with tabs[0]:
+        if tabs[0].open:
+            st.fragment(run_every=every)(screens.realtime_tab)(minutes, bucket)
+    with tabs[1]:
+        if tabs[1].open:
+            st.fragment(run_every=every)(screens.cumulative_tab)()
+    with tabs[2]:
+        if tabs[2].open:
+            screens.model_tab()
+    with tabs[3]:
+        if tabs[3].open:
+            st.fragment(run_every=every)(screens.automation_tab)()
+    with tabs[4]:
+        if tabs[4].open:
+            screens.drift_tab()
+    with tabs[5]:
+        if tabs[5].open:
+            with st.container(key='full-files'):
+                registered_files()
+
+
+def stream_main(every, minutes, bucket):
+    """운영 DB에 로그 단위 표(raw_logs·block_state)가 있을 때의 탭 구성."""
+    tabs = st.tabs(STREAM_TABS, key='tab', on_change='rerun')
+    with tabs[0]:
+        if tabs[0].open:
+            st.fragment(run_every=every)(stream_screens.realtime_tab)(minutes, bucket)
+    with tabs[1]:
+        if tabs[1].open:
+            st.fragment(run_every=every)(stream_screens.blocks_tab)()
+    with tabs[2]:
+        if tabs[2].open:
+            st.fragment(run_every=every)(stream_screens.cumulative_tab)()
+    with tabs[3]:
+        if tabs[3].open:
+            screens.model_tab(health=stream_screens.health() or {'error': 'API_HEALTH_URL 미설정'})
+    with tabs[4]:
+        if tabs[4].open:
+            st.fragment(run_every=every)(screens.automation_tab)()
+    with tabs[5]:
+        if tabs[5].open:
+            screens.drift_tab()
+    with tabs[6]:
+        if tabs[6].open:
+            with st.container(key='full-files'):
+                registered_files()
 
 if __name__ == '__main__':
     main()

@@ -13,7 +13,7 @@ from streamlit.testing.v1 import AppTest
 
 
 class AppTests(unittest.TestCase):
-    def test_server_replay_and_five_dags(self):
+    def test_replay_caption_and_five_dags(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'state.json'
             path.write_text(json.dumps(dict(label='5일차', rows=648, status='sending',
@@ -29,23 +29,22 @@ class AppTests(unittest.TestCase):
                     'monitor_dag,train_dag,drift_dag,export_dag,cleanup_dag'}), \
                 patch('dashboard.live.read_models', return_value=([], False)), \
                 patch('dashboard.live.read_table', return_value=(0, [])), \
-                patch('dashboard.views.read_alert_history', return_value={
-                    'buckets': [], 'rollbacks': [], 'rollback_error': None,
-                    'invalid_timestamps': 0}), \
                 patch('urllib.request.urlopen', side_effect=lambda *a, **k: BytesIO(payload)):
                 app = AppTest.from_file(str(Path(__file__).with_name('app.py')), default_timeout=30).run()
-                app.sidebar.radio[0].set_value('automation').run()
+                self.assertFalse(app.exception)
+                self.assertTrue(any('5일차 648건' in item.value for item in app.caption))
+                self.assertTrue(any('12-10 21:00~12-10 22:00 KST' in item.value for item in app.caption))
+                app.session_state['tab'] = '자동화'
+                app.run()
                 self.assertFalse(app.exception)
                 self.assertFalse(app.error)
-                self.assertTrue(any('5일차 648건' in item.value for item in app.info))
-                self.assertEqual(set(app.dataframe[-1].value['dag_id']),
+                frame = app.dataframe[0].value
+                self.assertEqual(set(frame['dag_id']),
                     {'monitor_dag', 'train_dag', 'drift_dag', 'export_dag', 'cleanup_dag'})
-                self.assertTrue(any('12-10 21:00~12-10 22:00 KST' in item.value for item in app.info))
-                self.assertEqual(app.dataframe[-1].value.iloc[0]['ts'], '2026-12-10T21:00:00+09:00')
-                self.assertTrue(any('조회 시각(KST)' in item.value for item in app.caption))
+                self.assertEqual(frame.iloc[0]['시각(KST)'], '12-10 21:00')
                 self.assertFalse(absent_db.exists())
 
-    def test_live_menus_and_file_mode(self):
+    def test_tabs_and_file_mode(self):
         from dashboard.ops_schema import initialize
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / 'ops.db'
@@ -73,15 +72,19 @@ class AppTests(unittest.TestCase):
                 self.assertFalse(app.exception)
                 self.assertFalse(app.error)
                 self.assertTrue(app.dataframe)
-                models.assert_called_once_with('http://mlflow.invalid:5000')
-                for part in ('api', 'automation', 'drift'):
-                    app.sidebar.radio[0].set_value(part).run()
-                    self.assertFalse(app.exception)
-                    self.assertFalse(app.error)
-                    self.assertTrue(app.dataframe)
-                app.sidebar.radio[1].set_value('등록 파일 조회·추가').run()
+                self.assertTrue(app.metric)
+                for tab in ('누적', '모델', '자동화', '드리프트'):
+                    app.session_state['tab'] = tab
+                    app.run()
+                    self.assertFalse(app.exception, tab)
+                    self.assertFalse(app.error, tab)
+                    self.assertTrue(app.dataframe, tab)
+                app.session_state['tab'] = '등록 파일'
+                app.run()
+                app.radio(key='file_mode').set_value('데이터 추가·설정').run()
                 self.assertFalse(app.exception)
                 self.assertTrue(app.file_uploader)
+                models.assert_called_once_with('http://mlflow.invalid:5000')
                 dags.assert_called_once()
                 network.assert_not_called()
 
