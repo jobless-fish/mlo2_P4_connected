@@ -3,8 +3,8 @@
 - 입력: Event_traces 형태의 CSV (monitoring.blocks). 확정 패턴이 있는 블록은 뺀다
 - 기준: champion 이 학습한 블록 (monitoring.baseline)
 - 항목: 이벤트별 횟수 분포와 이벤트 묶음 분포. 항목마다 Jensen-Shannon 거리를 잰다 (monitoring.distance)
-- 판정: 거리 > 임계값 인 항목이 하나라도 있으면 드리프트. 임계값은 기준에 저장된 항목별 값을 쓴다
-  임계값이 없는 항목(읽기 이벤트 등)은 거리만 기록하고 판정에 쓰지 않는다
+- 판정: 주요 이벤트 묶음 4개 가운데 2개 이상의 거리가 임계값을 넘으면 드리프트 (settings.JUDGED_ITEMS, MIN_EXCEEDED)
+  임계값은 기준에 저장된 항목별 값을 쓴다. 나머지 항목은 임계값 없이 거리만 기록한다
 - drift_share = 임계값을 넘은 항목 수 ÷ 임계값이 있는 항목 수
 - 기록: drift 표 1행, drift_items 표에 항목마다 1행 (같은 ts·day), reports/drift_{day}.html
   같은 일차를 다시 검사하면 리포트 파일을 덮어쓴다
@@ -81,7 +81,7 @@ def measure(day, current_path, base: B.Baseline | None = None, save_report: bool
     if not judged:
         raise ValueError("임계값이 있는 항목이 없어 판정할 수 없습니다. 드리프트 기준을 확인하세요")
     over = [i["name"] for i in judged if i["exceeded"]]
-    return {"day": d, "drift_share": len(over) / len(judged), "detected": bool(over),
+    return {"day": d, "drift_share": len(over) / len(judged), "detected": len(over) >= S.MIN_EXCEEDED,
             "report_path": str(report) if report else None, "rows": len(current), "drifted_cols": over,
             "items": items, "model_version": base.model_version}
 
