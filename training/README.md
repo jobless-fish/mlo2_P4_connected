@@ -8,7 +8,7 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 
 | 항목 | 상태 | 근거 |
 | --- | --- | --- |
-| 시간순 분할 (`data_prep/split.py`) | 구현·검증 | train 345,036행(이상 3.23%), day 1~10 각 23,002~23,003행 — 명세서 4-2 와 일치 |
+| 시간순 분할 (`data_prep/hdfs/split.py`) | 구현·검증 | train 345,036행(이상 3.23%), day 1~10 각 23,002~23,003행 — 명세서 4-2 와 일치 |
 | 학습·MLflow 기록·등록 (`training/train.py`) | 구현·검증 | LR F1 0.753, RF F1 0.973 (검증 구간, threshold 0.5) |
 | 게이트·승격·거부·롤백·나쁜 모델 (`training/registry.py`) | 구현·검증 | `python -m training.demo --reset` 6단계 통과 |
 | ③ 계약 (명세서 6-1) | 구현·검증 | `tests/test_part1_contract.py` — 반환 타입·별칭 이동·지표 이름 |
@@ -33,7 +33,19 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 | `training/models.py` | IsolationForest 를 0~1 점수로 바꾸는 래퍼 (비교 전용) |
 | `training/requirements-extra.txt` | xgboost (비교 실험 때만 설치, 팀 이미지에는 없음) |
 | `training/demo.py` | 전체 시나리오 확인 |
-| `data_prep/split.py` | 원본 → `data/train.csv`, `data/day_01~10.csv`, `data/analysis/anomaly_type.csv` |
+| `data_prep/hdfs/split.py` | 원본 → `data/occurrence_split/train.csv`, `test.csv`, `split_summary.json` |
+| `training/log_parser.py` | 원본 로그 한 줄 → 시각·블록 ID·EventId (템플릿 29개, 없으면 `E_UNK`). train 블록 줄 파싱·검증 → `data/parsed/train_events.parquet` |
+| `tests/test_log_parser.py` | 파서 시험 (원본 데이터 불필요) |
+| `training/rules.py` | 즉시 경보 규칙: 학습 96,000블록에서 이상 블록에만 나온 이벤트 → `data/rules/rules.json` (`RuleSet.load().match(event_id)`) |
+| `tests/test_rules.py` | 규칙 추출·불러오기 시험 |
+| `training/snapshot.py` | 중간 시점 스냅샷: 블록의 모든 로그 시점 → (E1~E29 누적, `n_events`, `elapsed_sec`, 정답, `weight`) → `data/snapshots/<YYYYMMDD>/prefix_train.parquet` |
+| `tests/test_snapshot.py` | 스냅샷 시험 |
+| `training/block_rules.py` | 블록 종료·무로그 규칙 (API·monitor_dag·평가 공용): 쓰기 미완료 600초 무로그 → 이상+닫기, 삭제 완료 뒤 1,800초 → 닫기, 그 사이 24시간 → 정리 |
+| `training/stream_eval.py` | 로그 단위 평가: 검증 블록 재생(규칙 → 모델 → 종료 규칙), 블록 F1·탐지 지연·정상 1,000개당 오경보·하루 환산 경보·비용, 임계값 선택 |
+| `training/stream_compare.py` | 기준선 A(규칙만)·B(완성 블록 모델)·후보(중간 시점 logreg·random_forest) 비교, 임계값 0.1~0.9 비교표 → `reports/part1/stream/` |
+| `training/error_cases.py` | 오탐·미탐 사례 표 (Type·근거별 최대 3건, 원인 추정 초안) |
+| `training/stream_train.py` | 로그 단위 모델 학습·MLflow 기록·등록(태그 `pipeline=stream`)과 로그 단위 게이트. `registry.gate()` 가 태그를 보고 자동으로 보냄. `STREAM_SERVING_READY=1` 전에는 승격 거부 |
+| `tests/test_stream.py` | 종료 규칙·평가·비교·오류 사례·등록·게이트 시험 (합성 로그 + 임시 MLflow) |
 | `tests/test_part1_contract.py` | 합성 데이터 + 임시 MLflow 로 계약 시험 (원본 데이터 불필요) |
 | `training/requirements.txt`, `requirements.lock.txt` | 버전 고정 (scikit-learn 1.9.1, pandas 2.3.3, mlflow 3.18.1) |
 
@@ -51,8 +63,25 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 ## 실행 (저장소 루트)
 
 ```powershell
-# 1) 분할 — 원본 경로를 주거나 data\raw\Event_occurrence_matrix.csv 에 둔다
-.venv\Scripts\python -m data_prep.split --raw "<HDFS_v1 폴더>\preprocessed\Event_occurrence_matrix.csv"
+# 1) 분할 — 원본은 data\HDFS.log, data\preprocessed\ 에 둔다 (최초 학습 파이프라인 기획안 배치)
+#    결과: data\occurrence_split\train.csv(앞 120,000블록)·test.csv. 원본 열 그대로, 학습 때 팀 열로 바꿔 읽는다
+.venv\Scripts\python -m data_prep.hdfs.split
+.venv\Scripts\python -m data_prep.hdfs.split --raw data\preprocessed\Event_traces.csv --out data\traces_split
+
+# 1-1) 로그 파싱·검증 (약 70초) — E_UNK 0건, 중복 매칭 0건, traces 순서 100% 일치가 아니면 종료 코드 1
+.venv\Scripts\python -m training.log_parser
+
+# 1-2) 즉시 경보 규칙 추출 (몇 초) — 기획안 12종과 다르면 경고 출력
+.venv\Scripts\python -m training.rules
+
+# 1-3) 중간 시점 스냅샷 (약 20초, 1-1 결과 필요) — 블록별 마지막 시점이 발생 횟수 행렬과 다르면 종료 코드 1
+.venv\Scripts\python -m training.snapshot
+
+# 1-4) 기준선·후보·임계값 비교 (약 1분, 1-1~1-3 결과 필요). --mlflow 를 붙이면 구성별 run 기록
+.venv\Scripts\python -m training.stream_compare
+
+# 1-5) 로그 단위 모델 학습·등록 (challenger). ② /ingest 준비 전에는 게이트가 승격을 거부한다
+.venv\Scripts\python -m training.stream_train --model logreg
 
 # 2) 학습·승격 (팀 공용 MLflow 서버를 쓰면 먼저 $env:MLFLOW_TRACKING_URI="http://localhost:5000")
 .venv\Scripts\python -m training.train --model logreg --promote

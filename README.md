@@ -1,3 +1,57 @@
+# HDFS 로그 이상 탐지 MLOps
+
+HDFS 블록 하나하나가 정상인지 이상인지 판정하고, 학습·배포·감시·재학습·롤백을 자동으로 돌리는 시스템이다. 데이터는 LogHub HDFS_v1(블록 575,061개, 원본 로그 약 1,100만 줄)이다.
+
+| 구분 | 상태 |
+| --- | --- |
+| **블록 단위 판정** (끝난 블록의 E1~E29 개수를 한 번에 판정) | 운영 중 |
+| **로그 단위 판정** (원본 로그를 한 줄씩 받아 블록 진행 중에 판정) | ① 완료, ②~⑤ 구현 예정 |
+
+## 파트와 폴더
+
+| 파트 | 폴더 | 하는 일 | 설명서 |
+| --- | --- | --- | --- |
+| ① 데이터·모델 | `data_prep/` `training/` | 분할, 학습, MLflow 등록, 게이트, 로그 파서·규칙·로그 단위 평가 | [training](training/README.md) |
+| ② API·송신 | `api/` `streamer/` | FastAPI 판정 서버, 판정·정답을 운영 DB에 기록 | – |
+| ③ 자동화 | `dags/` | Airflow DAG: 감시·알림·롤백, 재학습, 정리, 허브 전송 | [dags](dags/README.md) |
+| ④ 드리프트 | `monitoring/` | 학습 블록 대비 분포 변화 판정, 리포트·DB 기록 | [monitoring](monitoring/README.md) |
+| ⑤ 대시보드 | `dashboard/` | Streamlit 화면, 운영 DB·MLflow 15초 조회 | [dashboard](dashboard/README.md) |
+| 공통 | `compose*.yml` `k8s/` `deploy/` `docs/` `tests/` | 실행 구성, 쿠버네티스 시연, 설명서, 시험 | [통합 실행](docs/INTEGRATION.md) |
+
+## 전체 시스템 흐름
+
+![전체 시스템 흐름](docs/images/system_flow.svg)
+
+1. 송신이 test 블록의 E1~E29 개수를 판정 API에 보낸다.
+2. API가 champion 모델로 판정해 운영 DB(`db/ops.db`)의 `predictions`에 기록한다.
+3. `monitor_dag`가 경보율을 감시해 알림 메일을 보내고, 급증하면 previous 모델로 롤백한다.
+4. `drift_dag`가 분포 변화를 찾으면 `train_dag`가 재학습한다. 게이트를 통과한 모델만 champion이 되어 API에 다시 올라간다.
+5. 대시보드가 운영 DB와 MLflow를 15초마다 조회해 보여 준다.
+
+## 데이터 흐름
+
+![데이터 흐름](docs/images/data_flow.svg)
+
+- 블록 단위로 앞 120,000블록이 train, 나머지 455,061블록이 test다. train 안에서 앞 96,000이 학습, 뒤 24,000이 검증이다.
+- 학습·검증·규칙 추출은 train에서만 한다. test는 운영 재생과 시연에만 쓴다.
+- `data/`, `reports/`, `mlflow.db`, `mlruns/`, `db/`는 Git에 넣지 않는다. 원본을 `data/`에 두고 각자 명령으로 만든다([training/README.md](training/README.md)).
+
+## 로그 단위 흐름 (진행 중)
+
+![로그 단위 흐름](docs/images/stream_flow.svg)
+
+- 판정 순서는 즉시 경보 규칙(이상 전용 이벤트 10종) → 모델(31열, 임계값 0.4) → 주기 점검의 종료·무로그 규칙이다.
+- ① 검증 블록 24,000개 기준 블록 F1 0.964, 정상 1,000개당 오경보 4.1건이다.
+- 로그 단위 모델은 ②의 `/ingest`가 준비될 때까지 승격되지 않는다(`STREAM_SERVING_READY=1`일 때만 게이트 통과).
+
+## 설치·운영 문서
+
+[설치](docs/INSTALLATION.md) · [데이터 형식](docs/DATA_FORMATS.md) · [운영](docs/OPERATIONS.md) · [통합 실행](docs/INTEGRATION.md)
+
+그림은 `docs/images/*.svg`다.
+
+---
+
 # 파트별 데이터 대시보드
 
 공용 운영 DB와 MLflow를 직접 조회하는 Streamlit 대시보드다. 파트별 결과 파일 등록은 보조 기능으로 유지한다.
