@@ -215,6 +215,48 @@ class Part1ContractTest(unittest.TestCase):
             with mock.patch.object(registry, "score_version", return_value=scores):
                 self.assertEqual(registry.gate(ver), want)
 
+    def test_7_select_initial_model(self):
+        """4종을 비교해 서빙할 수 있는 모델 중 비용이 가장 낮은 것을 등록하고, auto 는 champion 과 같은 종류로 학습한다."""
+        from unittest import mock
+        from training import compare as M
+        from training.train import resolve_model_type
+
+        def row(name, fn, fp, f1, serving):
+            return {"model_type": name, "fn": fn, "fp": fp, "cost": fn * C.COST_FN_WEIGHT + fp, "f1": f1, "pr_auc": 0.9,
+                    "serving": serving}
+        # 비용이 우선 (F1 은 logreg 가 높아도 미탐이 많으면 진다). 서빙 못 하는 xgboost 는 1등이어도 고르지 않는다
+        table = pd.DataFrame([row("xgboost", 0, 0, 1.0, False), row("logreg", 3, 0, 0.99, True),
+                              row("random_forest", 0, 20, 0.95, True)])
+        chosen, why = M.pick(table)
+        self.assertEqual(chosen, "random_forest")
+        self.assertIn("미탐 0", why)
+        tie = pd.DataFrame([row("logreg", 0, 5, 0.97, True), row("random_forest", 0, 5, 0.98, True)])
+        self.assertEqual(M.pick(tie)[0], "random_forest")                   # 비용이 같으면 F1
+        with self.assertRaises(ValueError):
+            M.pick(table[~table["serving"]])
+
+        # 실제 흐름: 비교 → 고른 종류로 등록 → 비교 실행과 버전이 서로 이어진다
+        client = registry.get_client()
+        with mock.patch.object(C, "MODEL_TYPES", C.SERVING_MODEL_TYPES):
+            res = M.select_initial(promote=True, out_dir=_TMP / "reports")
+        run_ = client.get_run(res["selected_from"])
+        self.assertEqual(run_.data.tags["selected_model"], res["model_type"])
+        mv = client.get_model_version(C.MODEL_NAME, res["version"])
+        self.assertEqual(mv.tags[C.TAG_SELECTED_FROM], res["selected_from"])
+        self.assertIn("비교로 선택", mv.tags[C.TAG_VERSION_REASON])
+        with mock.patch.object(M, "compare", return_value=tie):              # 4종이 다 없으면 고르지 않는다
+            with self.assertRaisesRegex(RuntimeError, "xgboost"):
+                M.select_initial(out_dir=_TMP / "reports")
+
+        # auto: champion 과 같은 종류
+        registry.promote(run("random_forest"))
+        ver = run(C.MODEL_TYPE_AUTO, retrain_dir=self._retrain_folder("retrain/batch_07"))
+        self.assertEqual(client.get_model_version(C.MODEL_NAME, ver).tags[C.TAG_MODEL_TYPE], "random_forest")
+        self.assertEqual(resolve_model_type("auto", {C.TAG_MODEL_TYPE: "logreg"}), "logreg")
+        self.assertEqual(resolve_model_type("auto", {C.TAG_MODEL_TYPE: "xgboost"}), C.DEFAULT_MODEL_TYPE)
+        self.assertEqual(resolve_model_type("auto", None), C.DEFAULT_MODEL_TYPE)
+        self.assertEqual(resolve_model_type("logreg", {C.TAG_MODEL_TYPE: "random_forest"}), "logreg")
+
     def test_5_retrain_dir_errors(self):
         from training.dataset import load_retrain
         with self.assertRaises(FileNotFoundError):

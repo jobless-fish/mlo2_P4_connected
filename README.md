@@ -4,7 +4,7 @@ HDFS 로그를 블록 단위로 읽어 정상인지 이상인지 판정하는 �
 
 - **데이터:** LogHub HDFS_v1, 블록 575,061개 (원본 로그 약 1,100만 줄)
 - **판정 단위:** 블록 1개 = 데이터 한 줄. 블록에서 일어난 이벤트 29종(E1~E29)의 횟수로 판정합니다.
-- **모델:** Random Forest. 이상 확률이 0.4 이상이면 이상으로 판정합니다.
+- **모델:** 4종을 비교해 가장 좋은 것을 고릅니다. 지금 데이터에서는 Logistic Regression이 뽑힙니다. 이상 확률이 0.4 이상이면 이상으로 판정합니다.
 
 ## 전체 시스템
 
@@ -40,13 +40,13 @@ HDFS 로그를 블록 단위로 읽어 정상인지 이상인지 판정하는 �
 
 ![재학습에 쓰는 데이터와 순서](docs/images/retrain_flow.svg)
 
-- **최초 모델:** train의 앞 96,000블록으로 학습하고 뒤 24,000블록으로 검증합니다. `learn.csv`와 `val.csv`는 재학습할 때만 씁니다.
+- **최초 모델:** Logistic Regression, Random Forest, XGBoost, Isolation Forest를 train의 앞 96,000블록으로 학습하고 뒤 24,000블록으로 비교합니다. API에서 쓸 수 있는 앞의 두 종류 중 비용(놓친 이상 × 10 + 오경보)이 가장 낮은 모델이 champion이 됩니다([비교 결과](training/README.md#최초-모델-고르기)). `learn.csv`와 `val.csv`는 재학습할 때만 씁니다.
 - **드리프트 비교 항목:** 쓰기 멈춤, 복제·여분 삭제, 삭제 오류, 삭제 뒤 저장. 정답 없이 이벤트 순서만으로 비교합니다.
 - **정답이 늦을 때:** 심사용 정답이 다 들어올 때까지 기다립니다. 24시간이 지나도 부족하면 재학습을 건너뛰고 기존 모델을 유지합니다.
 
 ## 현재 상태 (2026-12-21)
 
-배치 1의 120,000블록을 임시 환경에서 실제로 돌린 결과입니다. 아래 첫 번째 남은 일을 고친 상태로 돌렸고, Airflow 대신 같은 작업 코드를 직접 실행했습니다.
+배치 1의 120,000블록을 임시 환경에서 실제로 돌린 결과입니다. 최초 모델 고르기를 넣기 전이라 최초 모델은 Random Forest였습니다. 아래 첫 번째 남은 일을 고친 상태로 돌렸고, Airflow 대신 같은 작업 코드를 직접 실행했습니다.
 
 | 확인한 것 | 결과 |
 | --- | --- |
@@ -58,6 +58,7 @@ HDFS 로그를 블록 단위로 읽어 정상인지 이상인지 판정하는 �
 남은 일:
 
 - **성능 계산 SQL:** `monitoring/concept.py`의 SQL이 배치 1에서 5분이 지나도 끝나지 않아, 고치기 전에는 재학습으로 넘어가지 못합니다.
+- **재학습 모델 종류:** ③ 코드가 `random_forest`로 고정되어 있습니다. champion과 같은 종류로 학습하려면 `auto`로 바꿔야 합니다.
 - **전체 실행:** Airflow에서 배치 1~4를 이어서 돌리는 시험이 남았습니다.
 - **재학습 정답:** 기존 모델이 잘못 판정한 블록도 그 판정 그대로 학습합니다. 최초 모델을 계속 쓴 채 배치 3에서 재학습해 보니, 이 때문에 F1이 0.279에서 오르지 않았습니다.
 
@@ -68,7 +69,7 @@ Python 3.11과 Docker Desktop이 필요합니다. 원본 파일은 `data/preproc
 **1. 데이터 준비**
 
 ```powershell
-.venv\Scripts\python -m pip install -r monitoring\requirements.txt
+.venv\Scripts\python -m pip install -r monitoring\requirements.txt -r training\requirements-extra.txt
 .venv\Scripts\python -m data_prep.hdfs.split
 .venv\Scripts\python -m data_prep.hdfs.split --raw data\preprocessed\Event_traces.csv --out data\traces_split
 .venv\Scripts\python -m monitoring.batches
@@ -84,7 +85,7 @@ docker compose up --build -d
 
 ```powershell
 $env:MLFLOW_TRACKING_URI = "http://localhost:5000"
-.venv\Scripts\python -m training.train --model random_forest --promote
+.venv\Scripts\python -m training.compare --promote
 .venv\Scripts\python -m monitoring.baseline --model-version 1 --out reports\baseline_v1 --mlflow
 .venv\Scripts\python -c "from monitoring import record; record.log_initial(1)"
 Invoke-RestMethod -Method Post http://localhost:8000/reload

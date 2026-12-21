@@ -2,14 +2,14 @@
 
 계약 (명세서 6-1, ③ train_dag 가 부름):
     training.train.run(model_type="random_forest") -> str   # 새 버전 번호
-    training.train.run(model_type, retrain_dir=폴더) -> str     # 드리프트 재학습 (④ 의 learn.csv·val.csv)
+    training.train.run("auto", retrain_dir=폴더) -> str     # 드리프트 재학습 (④ 의 learn.csv·val.csv). auto = champion 과 같은 종류
 
 실행 예 (저장소 루트):
     python -m training.train --model logreg
     python -m training.train --model random_forest --promote   # 게이트 → 승격/거부까지
     python -m training.train --model xgboost --reason "부스팅 비교"   # 비교 전용 (게이트가 자동 거부)
 
-모델 비교(등록 없이 같은 구간에서 4종 비교): python -m training.compare
+최초 모델 고르기(같은 구간에서 4종 비교 → 등록·승격): python -m training.compare --promote
 """
 from __future__ import annotations
 
@@ -95,6 +95,14 @@ def build_model(model_type: str, params: dict | None = None):
         from training.models import IsolationForestScorer
         est = Pipeline([("clf", IsolationForestScorer(random_state=C.RANDOM_STATE, **p))])
     return est, p
+
+
+def resolve_model_type(model_type: str, champion_tags: dict | None) -> str:
+    """"auto" → 지금 champion 의 종류. champion 이 없거나 ② 가 못 불러오는 종류면 기본값. 다른 이름은 그대로."""
+    if model_type != C.MODEL_TYPE_AUTO:
+        return model_type
+    current = (champion_tags or {}).get(C.TAG_MODEL_TYPE)
+    return current if current in C.SERVING_MODEL_TYPES else C.DEFAULT_MODEL_TYPE
 
 
 def evaluate(y_true, proba, threshold: float = C.DEFAULT_THRESHOLD) -> dict:
@@ -215,6 +223,7 @@ def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict |
 
     반환: {"run_id", "version"(str), "model_type", "threshold", "metrics", "version_reason"}
     shuffle_labels=True 는 게이트 시험용 '나쁜 모델'(정답을 섞어 학습)이다.
+    model_type="auto" 는 지금 champion 과 같은 종류로 학습한다 (champion 이 없으면 기본값).
     reason 은 사람이 남기는 메모 (예: "Day 4 드리프트 후 재학습"). 자동 사유 앞에 붙는다.
     until_day 를 주면 train.csv + day_01~until_day 로 학습한다 (16장 #16). 분할 규칙(시간순 8:2)은 같다.
     retrain_dir 를 주면 ④ 가 만든 폴더의 learn.csv 로 학습하고 val.csv 로 평가한다. until_day 와 함께 쓸 수 없다.
@@ -250,6 +259,7 @@ def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict |
         base, base_tags = str(base_mv.version), dict(base_mv.tags or {})
     except MlflowException:
         base, base_tags = None, {}
+    model_type = resolve_model_type(model_type, base_tags)
     why = _version_reason(model_type, shuffle_labels, data_ver, base, base_tags, reason, data_desc)
 
     model, used_params = build_model(model_type, params)
@@ -315,6 +325,7 @@ def _tag_new_version(client, version, why, *, threshold, model_type, data_ver, b
 def run(model_type: str = C.DEFAULT_MODEL_TYPE, until_day=None, retrain_dir=None) -> str:
     """[계약 v2] 학습·기록·등록 후 challenger 지정. 새 버전 번호(str)를 돌려준다. 실패 시 예외.
 
+    model_type: C.MODEL_TYPES 중 하나 또는 "auto"(지금 champion 과 같은 종류, 재학습용).
     until_day: None(기본) → train.csv 만 (v1 과 같음) / 5 또는 "05" → train.csv + day_01~05.
     1~10 밖이거나 숫자가 아니면 ValueError, 파일이 없으면 FileNotFoundError.
     retrain_dir: 드리프트 재학습에서만 준다. ④ retrain_data.save() 가 돌려준 폴더 (또는 DATA_DIR 기준 "retrain/batch_03").
@@ -325,7 +336,7 @@ def run(model_type: str = C.DEFAULT_MODEL_TYPE, until_day=None, retrain_dir=None
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--model", choices=C.MODEL_TYPES, default=C.DEFAULT_MODEL_TYPE)
+    p.add_argument("--model", choices=(*C.MODEL_TYPES, C.MODEL_TYPE_AUTO), default=C.DEFAULT_MODEL_TYPE)
     p.add_argument("--threshold", type=float, default=C.DEFAULT_THRESHOLD)
     p.add_argument("--shuffle-labels", action="store_true", help="게이트 시험용 나쁜 모델")
     p.add_argument("--promote", action="store_true", help="학습 후 검증 게이트 → 승격/거부")
