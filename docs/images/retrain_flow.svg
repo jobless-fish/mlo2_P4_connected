@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="760" viewBox="0 0 1280 760" font-family="Pretendard, 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" role="img" aria-label="재학습에 쓰는 데이터">
+<title>재학습에 쓰는 데이터</title>
+<rect x="1" y="1" width="1278" height="758" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+<text x="36" y="48" font-size="25" font-weight="700" fill="#0F172A" text-anchor="start">재학습에 쓰는 데이터</text>
+<text x="36" y="75" font-size="15.5" font-weight="400" fill="#64748B" text-anchor="start">드리프트가 감지되면 최근 3개 배치로 새 모델을 만듭니다</text>
+<rect x="24" y="96" width="1232" height="386" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+<text x="42" y="123" font-size="15.5" font-weight="700" fill="#64748B" text-anchor="start">1. 감지된 배치에 따라 쓰는 데이터</text>
+<text x="292.0" y="160" font-size="16" font-weight="700" fill="#0F172A" text-anchor="middle">train</text>
+<text x="460.0" y="160" font-size="16" font-weight="700" fill="#0F172A" text-anchor="middle">배치 1</text>
+<text x="628.0" y="160" font-size="16" font-weight="700" fill="#0F172A" text-anchor="middle">배치 2</text>
+<text x="796.0" y="160" font-size="16" font-weight="700" fill="#0F172A" text-anchor="middle">배치 3</text>
+<text x="964.0" y="160" font-size="16" font-weight="700" fill="#0F172A" text-anchor="middle">배치 4</text>
+<text x="1150" y="160" font-size="16" font-weight="700" fill="#0F172A" text-anchor="middle">학습 / 심사 블록</text>
+<text x="44" y="208" font-size="16" font-weight="700" fill="#0F172A" text-anchor="start">배치 1에서 감지</text>
+<rect x="214" y="178" width="156" height="46" rx="7" fill="#2563EB" stroke="none" stroke-width="2"/>
+<text x="292.0" y="207" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">학습</text>
+<rect x="382" y="178" width="91.6" height="46" rx="7" fill="#2563EB" stroke="none" stroke-width="2"/>
+<rect x="477.6" y="178" width="60.400000000000006" height="46" rx="7" fill="#F59E0B" stroke="none" stroke-width="2"/>
+<text x="427.8" y="207" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">60%</text>
+<text x="507.8" y="207" font-size="15.5" font-weight="700" fill="#0F172A" text-anchor="middle">40%</text>
+<rect x="550" y="178" width="156" height="46" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="628.0" y="207" font-size="14" font-weight="400" fill="#94A3B8" text-anchor="middle">아직 없음</text>
+<rect x="718" y="178" width="156" height="46" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="796.0" y="207" font-size="14" font-weight="400" fill="#94A3B8" text-anchor="middle">아직 없음</text>
+<rect x="886" y="178" width="156" height="46" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="964.0" y="207" font-size="14" font-weight="400" fill="#94A3B8" text-anchor="middle">아직 없음</text>
+<text x="1150" y="207" font-size="16" font-weight="600" fill="#0F172A" text-anchor="middle">192,000 / 48,000</text>
+<text x="44" y="270" font-size="16" font-weight="700" fill="#0F172A" text-anchor="start">배치 2에서 감지</text>
+<rect x="214" y="240" width="156" height="46" rx="7" fill="#2563EB" stroke="none" stroke-width="2"/>
+<text x="292.0" y="269" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">학습</text>
+<rect x="382" y="240" width="156" height="46" rx="7" fill="#2563EB" stroke="none" stroke-width="2"/>
+<text x="460.0" y="269" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">학습</text>
+<rect x="550" y="240" width="60.400000000000006" height="46" rx="7" fill="#2563EB" stroke="none" stroke-width="2"/>
+<rect x="614.4" y="240" width="91.6" height="46" rx="7" fill="#F59E0B" stroke="none" stroke-width="2"/>
+<text x="580.2" y="269" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">40%</text>
+<text x="660.1999999999999" y="269" font-size="15.5" font-weight="700" fill="#0F172A" text-anchor="middle">60%</text>
+<rect x="718" y="240" width="156" height="46" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="796.0" y="269" font-size="14" font-weight="400" fill="#94A3B8" text-anchor="middle">아직 없음</text>
+<rect x="886" y="240" width="156" height="46" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="964.0" y="269" font-size="14" font-weight="400" fill="#94A3B8" text-anchor="middle">아직 없음</text>
+<text x="1150" y="269" font-size="16" font-weight="600" fill="#0F172A" text-anchor="middle">288,000 / 72,000</text>
+<text x="44" y="332" font-size="16" font-weight="700" fill="#0F172A" text-anchor="start">배치 3에서 감지</text>
+<rect x="214" y="302" width="156" height="46" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="292.0" y="331" font-size="14" font-weight="400" fill="#94A3B8" text-anchor="middle">사용 안 함</text>
+<rect x="382" y="302" width="156" height="46" rx="7" fill="#2563EB" stroke="none" stroke-width="2"/>
+<text x="460.0" y="331" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">학습</text>
+<rect x="550" y="302" width="156" height="46" rx="7" fill="#2563EB" stroke="none" stroke-width="2"/>
+<text x="628.0" y="331" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">학습</text>
+<rect x="718" y="302" width="60.400000000000006" height="46" rx="7" fill="#2563EB" stroke="none" stroke-width="2"/>
+<rect x="782.4" y="302" width="91.6" height="46" rx="7" fill="#F59E0B" stroke="none" stroke-width="2"/>
+<text x="748.2" y="331" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">40%</text>
+<text x="828.1999999999999" y="331" font-size="15.5" font-weight="700" fill="#0F172A" text-anchor="middle">60%</text>
+<rect x="886" y="302" width="156" height="46" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="964.0" y="331" font-size="14" font-weight="400" fill="#94A3B8" text-anchor="middle">아직 없음</text>
+<text x="1150" y="331" font-size="16" font-weight="600" fill="#0F172A" text-anchor="middle">288,000 / 72,000</text>
+<text x="44" y="394" font-size="16" font-weight="700" fill="#0F172A" text-anchor="start">배치 4에서 감지</text>
+<rect x="214" y="364" width="156" height="46" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="292.0" y="393" font-size="14" font-weight="400" fill="#94A3B8" text-anchor="middle">사용 안 함</text>
+<rect x="382" y="364" width="156" height="46" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="460.0" y="393" font-size="14" font-weight="400" fill="#94A3B8" text-anchor="middle">사용 안 함</text>
+<rect x="550" y="364" width="156" height="46" rx="7" fill="#2563EB" stroke="none" stroke-width="2"/>
+<text x="628.0" y="393" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">학습</text>
+<rect x="718" y="364" width="156" height="46" rx="7" fill="#2563EB" stroke="none" stroke-width="2"/>
+<text x="796.0" y="393" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">학습</text>
+<rect x="886" y="364" width="60.400000000000006" height="46" rx="7" fill="#2563EB" stroke="none" stroke-width="2"/>
+<rect x="950.4" y="364" width="91.6" height="46" rx="7" fill="#F59E0B" stroke="none" stroke-width="2"/>
+<text x="916.2" y="393" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">40%</text>
+<text x="996.1999999999999" y="393" font-size="15.5" font-weight="700" fill="#0F172A" text-anchor="middle">60%</text>
+<text x="1150" y="393" font-size="16" font-weight="600" fill="#0F172A" text-anchor="middle">278,024 / 57,037</text>
+<rect x="44" y="449" width="17" height="17" rx="4" fill="#2563EB" stroke="#2563EB" stroke-width="2"/>
+<text x="69" y="463" font-size="14.5" font-weight="600" fill="#334155" text-anchor="start">학습 (learn.csv): train은 원래 정답, 나머지는 기존 모델의 판정을 정답으로 사용</text>
+<rect x="670" y="449" width="17" height="17" rx="4" fill="#F59E0B" stroke="#F59E0B" stroke-width="2"/>
+<text x="695" y="463" font-size="14.5" font-weight="600" fill="#334155" text-anchor="start">심사 (val.csv): 실제 정답 사용</text>
+<rect x="24" y="506" width="1232" height="230" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+<text x="42" y="533" font-size="15.5" font-weight="700" fill="#64748B" text-anchor="start">2. 재학습 순서 (train_dag)</text>
+<rect x="52" y="560" width="186" height="122" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+<text x="68" y="592" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">데이터 만들기</text>
+<text x="68" y="621" font-size="15" font-weight="400" fill="#334155" text-anchor="start">심사용 정답이</text>
+<text x="68" y="644" font-size="15" font-weight="400" fill="#334155" text-anchor="start">다 올 때까지 대기</text>
+<circle cx="52" cy="560" r="14" fill="#7C3AED"/>
+<text x="52" y="565.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">1</text>
+<path d="M238,621 L274.0,621.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="282,621 270.0,627.0 270.0,615.0" fill="#475569"/>
+<rect x="282" y="560" width="186" height="122" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+<text x="298" y="592" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">새 모델 학습</text>
+<text x="298" y="621" font-size="15" font-weight="400" fill="#334155" text-anchor="start">learn.csv로 학습</text>
+<text x="298" y="644" font-size="15" font-weight="400" fill="#334155" text-anchor="start">MLflow에 등록</text>
+<circle cx="282" cy="560" r="14" fill="#2563EB"/>
+<text x="282" y="565.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">2</text>
+<path d="M468,621 L504.0,621.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="512,621 500.0,627.0 500.0,615.0" fill="#475569"/>
+<rect x="512" y="560" width="186" height="122" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+<text x="528" y="592" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">기록</text>
+<text x="528" y="621" font-size="15" font-weight="400" fill="#334155" text-anchor="start">사용한 데이터와</text>
+<text x="528" y="644" font-size="15" font-weight="400" fill="#334155" text-anchor="start">새 드리프트 기준</text>
+<circle cx="512" cy="560" r="14" fill="#7C3AED"/>
+<text x="512" y="565.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
+<path d="M698,621 L734.0,621.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="742,621 730.0,627.0 730.0,615.0" fill="#475569"/>
+<rect x="742" y="560" width="186" height="122" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+<text x="758" y="592" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">심사</text>
+<text x="758" y="621" font-size="15" font-weight="400" fill="#334155" text-anchor="start">val.csv로 기존</text>
+<text x="758" y="644" font-size="15" font-weight="400" fill="#334155" text-anchor="start">모델과 비교</text>
+<circle cx="742" cy="560" r="14" fill="#2563EB"/>
+<text x="742" y="565.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">4</text>
+<path d="M928,600 L965.0443475408579,578.9520752608762" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="972,575 964.5,586.1 958.6,575.7" fill="#475569"/>
+<path d="M928,642 L965.0443475408579,663.0479247391238" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="972,667 958.6,666.3 964.5,655.9" fill="#475569"/>
+<rect x="972" y="546" width="264" height="72" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
+<text x="988" y="575" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">통과: 승격</text>
+<text x="988" y="600" font-size="14.5" font-weight="400" fill="#334155" text-anchor="start">API가 새 모델로 바꿔 판정</text>
+<rect x="972" y="632" width="264" height="72" rx="10" fill="#FEF2F2" stroke="#DC2626" stroke-width="2"/>
+<text x="988" y="661" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">탈락: 거부</text>
+<text x="988" y="686" font-size="14.5" font-weight="400" fill="#334155" text-anchor="start">기존 모델을 그대로 사용</text>
+<text x="52" y="716" font-size="15" font-weight="600" fill="#334155" text-anchor="start">통과 조건: F1이 기존 모델 이상이고, 정상 블록 1,000개당 잘못된 경보가 40개 이하</text>
+</svg>

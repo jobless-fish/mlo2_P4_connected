@@ -1,117 +1,137 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="760" viewBox="0 0 1300 760" font-family="Pretendard, 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif"><defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker><filter id="sh" x="-5%" y="-5%" width="110%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.10"/></filter></defs><rect width="1300" height="760" fill="#FFFFFF"/><text x="40" y="44" font-size="24" font-weight="700" fill="#0F172A">전체 시스템 흐름</text>
-<text x="40" y="70" font-size="14" font-weight="400" fill="#64748B" text-anchor="start">지금 운영 중인 블록 단위 판정: 끝난 블록의 E1~E29 개수를 한 번에 판정</text>
-<rect x="40" y="110" width="230" height="130" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="2" filter="url(#sh)"/>
-<rect x="40" y="110" width="6" height="130" rx="3" fill="#059669"/>
-<text x="58" y="140" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">송신</text>
-<text x="58" y="162" font-size="12.5" font-weight="600" fill="#059669" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">streamer/ · replay.py</text>
-<text x="58" y="191" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">test 블록의 E1~E29 개수</text>
-<text x="58" y="212" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">를 API로 보냄</text>
-<rect x="340" y="110" width="280" height="130" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="2" filter="url(#sh)"/>
-<rect x="340" y="110" width="6" height="130" rx="3" fill="#059669"/>
-<text x="358" y="140" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">판정 API (FastAPI)</text>
-<text x="358" y="162" font-size="12.5" font-weight="600" fill="#059669" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">api/</text>
-<text x="358" y="191" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">POST /predict · /predict/batch</text>
-<text x="358" y="212" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">POST /reload · GET /health</text>
-<rect x="700" y="110" width="290" height="130" rx="12" fill="#F1F5F9" stroke="#475569" stroke-width="2" filter="url(#sh)"/>
-<rect x="700" y="110" width="6" height="130" rx="3" fill="#475569"/>
-<text x="718" y="140" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">운영 DB</text>
-<text x="718" y="162" font-size="12.5" font-weight="600" fill="#475569" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">db/ops.db (SQLite)</text>
-<text x="718" y="191" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">predictions · labels</text>
-<text x="718" y="212" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">alerts · drift · drift_items</text>
-<rect x="1060" y="110" width="200" height="560" rx="12" fill="#FDF2F8" stroke="#DB2777" stroke-width="2" filter="url(#sh)"/>
-<rect x="1060" y="110" width="6" height="560" rx="3" fill="#DB2777"/>
-<text x="1078" y="140" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">대시보드</text>
-<text x="1078" y="162" font-size="12.5" font-weight="600" fill="#DB2777" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">dashboard/ (Streamlit)</text>
-<text x="1078" y="191" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">15초마다 조회</text>
-<text x="1078" y="212" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start"></text>
-<text x="1078" y="233" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">메뉴</text>
-<text x="1078" y="254" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">· 데이터·모델</text>
-<text x="1078" y="275" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">· API·송신</text>
-<text x="1078" y="296" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">· 자동화</text>
-<text x="1078" y="317" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">· 드리프트</text>
-<rect x="40" y="320" width="230" height="130" rx="12" fill="#FFF7ED" stroke="#D97706" stroke-width="2" filter="url(#sh)"/>
-<rect x="40" y="320" width="6" height="130" rx="3" fill="#D97706"/>
-<text x="58" y="350" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">정리 · 내보내기</text>
-<text x="58" y="372" font-size="12.5" font-weight="600" fill="#D97706" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">cleanup / export / hubpush</text>
-<text x="58" y="401" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">오래된 기록 정리</text>
-<text x="58" y="422" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">요약을 허브로 전송</text>
-<rect x="440" y="320" width="190" height="130" rx="12" fill="#FFF7ED" stroke="#D97706" stroke-width="2" filter="url(#sh)"/>
-<rect x="440" y="320" width="6" height="130" rx="3" fill="#D97706"/>
-<text x="458" y="350" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">monitor_dag</text>
-<text x="458" y="372" font-size="12.5" font-weight="600" fill="#D97706" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">③ dags/</text>
-<text x="458" y="401" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">경보율 감시·알림 메일</text>
-<text x="458" y="422" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">급증 시 롤백</text>
-<rect x="665" y="320" width="190" height="130" rx="12" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2" filter="url(#sh)"/>
-<rect x="665" y="320" width="6" height="130" rx="3" fill="#7C3AED"/>
-<text x="683" y="350" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">drift_dag</text>
-<text x="683" y="372" font-size="12.5" font-weight="600" fill="#7C3AED" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">④ monitoring/</text>
-<text x="683" y="401" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">학습 블록과 분포 비교</text>
-<text x="683" y="422" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">변화 시 재학습 요청</text>
-<rect x="890" y="320" width="150" height="130" rx="12" fill="#FFF7ED" stroke="#D97706" stroke-width="2" filter="url(#sh)"/>
-<rect x="890" y="320" width="6" height="130" rx="3" fill="#D97706"/>
-<text x="908" y="350" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">train_dag</text>
-<text x="908" y="372" font-size="12.5" font-weight="600" fill="#D97706" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">③ dags/</text>
-<text x="908" y="401" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">재학습 실행</text>
-<rect x="340" y="540" width="280" height="130" rx="12" fill="#F1F5F9" stroke="#475569" stroke-width="2" filter="url(#sh)"/>
-<rect x="340" y="540" width="6" height="130" rx="3" fill="#475569"/>
-<text x="358" y="570" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">MLflow Registry</text>
-<text x="358" y="592" font-size="12.5" font-weight="600" fill="#475569" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">모델 hdfs-anomaly</text>
-<text x="358" y="621" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">challenger → champion</text>
-<text x="358" y="642" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">previous (롤백용)</text>
-<rect x="700" y="540" width="290" height="130" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="2" filter="url(#sh)"/>
-<rect x="700" y="540" width="6" height="130" rx="3" fill="#2563EB"/>
-<text x="718" y="570" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">학습 · 게이트</text>
-<text x="718" y="592" font-size="12.5" font-weight="600" fill="#2563EB" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">① training/</text>
-<text x="718" y="621" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">학습 → 검증 지표</text>
-<text x="718" y="642" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">게이트 통과 시 승격</text>
-<path d="M270,175 L340,175" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="340,175 329.0,180.5 329.0,169.5" fill="#334155"/>
-<path d="M620,175 L700,175" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="700,175 689.0,180.5 689.0,169.5" fill="#334155"/>
-<rect x="641.04" y="138" width="37.92" height="22" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
-<text x="660" y="154" font-size="12.5" font-weight="600" fill="#334155" text-anchor="middle">기록</text>
-<path d="M990,175 L1060,175" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="1060,175 1049.0,180.5 1049.0,169.5" fill="#334155"/>
-<rect x="1006.04" y="138" width="37.92" height="22" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
-<text x="1025" y="154" font-size="12.5" font-weight="600" fill="#334155" text-anchor="middle">조회</text>
-<path d="M760,240 L760,280 L535,280 L535,320" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="535,320 529.5,309.0 540.5,309.0" fill="#334155"/>
-<rect x="625.06" y="268" width="49.88" height="22" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
-<text x="650" y="284" font-size="12.5" font-weight="600" fill="#334155" text-anchor="middle">경보율</text>
-<path d="M870,240 L870,290 L760,290 L760,320" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="760,320 754.5,309.0 765.5,309.0" fill="#334155"/>
-<path d="M855,385 L890,385" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="890,385 879.0,390.5 879.0,379.5" fill="#334155"/>
-<path d="M965,450 L965,540" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="965,540 959.5,529.0 970.5,529.0" fill="#334155"/>
-<rect x="928.1" y="485" width="73.80000000000001" height="22" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
-<text x="965" y="501" font-size="12.5" font-weight="600" fill="#334155" text-anchor="middle">학습 실행</text>
-<path d="M700,605 L620,605" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="620,605 631.0,599.5 631.0,610.5" fill="#334155"/>
-<rect x="641.04" y="568" width="37.92" height="22" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
-<text x="660" y="584" font-size="12.5" font-weight="600" fill="#334155" text-anchor="middle">등록</text>
-<path d="M535,450 L535,540" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="535,540 529.5,529.0 540.5,529.0" fill="#334155"/>
-<rect x="516.04" y="485" width="37.92" height="22" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
-<text x="535" y="501" font-size="12.5" font-weight="600" fill="#334155" text-anchor="middle">롤백</text>
-<path d="M390,540 L390,240" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="390,240 395.5,251.0 384.5,251.0" fill="#334155"/>
-<rect x="359.08" y="388" width="61.84" height="22" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
-<text x="390" y="404" font-size="12.5" font-weight="600" fill="#334155" text-anchor="middle">새 모델</text>
-<path d="M480,670 L480,710 L1160,710 L1160,670" fill="none" stroke="#334155" stroke-width="2" stroke-dasharray="6 5"/>
-<polygon points="1160,670 1165.5,681.0 1154.5,681.0" fill="#334155"/>
-<rect x="765.16" y="698" width="109.68" height="22" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
-<text x="820" y="714" font-size="12.5" font-weight="600" fill="#334155" text-anchor="middle">모델·지표 조회</text>
-<rect x="40" y="736" width="16" height="16" rx="4" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
-<text x="64" y="749" font-size="13" font-weight="600" fill="#334155" text-anchor="start">① 데이터·모델</text>
-<rect x="178" y="736" width="16" height="16" rx="4" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
-<text x="202" y="749" font-size="13" font-weight="600" fill="#334155" text-anchor="start">② API·송신</text>
-<rect x="316" y="736" width="16" height="16" rx="4" fill="#FFF7ED" stroke="#D97706" stroke-width="2"/>
-<text x="340" y="749" font-size="13" font-weight="600" fill="#334155" text-anchor="start">③ 자동화</text>
-<rect x="415" y="736" width="16" height="16" rx="4" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
-<text x="439" y="749" font-size="13" font-weight="600" fill="#334155" text-anchor="start">④ 드리프트</text>
-<rect x="527" y="736" width="16" height="16" rx="4" fill="#FDF2F8" stroke="#DB2777" stroke-width="2"/>
-<text x="551" y="749" font-size="13" font-weight="600" fill="#334155" text-anchor="start">⑤ 대시보드</text>
-<rect x="639" y="736" width="16" height="16" rx="4" fill="#F1F5F9" stroke="#475569" stroke-width="2"/>
-<text x="663" y="749" font-size="13" font-weight="600" fill="#334155" text-anchor="start">저장소</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="730" viewBox="0 0 1280 730" font-family="Pretendard, 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" role="img" aria-label="전체 시스템">
+<title>전체 시스템</title>
+<rect x="1" y="1" width="1278" height="728" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+<text x="36" y="48" font-size="25" font-weight="700" fill="#0F172A" text-anchor="start">전체 시스템</text>
+<text x="36" y="75" font-size="15.5" font-weight="400" fill="#64748B" text-anchor="start">위 줄은 블록을 판정하는 길, 아래 줄은 모델을 감시하고 새로 바꾸는 길입니다</text>
+<rect x="24" y="96" width="1010" height="226" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+<text x="42" y="123" font-size="15.5" font-weight="700" fill="#64748B" text-anchor="start">판정</text>
+<rect x="24" y="370" width="1010" height="250" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+<text x="42" y="397" font-size="15.5" font-weight="700" fill="#64748B" text-anchor="start"></text>
+<text x="156" y="398" font-size="15.5" font-weight="700" fill="#64748B" text-anchor="start">감시·재학습 (Airflow)</text>
+<rect x="44" y="146" width="186" height="150" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="2"/>
+<text x="60" y="178" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">배치 파일</text>
+<text x="60" y="200" font-size="13.5" font-weight="600" fill="#475569" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">data/batches/</text>
+<text x="60" y="229" font-size="15" font-weight="400" fill="#334155" text-anchor="start">batch_01~04.csv</text>
+<text x="60" y="252" font-size="15" font-weight="400" fill="#334155" text-anchor="start">한 줄 = 블록 1개</text>
+<rect x="290" y="146" width="186" height="150" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
+<text x="306" y="178" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">송신기</text>
+<text x="306" y="200" font-size="13.5" font-weight="600" fill="#059669" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">streamer/send.py</text>
+<text x="306" y="229" font-size="15" font-weight="400" fill="#334155" text-anchor="start">이벤트 횟수로 변환</text>
+<text x="306" y="252" font-size="15" font-weight="400" fill="#334155" text-anchor="start">1,000개씩 전송</text>
+<circle cx="290" cy="146" r="14" fill="#059669"/>
+<text x="290" y="151.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">1</text>
+<rect x="536" y="146" width="200" height="150" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
+<text x="552" y="178" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">판정 API</text>
+<text x="552" y="200" font-size="13.5" font-weight="600" fill="#059669" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">api/ (FastAPI)</text>
+<text x="552" y="229" font-size="15" font-weight="400" fill="#334155" text-anchor="start">champion 모델 사용</text>
+<text x="552" y="252" font-size="15" font-weight="400" fill="#334155" text-anchor="start">0.4 이상이면 이상</text>
+<circle cx="536" cy="146" r="14" fill="#059669"/>
+<text x="536" y="151.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">2</text>
+<rect x="796" y="146" width="216" height="150" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="2"/>
+<text x="812" y="178" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">운영 DB</text>
+<text x="812" y="200" font-size="13.5" font-weight="600" fill="#475569" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">db/ops.db (SQLite)</text>
+<text x="812" y="229" font-size="15" font-weight="400" fill="#334155" text-anchor="start">predictions 판정</text>
+<text x="812" y="252" font-size="15" font-weight="400" fill="#334155" text-anchor="start">labels 정답</text>
+<circle cx="796" cy="146" r="14" fill="#475569"/>
+<text x="796" y="151.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
+<rect x="44" y="424" width="186" height="172" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+<text x="60" y="456" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">드리프트 검사</text>
+<text x="60" y="478" font-size="13.5" font-weight="600" fill="#7C3AED" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">drift_dag</text>
+<text x="60" y="507" font-size="15" font-weight="400" fill="#334155" text-anchor="start">학습 데이터와 비교</text>
+<text x="60" y="530" font-size="15" font-weight="400" fill="#334155" text-anchor="start">4개 항목 중 2개 이상</text>
+<text x="60" y="553" font-size="15" font-weight="400" fill="#334155" text-anchor="start">기준을 넘으면 감지</text>
+<circle cx="44" cy="424" r="14" fill="#7C3AED"/>
+<text x="44" y="429.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">5</text>
+<rect x="290" y="424" width="186" height="172" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+<text x="306" y="456" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">재학습·심사</text>
+<text x="306" y="478" font-size="13.5" font-weight="600" fill="#2563EB" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">train_dag</text>
+<text x="306" y="507" font-size="15" font-weight="400" fill="#334155" text-anchor="start">새 모델 학습</text>
+<text x="306" y="530" font-size="15" font-weight="400" fill="#334155" text-anchor="start">기존 모델과 비교</text>
+<text x="306" y="553" font-size="15" font-weight="400" fill="#334155" text-anchor="start">좋을 때만 교체</text>
+<circle cx="290" cy="424" r="14" fill="#2563EB"/>
+<text x="290" y="429.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">6</text>
+<rect x="536" y="424" width="200" height="172" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="2"/>
+<text x="552" y="456" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">모델 저장소</text>
+<text x="552" y="478" font-size="13.5" font-weight="600" fill="#475569" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">MLflow Registry</text>
+<text x="552" y="507" font-size="15" font-weight="400" fill="#334155" text-anchor="start">champion 운영 모델</text>
+<text x="552" y="530" font-size="15" font-weight="400" fill="#334155" text-anchor="start">previous 직전 모델</text>
+<text x="552" y="553" font-size="15" font-weight="400" fill="#334155" text-anchor="start">challenger 후보</text>
+<circle cx="536" cy="424" r="14" fill="#475569"/>
+<text x="536" y="429.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">7</text>
+<rect x="796" y="424" width="216" height="172" rx="10" fill="#FFF7ED" stroke="#C2660A" stroke-width="2"/>
+<text x="812" y="456" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">감시·알림</text>
+<text x="812" y="478" font-size="13.5" font-weight="600" fill="#C2660A" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">monitor_dag</text>
+<text x="812" y="507" font-size="15" font-weight="400" fill="#334155" text-anchor="start">이상 4% 이상: 알림</text>
+<text x="812" y="530" font-size="15" font-weight="400" fill="#334155" text-anchor="start">15% 이상 2번 연속:</text>
+<text x="812" y="553" font-size="15" font-weight="400" fill="#334155" text-anchor="start">직전 모델로 롤백</text>
+<circle cx="796" cy="424" r="14" fill="#C2660A"/>
+<text x="796" y="429.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">4</text>
+<rect x="1076" y="146" width="180" height="450" rx="10" fill="#FDF2F8" stroke="#DB2777" stroke-width="2"/>
+<text x="1092" y="178" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">대시보드</text>
+<text x="1092" y="200" font-size="13.5" font-weight="600" fill="#DB2777" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">dashboard/</text>
+<text x="1092" y="229" font-size="15" font-weight="400" fill="#334155" text-anchor="start">15초마다 조회</text>
+<text x="1092" y="252" font-size="15" font-weight="400" fill="#334155" text-anchor="start"></text>
+<text x="1092" y="275" font-size="15" font-weight="400" fill="#334155" text-anchor="start">판정 결과</text>
+<text x="1092" y="298" font-size="15" font-weight="400" fill="#334155" text-anchor="start">알림 이력</text>
+<text x="1092" y="321" font-size="15" font-weight="400" fill="#334155" text-anchor="start">드리프트 결과</text>
+<text x="1092" y="344" font-size="15" font-weight="400" fill="#334155" text-anchor="start">모델 버전·성능</text>
+<circle cx="1076" cy="146" r="14" fill="#DB2777"/>
+<text x="1076" y="151.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">8</text>
+<path d="M230,221 L282.0,221.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="290,221 278.0,227.0 278.0,215.0" fill="#475569"/>
+<path d="M476,221 L528.0,221.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="536,221 524.0,227.0 524.0,215.0" fill="#475569"/>
+<path d="M736,221 L788.0,221.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="796,221 784.0,227.0 784.0,215.0" fill="#475569"/>
+<rect x="742.0" y="182" width="44" height="26" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="764" y="200" font-size="14" font-weight="600" fill="#334155" text-anchor="middle">저장</text>
+<path d="M1012,221 L1068.0,221.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="1076,221 1064.0,227.0 1064.0,215.0" fill="#475569"/>
+<rect x="1032.0" y="182" width="44" height="26" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="1054" y="200" font-size="14" font-weight="600" fill="#334155" text-anchor="middle">조회</text>
+<path d="M137,296 L137.0,416.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="137,424 131.0,412.0 143.0,412.0" fill="#475569"/>
+<rect x="75.0" y="333" width="124" height="26" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="137" y="351" font-size="14" font-weight="600" fill="#334155" text-anchor="middle">배치 1개씩 검사</text>
+<path d="M860,296 L860,346 L383,346 L383.0,416.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="383,424 377.0,412.0 389.0,412.0" fill="#475569"/>
+<rect x="460.0" y="333" width="80" height="26" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="500" y="351" font-size="14" font-weight="600" fill="#334155" text-anchor="middle">판정·정답</text>
+<path d="M636,336 V356" stroke="#FFFFFF" stroke-width="10"/>
+<path d="M636,424 L636.0,304.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="636,296 642.0,308.0 630.0,308.0" fill="#475569"/>
+<rect x="603.0" y="379" width="66" height="26" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="636" y="397" font-size="14" font-weight="600" fill="#334155" text-anchor="middle">새 모델</text>
+<path d="M940,296 L940.0,416.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="940,424 934.0,412.0 946.0,412.0" fill="#475569"/>
+<rect x="900.0" y="333" width="80" height="26" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="940" y="351" font-size="14" font-weight="600" fill="#334155" text-anchor="middle">이상 비율</text>
+<path d="M230,524 L282.0,524.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="290,524 278.0,530.0 278.0,518.0" fill="#475569"/>
+<rect x="238.0" y="485" width="44" height="26" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="260" y="503" font-size="14" font-weight="600" fill="#334155" text-anchor="middle">감지</text>
+<path d="M476,524 L528.0,524.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="536,524 524.0,530.0 524.0,518.0" fill="#475569"/>
+<rect x="484.0" y="485" width="44" height="26" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="506" y="503" font-size="14" font-weight="600" fill="#334155" text-anchor="middle">승격</text>
+<path d="M796,524 L744.0,524.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="736,524 748.0,518.0 748.0,530.0" fill="#475569"/>
+<rect x="744.0" y="485" width="44" height="26" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="766" y="503" font-size="14" font-weight="600" fill="#334155" text-anchor="middle">롤백</text>
+<path d="M636,596 L636,652 L1166,652 L1166.0,604.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="1166,596 1172.0,608.0 1160.0,608.0" fill="#475569"/>
+<rect x="860.0" y="639" width="80" height="26" rx="13" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="900" y="657" font-size="14" font-weight="600" fill="#334155" text-anchor="middle">모델 조회</text>
+<rect x="44" y="691" width="17" height="17" rx="4" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+<text x="69" y="705" font-size="14.5" font-weight="600" fill="#334155" text-anchor="start">① 데이터·모델</text>
+<rect x="196" y="691" width="17" height="17" rx="4" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
+<text x="221" y="705" font-size="14.5" font-weight="600" fill="#334155" text-anchor="start">② API·송신</text>
+<rect x="330" y="691" width="17" height="17" rx="4" fill="#FFF7ED" stroke="#C2660A" stroke-width="2"/>
+<text x="355" y="705" font-size="14.5" font-weight="600" fill="#334155" text-anchor="start">③ 자동화</text>
+<rect x="446" y="691" width="17" height="17" rx="4" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+<text x="471" y="705" font-size="14.5" font-weight="600" fill="#334155" text-anchor="start">④ 드리프트</text>
+<rect x="576" y="691" width="17" height="17" rx="4" fill="#FDF2F8" stroke="#DB2777" stroke-width="2"/>
+<text x="601" y="705" font-size="14.5" font-weight="600" fill="#334155" text-anchor="start">⑤ 대시보드</text>
+<rect x="706" y="691" width="17" height="17" rx="4" fill="#FFFFFF" stroke="#475569" stroke-width="2"/>
+<text x="731" y="705" font-size="14.5" font-weight="600" fill="#334155" text-anchor="start">저장소·파일</text>
 </svg>

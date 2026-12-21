@@ -1,68 +1,74 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="620" viewBox="0 0 1300 620" font-family="Pretendard, 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif"><defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker><filter id="sh" x="-5%" y="-5%" width="110%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.10"/></filter></defs><rect width="1300" height="620" fill="#FFFFFF"/><text x="40" y="44" font-size="24" font-weight="700" fill="#0F172A">데이터 흐름</text>
-<text x="40" y="70" font-size="14" font-weight="400" fill="#64748B" text-anchor="start">원본 파일 → 블록 단위 분할 → 학습·평가 / 운영 재생 (data/ · reports/ 는 Git 에 넣지 않음)</text>
-<rect x="40" y="150" width="250" height="300" rx="12" fill="#F0FDFA" stroke="#0F766E" stroke-width="2" filter="url(#sh)"/>
-<rect x="40" y="150" width="6" height="300" rx="3" fill="#0F766E"/>
-<text x="58" y="180" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">원본 데이터</text>
-<text x="58" y="202" font-size="12.5" font-weight="600" fill="#0F766E" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">data/</text>
-<text x="58" y="231" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">HDFS.log</text>
-<text x="58" y="252" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">· 원본 로그 약 1,100만 줄</text>
-<text x="58" y="273" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">preprocessed/</text>
-<text x="58" y="294" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">· Event_occurrence_matrix.csv</text>
-<text x="58" y="315" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">· Event_traces.csv</text>
-<text x="58" y="336" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">· HDFS.log_templates.csv</text>
-<text x="58" y="357" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">  (템플릿 29개)</text>
-<rect x="350" y="230" width="240" height="140" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="2" filter="url(#sh)"/>
-<rect x="350" y="230" width="6" height="140" rx="3" fill="#2563EB"/>
-<text x="368" y="260" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">블록 단위 분할</text>
-<text x="368" y="282" font-size="12.5" font-weight="600" fill="#2563EB" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">data_prep/hdfs/split.py</text>
-<text x="368" y="311" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">occurrence_split/</text>
-<text x="368" y="332" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">traces_split/</text>
-<rect x="650" y="110" width="260" height="150" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="2" filter="url(#sh)"/>
-<rect x="650" y="110" width="6" height="150" rx="3" fill="#2563EB"/>
-<text x="668" y="140" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">train 120,000블록</text>
-<text x="668" y="169" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">학습 96,000</text>
-<text x="668" y="190" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">검증 24,000</text>
-<text x="668" y="211" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">→ 학습·규칙·임계값·게이트</text>
-<rect x="650" y="380" width="260" height="140" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="2" filter="url(#sh)"/>
-<rect x="650" y="380" width="6" height="140" rx="3" fill="#059669"/>
-<text x="668" y="410" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">test 455,061블록</text>
-<text x="668" y="439" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">운영 재생 · 시연</text>
-<text x="668" y="460" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">학습에 쓰지 않음</text>
-<rect x="970" y="90" width="290" height="110" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="2" filter="url(#sh)"/>
-<rect x="970" y="90" width="6" height="110" rx="3" fill="#2563EB"/>
-<text x="988" y="120" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">블록 단위 (운영 중)</text>
-<text x="988" y="142" font-size="12.5" font-weight="600" fill="#2563EB" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">training.train</text>
-<text x="988" y="171" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">완성 블록 E1~E29 → 모델</text>
-<rect x="970" y="220" width="290" height="200" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="2" filter="url(#sh)"/>
-<rect x="970" y="220" width="6" height="200" rx="3" fill="#2563EB"/>
-<text x="988" y="250" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">로그 단위 (① 완료)</text>
-<text x="988" y="272" font-size="12.5" font-weight="600" fill="#2563EB" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">training/</text>
-<text x="988" y="301" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">log_parser → data/parsed/</text>
-<text x="988" y="322" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">rules → data/rules/rules.json</text>
-<text x="988" y="343" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">snapshot → data/snapshots/</text>
-<text x="988" y="364" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">stream_compare → reports/</text>
-<text x="988" y="385" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">stream_train → MLflow</text>
-<rect x="970" y="440" width="290" height="100" rx="12" fill="#ECFDF5" stroke="#059669" stroke-width="2" filter="url(#sh)"/>
-<rect x="970" y="440" width="6" height="100" rx="3" fill="#059669"/>
-<text x="988" y="470" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">송신 → 판정 API</text>
-<text x="988" y="492" font-size="12.5" font-weight="600" fill="#059669" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">streamer/ · api/</text>
-<text x="988" y="521" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">판정 결과 → db/ops.db</text>
-<path d="M290,300 L350,300" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="350,300 339.0,305.5 339.0,294.5" fill="#334155"/>
-<path d="M590,280 L620,280 L620,185 L650,185" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="650,185 639.0,190.5 639.0,179.5" fill="#334155"/>
-<path d="M590,320 L620,320 L620,450 L650,450" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="650,450 639.0,455.5 639.0,444.5" fill="#334155"/>
-<path d="M910,160 L970,145" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="970,145 960.7,153.0 958.0,142.3" fill="#334155"/>
-<path d="M910,210 L970,290" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="970,290 959.0,284.5 967.8,277.9" fill="#334155"/>
-<path d="M910,470 L970,490" fill="none" stroke="#334155" stroke-width="2"/>
-<polygon points="970,490 957.8,491.7 961.3,481.3" fill="#334155"/>
-<rect x="40" y="578" width="16" height="16" rx="4" fill="#F0FDFA" stroke="#0F766E" stroke-width="2"/>
-<text x="64" y="591" font-size="13" font-weight="600" fill="#334155" text-anchor="start">데이터 파일</text>
-<rect x="152" y="578" width="16" height="16" rx="4" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
-<text x="176" y="591" font-size="13" font-weight="600" fill="#334155" text-anchor="start">① 데이터·모델</text>
-<rect x="290" y="578" width="16" height="16" rx="4" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
-<text x="314" y="591" font-size="13" font-weight="600" fill="#334155" text-anchor="start">② API·송신</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="760" viewBox="0 0 1280 760" font-family="Pretendard, 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" role="img" aria-label="데이터 흐름">
+<title>데이터 흐름</title>
+<rect x="1" y="1" width="1278" height="758" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+<text x="36" y="48" font-size="25" font-weight="700" fill="#0F172A" text-anchor="start">데이터 흐름</text>
+<text x="36" y="75" font-size="15.5" font-weight="400" fill="#64748B" text-anchor="start">원본 로그를 블록 단위로 나누고, 블록마다 정상·이상을 판정합니다</text>
+<rect x="24" y="96" width="1232" height="250" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+<text x="42" y="123" font-size="15.5" font-weight="700" fill="#64748B" text-anchor="start">1. 시간 순서대로 나누기  ·  전체 575,061블록</text>
+<rect x="44" y="142" width="243.7306650946595" height="74" rx="8" fill="#2563EB" stroke="none" stroke-width="2"/>
+<text x="165.86533254732976" y="174" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle">train (배치 0)</text>
+<text x="165.86533254732976" y="199" font-size="15" font-weight="500" fill="#FFFFFF" text-anchor="middle">120,000블록</text>
+<rect x="293.7306650946595" y="142" width="243.7306650946595" height="74" rx="8" fill="#059669" stroke="none" stroke-width="2"/>
+<text x="415.59599764198924" y="174" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle">배치 1</text>
+<text x="415.59599764198924" y="199" font-size="15" font-weight="500" fill="#FFFFFF" text-anchor="middle">120,000블록</text>
+<rect x="543.461330189319" y="142" width="243.7306650946595" height="74" rx="8" fill="#059669" stroke="none" stroke-width="2"/>
+<text x="665.3266627366488" y="174" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle">배치 2</text>
+<text x="665.3266627366488" y="199" font-size="15" font-weight="500" fill="#FFFFFF" text-anchor="middle">120,000블록</text>
+<rect x="793.1919952839785" y="142" width="243.7306650946595" height="74" rx="8" fill="#059669" stroke="none" stroke-width="2"/>
+<text x="915.0573278313083" y="174" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle">배치 3</text>
+<text x="915.0573278313083" y="199" font-size="15" font-weight="500" fill="#FFFFFF" text-anchor="middle">120,000블록</text>
+<rect x="1042.922660378638" y="142" width="193.07733962136192" height="74" rx="8" fill="#059669" stroke="none" stroke-width="2"/>
+<text x="1139.461330189319" y="174" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle">배치 4</text>
+<text x="1139.461330189319" y="199" font-size="15" font-weight="500" fill="#FFFFFF" text-anchor="middle">95,061블록</text>
+<rect x="44" y="232" width="191.98453207572763" height="34" rx="6" fill="#DBEAFE" stroke="none" stroke-width="2"/>
+<rect x="238.98453207572763" y="232" width="48.74613301893191" height="34" rx="6" fill="#93C5FD" stroke="none" stroke-width="2"/>
+<text x="141.49226603786383" y="254" font-size="14.5" font-weight="600" fill="#1E3A8A" text-anchor="middle">학습 96,000</text>
+<text x="263.35759858519356" y="254" font-size="14.5" font-weight="600" fill="#1E3A8A" text-anchor="middle">검증</text>
+<text x="44" y="293" font-size="15" font-weight="400" fill="#334155" text-anchor="start">최초 모델을 만들고 고르는 데 사용</text>
+<path d="M293.7306650946595,232 v10 H1236.0 v-10" fill="none" stroke="#059669" stroke-width="2"/>
+<text x="293.7306650946595" y="268" font-size="15" font-weight="400" fill="#334155" text-anchor="start">test 455,061블록  ·  운영 중에 새로 들어오는 데이터처럼 배치 순서대로 보냄</text>
+<text x="293.7306650946595" y="293" font-size="15" font-weight="400" fill="#334155" text-anchor="start">정답은 따로 보관했다가 판정이 끝난 뒤 넣음 (batch_NN_truth.csv)</text>
+<text x="44" y="325" font-size="14" font-weight="400" fill="#64748B" text-anchor="start">오래된 데이터 → 최근 데이터</text>
+<rect x="24" y="370" width="1232" height="366" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+<text x="42" y="397" font-size="15.5" font-weight="700" fill="#64748B" text-anchor="start">2. 블록 하나가 판정되는 과정  ·  배치 1의 실제 블록 blk_3714164441243136257</text>
+<rect x="44" y="420" width="250" height="176" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="2"/>
+<text x="60" y="452" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">이벤트 순서</text>
+<text x="60" y="474" font-size="13.5" font-weight="600" fill="#475569" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">batch_01.csv의 Features</text>
+<text x="60" y="503" font-size="15" font-weight="400" fill="#334155" text-anchor="start">블록에서 일어난 일을</text>
+<text x="60" y="526" font-size="15" font-weight="400" fill="#334155" text-anchor="start">시간순으로 적은 것</text>
+<text x="60" y="574" font-size="16.5" font-weight="700" fill="#0F172A" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">E22 → E5 → E5 → E7</text>
+<rect x="354" y="420" width="250" height="176" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
+<text x="370" y="452" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">이벤트 횟수</text>
+<text x="370" y="474" font-size="13.5" font-weight="600" fill="#059669" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">E1 ~ E29</text>
+<text x="370" y="503" font-size="15" font-weight="400" fill="#334155" text-anchor="start">종류별로 몇 번 나왔는지</text>
+<text x="370" y="526" font-size="15" font-weight="400" fill="#334155" text-anchor="start">센 숫자 29개</text>
+<text x="370" y="574" font-size="16.5" font-weight="700" fill="#0F172A" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">E5=2  E7=1  E22=1</text>
+<rect x="664" y="420" width="250" height="176" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+<text x="680" y="452" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">모델 점수</text>
+<text x="680" y="474" font-size="13.5" font-weight="600" fill="#2563EB" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">champion 모델</text>
+<text x="680" y="503" font-size="15" font-weight="400" fill="#334155" text-anchor="start">이상일 확률을 계산</text>
+<text x="680" y="526" font-size="15" font-weight="400" fill="#334155" text-anchor="start">0.4 이상이면 이상</text>
+<text x="680" y="574" font-size="16.5" font-weight="700" fill="#B91C1C" text-anchor="start">확률 1.0 → 이상</text>
+<rect x="974" y="420" width="262" height="176" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="2"/>
+<text x="990" y="452" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">운영 DB</text>
+<text x="990" y="474" font-size="13.5" font-weight="600" fill="#475569" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">db/ops.db</text>
+<text x="990" y="503" font-size="15" font-weight="400" fill="#334155" text-anchor="start">predictions: 이상 (1)</text>
+<text x="990" y="526" font-size="15" font-weight="400" fill="#334155" text-anchor="start">labels: 정답도 이상 (1)</text>
+<text x="990" y="574" font-size="16.5" font-weight="700" fill="#15803D" text-anchor="start">맞게 판정</text>
+<path d="M294,508 L346.0,508.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="354,508 342.0,514.0 342.0,502.0" fill="#475569"/>
+<path d="M604,508 L656.0,508.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="664,508 652.0,514.0 652.0,502.0" fill="#475569"/>
+<path d="M914,508 L966.0,508.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="974,508 962.0,514.0 962.0,502.0" fill="#475569"/>
+<text x="44" y="638" font-size="15.5" font-weight="700" fill="#64748B" text-anchor="start">이렇게 쌓인 데이터를 쓰는 곳</text>
+<rect x="44" y="654" width="392" height="64" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+<text x="60" y="680" font-size="16.5" font-weight="700" fill="#0F172A" text-anchor="start">드리프트 검사</text>
+<text x="60" y="704" font-size="14.5" font-weight="400" fill="#334155" text-anchor="start">배치의 이벤트 순서를 학습 데이터와 비교</text>
+<rect x="444" y="654" width="392" height="64" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+<text x="460" y="680" font-size="16.5" font-weight="700" fill="#0F172A" text-anchor="start">재학습</text>
+<text x="460" y="704" font-size="14.5" font-weight="400" fill="#334155" text-anchor="start">이벤트 횟수 + 판정 + 정답으로 새 모델 학습</text>
+<rect x="844" y="654" width="392" height="64" rx="10" fill="#FDF2F8" stroke="#DB2777" stroke-width="2"/>
+<text x="860" y="680" font-size="16.5" font-weight="700" fill="#0F172A" text-anchor="start">대시보드</text>
+<text x="860" y="704" font-size="14.5" font-weight="400" fill="#334155" text-anchor="start">판정·정답·드리프트 결과를 화면에 표시</text>
 </svg>
