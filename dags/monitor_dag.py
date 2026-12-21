@@ -71,8 +71,8 @@ def monitor_dag():
         return "rollback" if jobs.check_spike(summary) else None
 
     @task
-    def rollback(summary: dict) -> dict:
-        return jobs.rollback(summary)
+    def rollback(summary: dict, run_id=None) -> dict:
+        return jobs.rollback(summary, run=f"monitor_dag/{run_id}")
 
     summary = aggregate(check_api_health())
     decide_alert(summary) >> send_alert(summary)

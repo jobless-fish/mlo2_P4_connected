@@ -269,7 +269,7 @@ class CheckTests(Base):
 
     def test_alert_message_format(self):
         msg = checks.alert_message(self.bucket(2000, 112), "3")
-        self.assertTrue(msg.startswith("[이상] 최근 5분 2,000건 중 112건(5.6%) · 모델 v3 · 예: blk_"), msg)
+        self.assertTrue(msg.startswith("[이상] 최근 5분 2,000건 중 112건(5.6%) · 모델 v3 · 감시 주기 5분 · 예: blk_"), msg)
         self.assertIn("구간 12-17 14:00~14:05 KST", checks.kst_range(T0, T0 + FIVE))
 
     def test_spike_two_cycles_champion_only(self):
@@ -321,6 +321,46 @@ class CheckTests(Base):
 
 
 class NotifyTests(Base):
+    def deliveries(self):
+        with opsdb.opened(self.w.db) as con:
+            return opsdb.deliveries(con)
+
+    def test_delivery_recorded_per_channel(self):
+        """피드백 2: 채널마다 결과와 응답 시각을 alert_delivery 에 남긴다."""
+        out = notify.notify("anomaly", "[이상] 시험")
+        rows = self.deliveries()
+        self.assertEqual([(r["channel"], r["status"]) for r in rows], [("slack#alerts", "delivered"), ("email", "delivered")])
+        self.assertTrue(all(r["at"] and r["alert_ts"] == out["ts"] and r["elapsed_ms"] >= 0 for r in rows), rows)
+        self.assertEqual([d["status"] for d in out["delivery"]], ["delivered", "delivered"])
+
+    def test_delivery_recorded_without_destination(self):
+        """발송처가 하나도 없어도 alerts 와 alert_delivery 에 '안 보냄' 이 남는다."""
+        os.environ.update({"SLACK_WEBHOOK_ALERTS": "", "SLACK_WEBHOOK_PIPELINE": "", "SMTP_HOST": "-"})   # - = 메일 끔
+        cfg.reload()
+        try:
+            out = notify.notify("rollback", "[롤백] 시험")
+        finally:
+            os.environ.update({k: self.w.env[k] for k in ("SLACK_WEBHOOK_ALERTS", "SLACK_WEBHOOK_PIPELINE", "SMTP_HOST")})
+            cfg.reload()
+        self.assertEqual(out["sent_to"], "-")
+        self.assertEqual(self.w.alerts("rollback")[0]["sent_to"], "-")
+        rows = self.deliveries()
+        self.assertEqual([(r["channel"], r["status"], r["at"]) for r in rows],
+                         [("slack#alerts", "not_configured", None), ("slack#pipeline", "not_configured", None),
+                          ("email", "not_configured", None)])
+
+    def test_delivery_failure_recorded(self):
+        os.environ["SLACK_WEBHOOK_ALERTS"] = "http://127.0.0.1:9/alerts"   # 아무도 안 받는 곳
+        cfg.reload()
+        try:
+            notify.notify("drift", "[드리프트] 시험")
+        finally:
+            os.environ["SLACK_WEBHOOK_ALERTS"] = self.w.env["SLACK_WEBHOOK_ALERTS"]
+            cfg.reload()
+        row = self.deliveries()[0]
+        self.assertEqual((row["channel"], row["status"]), ("slack#alerts", "failed"))
+        self.assertTrue(row["detail"])
+
     def test_routes_by_kind(self):
         expect = {"anomaly": "slack#alerts,email", "pipeline": "slack#pipeline,email",
                   "rollback": "slack#alerts,slack#pipeline,email", "model": "slack#pipeline", "drift": "slack#alerts"}
@@ -487,7 +527,7 @@ class MonitorTests(Base):
         self.assertTrue(out["alert"]["sent_to"].startswith("slack#alerts"))
         self.assertIsNone(out["rollback"])
         msg = self.w.alerts("anomaly")[0]["message"]
-        self.assertTrue(msg.startswith("[이상] 최근 5분 2,000건 중 106건(5.3%) · 모델 v3 · 예: blk_3_0"), msg)
+        self.assertTrue(msg.startswith("[이상] 최근 5분 2,000건 중 106건(5.3%) · 모델 v3 · 감시 주기 5분 · 예: blk_3_0"), msg)
         jobs.monitor_once(now=T0 + FIVE + timedelta(seconds=40))  # 같은 구간을 다시 돌려도
         self.assertEqual(len(self.w.alerts("anomaly")), 1)       # 알림은 1번 (멱등)
         self.assertEqual(len(self.w.smtp.mails), 1)
@@ -639,6 +679,29 @@ class TrainTests(Base):
         self.assertEqual((st["champion"], st["previous"], st["served"]), ("4", "3", "4"))
         self.assertEqual(r["sent_to"], "slack#pipeline")
         self.assertTrue(self.w.alerts("model")[0]["message"].startswith("[승격] v3 → v4 champion"))
+
+    def test_flow_linked_by_run_id(self):
+        """피드백 4: 정답 대기 → 후보 평가 → 승격 → API 버전 확인이 실행 ID 하나로 retrain_runs 에 남는다."""
+        r = jobs.train_flow(day="5", tag="실행 train_dag/drift__scheduled__1")
+        self.assertIn("API v4 확인", self.w.alerts("model")[0]["message"])
+        with opsdb.opened(self.w.db) as con:
+            rows = opsdb.retrain_runs(con)
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual((row["run_id"], row["batch"], row["candidate"], row["decision"], row["champion"],
+                          row["api_version"], row["api_ok"]),
+                         ("실행 train_dag/drift__scheduled__1", 5, "4", "promote", "4", "4", 1))
+        self.assertTrue(row["folder"].endswith("batch_05"))
+        self.assertEqual(r["check"]["decision"], "promote")
+
+    def test_check_api_mismatch_is_error(self):
+        """API 가 champion 과 다른 버전을 쓰고 있으면 오류 (→ Airflow 재시도 → [실패] 알림). 기록은 api_ok=0 으로 남긴다."""
+        self.w.patch(served="2")   # 가짜 API 가 champion(v3) 과 다른 버전을 쓰고 있다
+        with self.assertRaises(api.ApiError):
+            jobs.check_api("train_dag/manual__9", "4", {"batch": 1}, {"reason": "manual"})
+        with opsdb.opened(self.w.db) as con:
+            row = opsdb.retrain_runs(con)[-1]
+        self.assertEqual((row["decision"], row["champion"], row["api_version"], row["api_ok"]), ("reject", "3", "2", 0))
 
     def test_reject_keeps_champion(self):
         self.w.patch(gate_result="reject")

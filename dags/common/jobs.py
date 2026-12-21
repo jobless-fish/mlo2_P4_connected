@@ -37,7 +37,8 @@ from common import api, checks  # noqa: E402
 from common import settings as cfg  # noqa: E402
 from common.notify import notify  # noqa: E402
 from common.opsdb import (ALERT_TIMING, Bucket, alert_timings, buckets, day_activity, drift_checked_at,  # noqa: E402
-                          drift_judged, drift_row, iso, latest_version, log_alert_timing, opened, parse_ts,
+                          drift_judged, drift_row, iso, latest_version, log_alert_timing, log_retrain_run, opened,
+                          parse_ts,
                           prune_before, recent_batches, rows_after, utcnow, window_rows)
 
 log = logging.getLogger("hdfs.jobs")
@@ -133,7 +134,7 @@ def check_spike(summary: dict) -> bool:
     return checks.check_spike([_load(d) for d in summary["buckets"]], summary.get("champion"))
 
 
-def rollback(summary: dict) -> dict:
+def rollback(summary: dict, run: str | None = None) -> dict:
     """① rollback() → ② POST /reload → "[롤백] … champion v4 → v3" 알림. API 가 이전 버전으로 판정을 이어 간다."""
     bad = summary.get("champion")
     back = project("training.registry").rollback()
@@ -143,7 +144,8 @@ def rollback(summary: dict) -> dict:
         raise api.ApiError(f"/reload 뒤 버전 {got} 이 롤백한 버전 {back} 과 다릅니다")
     recent = [_load(d) for d in summary["buckets"]]
     b = recent[-1]
-    return notify("rollback", checks.rollback_message(recent, bad, back or got), tag=checks.kst_range(b.start, b.end))
+    tag = checks.kst_range(b.start, b.end) + (f"{checks.SEP}실행 {run}" if run else "")
+    return notify("rollback", checks.rollback_message(recent, bad, back or got, api_version=got), tag=tag)
 
 
 def monitor_once(now: datetime | None = None) -> dict:
@@ -265,7 +267,29 @@ def reload_api(info: dict, tag: str | None = None) -> dict:
     if got and got != new:
         raise api.ApiError(f"/reload 뒤 버전 {got} 이 승격한 버전 {new} 과 다릅니다")
     facts = model_facts(new)
-    return notify("model", checks.promote_message(info.get("old"), new, facts.get("f1")), tag=tag)
+    return notify("model", checks.promote_message(info.get("old"), new, facts.get("f1"), api_version=got), tag=tag)
+
+
+def check_api(run_id: str, ver: str | None, plan: dict | None = None, conf: dict | None = None,
+              started_at: str | None = None) -> dict:
+    """재학습 흐름의 마지막: ① champion 과 ② API 가 쓰는 버전이 같은지 확인하고 retrain_runs 에 run_id 로 한 줄 남긴다.
+    승격했으면 새 버전, 거부했으면 원래 champion 이어야 한다. 다르면 ApiError (→ 재시도 → [실패] 알림)."""
+    conf, plan = conf or {}, plan or {}
+    champion = project("training.registry").status().get("champion")
+    got = api.served_version()
+    row = {"run_id": run_id, "drift_run_id": conf.get("drift_run") or None, "reason": conf.get("reason") or "manual",
+           "batch": plan.get("batch"), "folder": plan.get("folder"), "candidate": None if ver is None else str(ver),
+           "decision": None if ver is None else ("promote" if str(champion) == str(ver) else "reject"),
+           "champion": None if champion is None else str(champion), "api_version": got,
+           "api_ok": int(got is not None and str(got) == str(champion)), "started_at": started_at,
+           "checked_at": iso(utcnow())}
+    with opened(cfg.S.ops_db) as con:
+        log_retrain_run(con, row)
+    log.info("재학습 흐름 %s: 후보 %s → %s, champion %s · API %s", run_id, row["candidate"], row["decision"],
+             row["champion"], got)
+    if not row["api_ok"]:
+        raise api.ApiError(f"API 버전 {got} 이 champion {champion} 과 다릅니다 (실행 {run_id})")
+    return row
 
 
 def reject(ver: str, tag: str | None = None) -> dict:
@@ -310,9 +334,10 @@ def train_flow(model_type: str = "auto", tag: str | None = None, day=None,
     if plan is None:
         return {"waiting": resolve_until_day(day, now), "day": day, "tag": tag}
     ver = record(train(model_type, plan), plan)
-    if gate(ver) == "promote":
-        return reload_api(promote(ver), tag)
-    return reject(ver, tag)
+    out = reload_api(promote(ver), tag) if gate(ver) == "promote" else reject(ver, tag)
+    out["check"] = check_api(tag or f"train_flow/{iso(now or utcnow())}", ver, plan,
+                             {"reason": "drift" if tag and tag.startswith("재학습") else "manual"})
+    return out
 
 
 # ── drift_dag ──────────────────────────────────────────────────

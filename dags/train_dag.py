@@ -11,6 +11,10 @@
 | gate | ① gate(새 버전) 결과로 promote 또는 reject 로 갈라진다 (폴더의 val.csv 로 champion 과 비교) |
 | promote → reload_api | champion 교체 후 POST /reload, "[승격] v3 → v4 champion · F1" (#pipeline) |
 | reject | champion 유지, "[거부] v6 · 사유" (#pipeline) |
+| check_api | 승격·거부 어느 쪽이든 마지막에 ① champion 과 ② API 버전이 같은지 확인 → 운영 DB retrain_runs 에 이 실행 ID 로 한 줄 |
+
+drift_dag 가 부르면 실행 ID 가 `drift__<drift_dag 실행 ID>` 이고 conf drift_run 에 drift_dag 실행 ID 가 들어 있다.
+드리프트 감지 → 정답 대기 → 후보 평가 → 승격/거부 → API 확인이 이 실행 ID 하나로 이어진다 (알림 꼬리표 "실행 train_dag/<ID>").
 
 설정(conf): `{"model_type": "auto", "day": "1"}`
 - model_type: 기본 auto (① 이 Logistic Regression 과 Random Forest 를 비교해 더 좋은 쪽). logistic_regression 등 ① 이 받는 이름도 된다.
@@ -101,11 +105,18 @@ def train_dag():
     def reject(ver: str, run_id=None) -> dict:
         return jobs.reject(ver, tag=f"실행 train_dag/{run_id}")
 
+    @task(trigger_rule="none_failed_min_one_success")
+    def check_api(ver: str, plan: dict, dag_run=None, run_id=None) -> dict:
+        conf = getattr(dag_run, "conf", None) or {}
+        started = getattr(dag_run, "start_date", None)
+        return jobs.check_api(f"train_dag/{run_id}", ver, plan, conf, started and started.isoformat(timespec="seconds"))
+
     plan = wait_review()
     ver = record(train(plan), plan)
     promoted = promote(ver)
-    gate(ver) >> [promoted, reject(ver)]
-    reload_api(promoted)
+    rejected = reject(ver)
+    gate(ver) >> [promoted, rejected]
+    [reload_api(promoted), rejected] >> check_api(ver, plan)
 
 
 train_dag()

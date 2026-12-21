@@ -38,10 +38,11 @@ def decide_alert(b: Bucket, s: cfg.Settings | None = None) -> bool:
     return b.total > 0 and b.anomalies >= s.alert_min and b.rate >= s.alert_rate
 
 
-def alert_message(b: Bucket, version: str | None) -> str:
-    """[이상] 최근 5분 2,000건 중 112건(5.6%) · 모델 v3 · 예: blk_…"""
+def alert_message(b: Bucket, version: str | None, s: cfg.Settings | None = None) -> str:
+    """[이상] 최근 5분 2,000건 중 112건(5.6%) · 모델 v3 · 감시 주기 5분 · 예: blk_…"""
+    s = s or cfg.S
     parts = [f"[이상] 최근 {minutes(b.end - b.start)} {b.total:,}건 중 {b.anomalies:,}건({pct(b.rate)})",
-             f"모델 {vtag(version or b.main_version())}"]
+             f"모델 {vtag(version or b.main_version())}", f"감시 주기 {minutes(s.monitor_every)}"]
     examples = b.examples(3)
     if examples:
         parts.append("예: " + ", ".join(examples))
@@ -108,15 +109,17 @@ def check_spike(recent: list[Bucket], version: str | None, s: cfg.Settings | Non
     return all(is_spike(b, version, s) for b in recent[-s.rollback_cycles:])
 
 
-def rollback_message(recent: list[Bucket], bad: str | None, back: str | None, s: cfg.Settings | None = None) -> str:
-    """[롤백] 경보 비율 18% 2주기 연속 → champion v4 → v3"""
+def rollback_message(recent: list[Bucket], bad: str | None, back: str | None, s: cfg.Settings | None = None,
+                     api_version: str | None = None) -> str:
+    """[롤백] 경보 비율 18% 2주기 연속 → champion v4 → v3 · API v3 확인"""
     s = s or cfg.S
     rates = []
     for b in recent[-s.rollback_cycles:]:
         n, k = b.version(bad)
         rates.append(k / n if n else 0.0)
     low = min(rates) if rates else 0.0
-    return f"[롤백] 경보 비율 {pct(low)} 이상 {s.rollback_cycles}주기 연속 → champion {vtag(bad)} → {vtag(back)}"
+    head = f"[롤백] 경보 비율 {pct(low)} 이상 {s.rollback_cycles}주기 연속 → champion {vtag(bad)} → {vtag(back)}"
+    return head + (f"{SEP}API {vtag(api_version)} 확인" if api_version else "")
 
 
 # ── train_dag ──────────────────────────────────────────────────
@@ -178,10 +181,11 @@ def gate_choice(result) -> str:
     raise ValueError(f"gate() 결과는 'promote' 또는 'reject' 여야 합니다: {result!r}")
 
 
-def promote_message(old: str | None, new: str, f1: float | None = None) -> str:
-    """[승격] v3 → v4 champion · F1 0.91"""
+def promote_message(old: str | None, new: str, f1: float | None = None, api_version: str | None = None) -> str:
+    """[승격] v3 → v4 champion · F1 0.91 · API v4 확인"""
     head = f"[승격] {vtag(old)} → {vtag(new)} champion" if old and str(old) != str(new) else f"[승격] {vtag(new)} champion"
-    return head + (f"{SEP}F1 {f1:.3f}" if isinstance(f1, (int, float)) else "")
+    return (head + (f"{SEP}F1 {f1:.3f}" if isinstance(f1, (int, float)) else "")
+            + (f"{SEP}API {vtag(api_version)} 확인" if api_version else ""))
 
 
 def reject_message(ver: str, reason: str | None) -> str:

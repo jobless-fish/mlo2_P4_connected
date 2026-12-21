@@ -312,7 +312,7 @@ def load() -> Settings:
         noday_min=_int("NODAY_MIN_ROWS", 100),
         slack_alerts=_text("SLACK_WEBHOOK_ALERTS") or shared_hook,
         slack_pipeline=_text("SLACK_WEBHOOK_PIPELINE") or shared_hook,
-        smtp_host=_text("SMTP_HOST", "mailhog"),
+        smtp_host="" if _text("SMTP_HOST", "mailhog").lower() in ("-", "none", "off") else _text("SMTP_HOST", "mailhog"),
         smtp_port=smtp_port,
         # 실제 메일 서버(Gmail 등)는 보내는 사람이 로그인 계정과 같아야 해서, 따로 안 정하면 SMTP_USER 를 쓴다
         mail_from=_text("ALERT_EMAIL_FROM", smtp_user or "airflow@hdfs-ops.local"),
