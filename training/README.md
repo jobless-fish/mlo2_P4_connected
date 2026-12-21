@@ -28,7 +28,7 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 | `training/registry.py` | `gate`, `promote`, `reject`, `rollback`, `make_bad_model`, `load_champion` (계약) + `gate_detail`, `status` |
 | `training/export.py` | 대시보드 등록용 CSV |
 | `training/ops_eval.py` | 운영 기준 검증: 기준값별 검출률·알림 수·지연·비용, 오탐·미탐 사례 |
-| `training/dataset.py` | 재학습 데이터 범위 (`until_day`), 데이터 지문 |
+| `training/dataset.py` | 재학습 데이터 읽기 (`until_day`, 드리프트 재학습 폴더 `retrain_dir`), 데이터 지문 |
 | `training/compare.py` | 모델 4종 비교 (등록 없음) → `reports/part1/model_comparison.csv|png` |
 | `training/models.py` | IsolationForest 를 0~1 점수로 바꾸는 래퍼 (비교 전용) |
 | `training/requirements-extra.txt` | xgboost (비교 실험 때만 설치, 팀 이미지에는 없음) |
@@ -102,6 +102,8 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 .venv\Scripts\python -m training.compare
 # 누적 재학습 (16장 #16): train.csv + day_01~05 로 학습. ③ train_dag 는 run(model_type, until_day=...) 로 넘김
 .venv\Scripts\python -m training.train --model random_forest --until-day 5 --promote
+# 드리프트 재학습: ④ 가 만든 data/retrain/batch_03/ 의 learn.csv 로 학습, val.csv 로 심사
+.venv\Scripts\python -m training.train --model random_forest --retrain-dir retrain/batch_03 --promote
 # 버전을 만드는 이유 메모 남기기 (자동 사유 앞에 붙음)
 .venv\Scripts\python -m training.train --model random_forest --reason "Day 4 드리프트 후 재학습"
 
@@ -111,6 +113,22 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 
 `MLFLOW_TRACKING_URI` 가 없으면 저장소 루트의 `mlflow.db`(개인 개발용)를 씁니다. 화면은
 `.venv\Scripts\python -m mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000`.
+
+## 최초 학습과 드리프트 재학습
+
+| | 최초 학습 | 드리프트 재학습 |
+| --- | --- | --- |
+| 부르는 법 | `run("random_forest")` | `run("random_forest", retrain_dir=folder)` |
+| 학습 | `train.csv` 앞 80% | `learn.csv` |
+| 심사 (`gate`) | `train.csv` 뒤 20% | 같은 폴더의 `val.csv` 로 새 모델과 champion 을 함께 채점 |
+| 버전 태그 `retrain_dir` | `none` | `retrain/batch_NN` (`DATA_DIR` 기준) |
+
+- `folder` 는 ④ `monitoring.retrain_data.save()` 가 돌려준 폴더입니다. 만드는 법은 [monitoring](../monitoring/README.md)에 있습니다.
+- 재학습해도 심사를 통과해 `promote` 하기 전에는 champion 이 바뀌지 않습니다.
+- 학습한 뒤 `learn.csv` 나 `val.csv` 가 바뀌면 `gate` 가 `ValueError` 로 멈춥니다. 다시 학습해야 합니다.
+- 통과 기준은 최초 학습과 같습니다 (F1 ≥ champion, 정상 블록 1,000개당 오경보 40 이하). 임계값도 0.4 그대로입니다.
+- 운영은 블록 단위 모델로 합니다. 로그 단위 모델은 추가 실험이라 재학습 경로가 없습니다.
+- ③ `train_dag` 는 아직 `until_day` 로 부릅니다. 자동으로 돌리려면 `retrain_dir` 를 넘기도록 바꿔야 합니다.
 
 ## 다른 파트 사용법
 

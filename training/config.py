@@ -118,10 +118,14 @@ TAG_VERSION_REASON = "version_reason"   # 사람이 읽는 한 줄: 새 데이�
 TAG_TRIGGER = "trigger"                 # manual / airflow:<dag_id> / demo
 TAG_DATA_VERSION = "data_version"       # 학습 파일 지문 (행 수 + 해시 앞 8자리). 바뀌었으면 데이터가 달라진 것
 TAG_BASE_CHAMPION = "base_champion"     # 학습할 때의 champion 버전 (비교 기준)
+# 재학습 데이터 폴더 (④ monitoring.retrain_data 가 만든다). 드리프트 재학습에서만 쓰고 최초 학습은 train.csv 를 쓴다
+RETRAIN_LEARN_NAME, RETRAIN_VAL_NAME, RETRAIN_SUMMARY_NAME = "learn.csv", "val.csv", "summary.json"
+RETRAIN_TRACE_COLUMN = "Features"       # 이벤트 순서 원문. ④ 의 드리프트 기준용이라 학습에서는 읽지 않는다
+TAG_RETRAIN_DIR = "retrain_dir"         # 재학습 폴더 (DATA_DIR 기준 상대 경로). 최초 학습은 "none". 게이트가 이 폴더의 val.csv 로 채점
 TAG_TRAIN_UNTIL_DAY = "train_until_day" # 재학습에 넣은 마지막 운영 일차 ("none" = train.csv 만). 게이트가 같은 구간으로 채점
 
 METRICS = ("precision", "recall", "f1", "pr_auc", "alerts_per_1k")   # MLflow metrics 이름 (접두사 없음)
-EXTRA_METRICS = ("mcc",)            # 추가 기록 (불균형에 강한 한 숫자, -1~1). 게이트·대시보드 등록 파일 열은 그대로
+EXTRA_METRICS = ("mcc", "false_alerts_per_1k_normal")            # 추가 기록 (불균형에 강한 한 숫자, -1~1). 게이트·대시보드 등록 파일 열은 그대로
 
 # 로그 단위 학습에서 더 남길 MLflow 항목 (기획안 "MLflow 기록 항목")
 TAG_TEMPLATE_DICT_VERSION = "template_dict_version"   # 템플릿 사전 파일 해시
@@ -134,7 +138,7 @@ STREAM_METRICS = ("block_recall", "block_precision", "block_f1",
 STREAM_THRESHOLDS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)   # 임계값 비교 (기획안 「임계값 선정」)
 COST_FN_WEIGHT = 10                 # 비용 = 미탐 × 10 + 오탐 (결정 #11 초안). 5·20 으로 민감도 확인
 COST_FN_WEIGHTS_SENSITIVITY = (5, 10, 20)
-GATE_MAX_FALSE_ALERTS_PER_1K_NORMAL = 40.0   # 로그 단위 게이트의 경보 예산: 정상 블록 1,000개당 오경보 (결정 #7 초안)
+GATE_MAX_FALSE_ALERTS_PER_1K_NORMAL = 40.0   # 게이트의 경보 예산 (블록·로그 단위 공통): 정상 블록 1,000개당 오경보 (결정 #7 초안)
 GATE_STREAM_F1_TOLERANCE = 0.0      # block_f1 >= champion - 허용오차
 GATE_DELAY_TOLERANCE_LOGS = 0.0     # detect_delay_logs_p50 <= champion + 허용오차 (기획안: 나빠지지 않음)
 GATE_MIN_BLOCK_F1_FIRST = 0.0       # champion 이 없는 첫 학습의 최소 block_f1 (팀 결정 전 0)
@@ -150,7 +154,6 @@ MODEL_TYPES = ("logreg", "random_forest", "xgboost", "isolation_forest")
 # xgboost(별도 라이브러리)·isolation_forest(① 래퍼)는 비교 실험 전용 → 게이트가 자동 거부
 SERVING_MODEL_TYPES = ("logreg", "random_forest")
 
-GATE_MAX_ALERTS_PER_1K = 40.0       # 경보 예산
 GATE_F1_TOLERANCE = 0.0             # challenger F1 >= champion F1 - 허용오차
 GATE_PROMOTE = "promote"
 GATE_REJECT = "reject"
