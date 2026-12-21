@@ -11,6 +11,8 @@
   흐름 전체      위 네 묶음의 조합. 겹친 묶음은 " + " 로 잇고, 모두 없으면 "정상 흐름"
   처음 보는 흐름 읽기(E2·E3·E4)를 뺀 이벤트 종류 조합이 기준 블록에 없음
 묶음 열은 0/1 이고 한 블록이 여러 묶음에 들어갈 수 있다. 확정 패턴이 있는 블록은 모델이 판정하지 않으므로 표에서 뺀다.
+
+이벤트 횟수 표(event_counts)는 E1~E29 전부의 횟수이고 모델 입력과 같은 열이다. 재학습 표를 만들 때 쓴다 (monitoring.retrain_data).
 """
 from __future__ import annotations
 
@@ -67,6 +69,16 @@ def flow_flags(ev: list[str]) -> dict[str, int]:
 def combination(ev: list[str]) -> str:
     """읽기를 뺀 이벤트 종류 조합. 예: 'E11 E22 E5'."""
     return " ".join(sorted(set(ev) - set(S.READ_EVENTS)))
+
+
+def event_counts(events: pd.Series) -> pd.DataFrame:
+    """블록별 이벤트 횟수 표 (E1~E29 전부). 목록에 없는 이벤트가 있으면 세지 않고 넘어가지 않고 ValueError."""
+    counts = events.map(Counter)
+    unknown = ~counts.map(set(S.FEATURES).issuperset).astype(bool)
+    if unknown.any():
+        raise ValueError(f"E1~E29 에 없는 이벤트가 있는 블록이 {int(unknown.sum())}개 있습니다 "
+                         f"(예: {sorted(set(counts[unknown].iloc[0]) - set(S.FEATURES))})")
+    return pd.DataFrame({e: counts.map(lambda c, e=e: c[e]) for e in S.FEATURES}, index=events.index).astype("int64")
 
 
 def block_table(events: pd.Series, known: set[str] | None = None) -> pd.DataFrame:
