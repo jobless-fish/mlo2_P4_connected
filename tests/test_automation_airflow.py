@@ -201,14 +201,14 @@ class AirflowDagTests(unittest.TestCase):
             self.w.patch(review_missing=[])
 
         threading.Thread(target=arrive, daemon=True).start()
-        dr = dag.test(run_conf={"day": "5", "model_type": "random_forest"})
+        dr = dag.test(run_conf={"day": "5"})   # model_type 을 안 주면 auto
         st = self.states(dr)
         self.assertEqual((st["wait_review"], st["train"], st["record"], st["promote"]),
                          ("success", "success", "success", "success"), st)
         builds = [x for x in self.w.read()["log"] if x[0] == "retrain_build"]
         self.assertGreaterEqual(len(builds), 2)                                     # 한 번은 기다림
         folder = str(self.w.dir / "data" / "retrain" / "batch_05")
-        self.assertEqual(self.w.train_log()[-1][3:], ["-", folder])
+        self.assertEqual(self.w.train_log()[-1][2:], ["auto", "-", folder])
         self.assertIn(["record", "4", folder], self.w.read()["log"])
         waits = [r["message"] for r in self.w.alerts("pipeline")]
         self.assertEqual(len(waits), 1, waits)

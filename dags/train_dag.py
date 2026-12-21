@@ -12,8 +12,8 @@
 | promote → reload_api | champion 교체 후 POST /reload, "[승격] v3 → v4 champion · F1" (#pipeline) |
 | reject | champion 유지, "[거부] v6 · 사유" (#pipeline) |
 
-설정(conf): `{"model_type": "random_forest", "day": "1"}`
-- model_type: logistic_regression 등 ① 이 받는 이름.
+설정(conf): `{"model_type": "auto", "day": "1"}`
+- model_type: 기본 auto (① 이 Logistic Regression 과 Random Forest 를 비교해 더 좋은 쪽). logistic_regression 등 ① 이 받는 이름도 된다.
 - day: 재학습할 배치 번호 (일차 = ④ 배치). drift_dag 는 검사한 배치를 넘긴다.
   비었거나 "drift"(변형 배치)면 송신이 끝난 마지막 숫자 배치, 그런 배치가 없으면 재학습 폴더 없이 run(model_type).
 """
@@ -59,7 +59,7 @@ DEFAULT_ARGS = {
     catchup=False,
     max_active_runs=1,
     default_args=DEFAULT_ARGS,
-    params={"model_type": "random_forest", "reason": "manual", "day": ""},
+    params={"model_type": "auto", "reason": "manual", "day": ""},
     tags=["③ 자동화", "model"],
     doc_md=__doc__,
 )
@@ -79,7 +79,7 @@ def train_dag():
     @task
     def train(plan: dict, dag_run=None) -> str:
         conf = getattr(dag_run, "conf", None) or {}
-        return jobs.train(conf.get("model_type") or "random_forest", plan)
+        return jobs.train(conf.get("model_type") or "auto", plan)
 
     @task
     def record(ver: str, plan: dict) -> str:

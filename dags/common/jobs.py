@@ -10,7 +10,7 @@ Airflow 가 Day 1~2 에 안 뜨면 같은 일을 순수 Python 으로 돌린다 
     python dags/common/jobs.py loop          # monitor 주기마다 감시, drift 주기마다 드리프트 검사
     python dags/common/jobs.py monitor       # 감시 한 번
     python dags/common/jobs.py drift [--day drift]
-    python dags/common/jobs.py train [--model-type random_forest] [--day 5]   # --day 없으면 송신이 끝난 마지막 일차까지
+    python dags/common/jobs.py train [--model-type auto] [--day 1]   # auto = LR·RF 비교. --day 없으면 송신이 끝난 마지막 배치
     python dags/common/jobs.py bad-model     # 시연 6단계: 나쁜 모델 강제 투입 + /reload
     python dags/common/jobs.py cleanup       # 24시간 운영: 오래된 판정·정답·Airflow 로그 정리
     python dags/common/jobs.py export        # 24시간 운영: 운영 요약을 Cloudflare D1 에 올리기
@@ -226,7 +226,7 @@ def review_skipped(day=None, tag: str | None = None) -> dict:
                   tag=tag)
 
 
-def train(model_type: str = "random_forest", plan: dict | None = None) -> str:
+def train(model_type: str = "auto", plan: dict | None = None) -> str:
     """① run(model_type, retrain_dir=폴더) → 새 버전. 폴더가 없으면 run(model_type) (until_day 는 쓰지 않는다)."""
     folder = (plan or {}).get("folder")
     run = project("training.train").run
@@ -302,7 +302,7 @@ def bad_model() -> dict:
     return notify("model", f"[강제 투입] {checks.vtag(ver)} champion · 시연용 나쁜 모델 (게이트 건너뜀)")
 
 
-def train_flow(model_type: str = "random_forest", tag: str | None = None, day=None,
+def train_flow(model_type: str = "auto", tag: str | None = None, day=None,
                now: datetime | None = None) -> dict:
     """train_dag 와 같은 순서 (Airflow 없이 돌릴 때): 재학습 데이터 → 학습 → 기록 → 심사 → 승격/거부.
     정답이 덜 왔으면 {"waiting": 배치} 를 돌려주고 끝낸다 (loop 가 다음 드리프트 주기에 다시 부른다)."""
@@ -493,7 +493,7 @@ def retry_waiting(waiting: dict, now: datetime) -> None:
             waiting.pop(day)
             review_skipped(day, tag=f"정답 대기 끝 {tag}")
             continue
-        out = _with_retries("train.retrain", train_flow, "random_forest", tag, day)
+        out = _with_retries("train.retrain", train_flow, "auto", tag, day)
         if out is not None and "waiting" not in out:
             waiting.pop(day)
 
@@ -534,7 +534,7 @@ def main(argv: list[str] | None = None) -> int:
     d = sub.add_parser("drift", help="드리프트 검사 한 번 (감지되면 재학습까지)")
     d.add_argument("--day", help="검사할 일차 (예: 5, drift). 없으면 송신이 끝난 일차 중 아직 안 잰 것")
     t = sub.add_parser("train", help="학습 → 게이트 → 승격/거부")
-    t.add_argument("--model-type", default="random_forest")
+    t.add_argument("--model-type", default="auto", help="auto = Logistic Regression 과 Random Forest 를 비교해 더 좋은 쪽 (①)")
     t.add_argument("--day", help="재학습할 배치 (예: 1). 없으면 송신이 끝난 마지막 배치. 그런 배치가 없으면 최초 학습과 같은 데이터")
     sub.add_parser("bad-model", help="시연용 나쁜 모델 강제 투입 + /reload")
     sub.add_parser("cleanup", help="24시간 운영: 오래된 판정·정답·Airflow 로그 정리")

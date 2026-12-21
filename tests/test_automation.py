@@ -657,7 +657,7 @@ class TrainTests(Base):
         """② 재학습 순서: ④ build → save 로 폴더 → ① run(retrain_dir=폴더) → ④ 기록·기준 → ① gate → promote."""
         jobs.train_flow(day="6")
         folder = self.retrain_dir(6)
-        self.assertEqual(self.train_log()[-1][2:], ["random_forest", "-", folder])   # until_day 는 같이 넘기지 않는다
+        self.assertEqual(self.train_log()[-1][2:], ["auto", "-", folder])   # 기본 auto (LR·RF 비교), until_day 는 같이 넘기지 않는다
         steps = [x[0] for x in self.w.read()["log"] if x[0] in ("retrain_build", "retrain_save", "train", "record",
                                                                   "baseline", "promote")]
         self.assertEqual(steps, ["retrain_build", "retrain_save", "train", "record", "baseline", "promote"])   # 심사 전에 기록
