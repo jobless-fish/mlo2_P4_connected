@@ -1,0 +1,30 @@
+[
+ {
+  "run_id": "train_dag/fullrun__initial__20261221T085232",
+  "drift_run_id": null,
+  "reason": "initial",
+  "batch": null,
+  "folder": null,
+  "candidate": "1",
+  "decision": "promote",
+  "champion": "1",
+  "api_version": "1",
+  "api_ok": 1,
+  "started_at": "2026-12-21T08:52:37+00:00",
+  "checked_at": "2026-12-21T08:53:04+00:00"
+ },
+ {
+  "run_id": "train_dag/drift__scheduled__2026-12-21T09:05:00+00:00",
+  "drift_run_id": "scheduled__2026-12-21T09:05:00+00:00",
+  "reason": "drift",
+  "batch": 1,
+  "folder": "<실행폴더>/data/retrain/batch_01",
+  "candidate": "2",
+  "decision": "promote",
+  "champion": "2",
+  "api_version": "2",
+  "api_ok": 1,
+  "started_at": "2026-12-21T09:06:18+00:00",
+  "checked_at": "2026-12-21T09:07:48+00:00"
+ }
+]

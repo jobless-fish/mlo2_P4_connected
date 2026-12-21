@@ -179,6 +179,7 @@ class AirflowDagTests(unittest.TestCase):
         dr = dag.test(execution_date=dr.execution_date + timedelta(minutes=1))
         st = self.states(dr)
         self.assertEqual((st["promote"], st["reload_api"], st["reject"]), ("skipped", "skipped", "success"), st)
+        self.assertEqual(st["check_api"], "success", st)                   # 거부해도 마지막에 API 버전 확인
         self.assertEqual(self.w.read()["champion"], "4")
         kinds = [r["message"][:4] for r in self.w.alerts("model")]
         self.assertEqual(kinds, ["[승격]", "[거부]"])
@@ -201,15 +202,21 @@ class AirflowDagTests(unittest.TestCase):
             self.w.patch(review_missing=[])
 
         threading.Thread(target=arrive, daemon=True).start()
-        dr = dag.test(run_conf={"day": "5", "model_type": "random_forest"})
+        dr = dag.test(run_conf={"day": "5"})   # model_type 을 안 주면 auto
         st = self.states(dr)
         self.assertEqual((st["wait_review"], st["train"], st["record"], st["promote"]),
                          ("success", "success", "success", "success"), st)
         builds = [x for x in self.w.read()["log"] if x[0] == "retrain_build"]
         self.assertGreaterEqual(len(builds), 2)                                     # 한 번은 기다림
         folder = str(self.w.dir / "data" / "retrain" / "batch_05")
-        self.assertEqual(self.w.train_log()[-1][3:], ["-", folder])
+        self.assertEqual(self.w.train_log()[-1][2:], ["auto", "-", folder])
         self.assertIn(["record", "4", folder], self.w.read()["log"])
+        self.assertEqual(st["check_api"], "success", st)
+        from common import opsdb
+        with opsdb.opened(self.w.db) as con:
+            row = opsdb.retrain_runs(con)[-1]
+        self.assertEqual((row["run_id"], row["decision"], row["champion"], row["api_version"], row["api_ok"]),
+                         (f"train_dag/{dr.run_id}", "promote", "4", "4", 1))
         waits = [r["message"] for r in self.w.alerts("pipeline")]
         self.assertEqual(len(waits), 1, waits)
         self.assertTrue(waits[0].startswith("[재학습 대기] 배치 5"), waits[0])
@@ -261,6 +268,10 @@ class AirflowDagTests(unittest.TestCase):
         self.assertEqual((st["notify_drift"], st["trigger_train"]), ("success", "success"), st)
         runs = DagRun.find(dag_id="train_dag")
         self.assertTrue(any((r.conf or {}).get("reason") == "drift" and r.conf.get("day") == "drift" for r in runs))
+        # 피드백 4: train_dag 실행 ID 가 drift__<drift_dag 실행 ID> 이고 conf 에 drift_run 이 있다
+        linked = [r for r in runs if r.run_id == f"drift__{dr.run_id}"]
+        self.assertEqual(len(linked), 1, [r.run_id for r in runs])
+        self.assertEqual(linked[0].conf.get("drift_run"), dr.run_id)
         self.assertTrue(self.w.alerts("drift")[0]["message"].startswith("[드리프트] day_drift"))
 
     def test_drift_nothing_to_check_short_circuits(self):

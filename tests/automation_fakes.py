@@ -70,6 +70,10 @@ def rollback():
         return d["champion"]
     return _rw(f)
 
+def status():
+    d = json.loads(Path(os.environ["FAKE_STATE"]).read_text())
+    return {"champion": d.get("champion"), "previous": d.get("previous"), "challenger": d.get("challenger")}
+
 def make_bad_model():
     # ③ 이 ① 에 요청한 동작: 지금 champion 을 previous 로 옮긴 뒤 나쁜 버전을 champion 으로 (롤백하면 원래 champion 으로)
     def f(d):

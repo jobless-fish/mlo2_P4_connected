@@ -24,6 +24,9 @@ Airflow DAG 3개로 운영을 자동화한다. 5분마다 판정 결과를 점�
 | `dags/common/checks.py` | 알림·롤백 판단과 알림 문구 (입출력 없음) |
 | `dags/common/opsdb.py` · `api.py` | ops.db 읽고 쓰기 · ② API 호출 |
 | `dags/common/export.py` | `alerts.csv` · `dag_runs.csv` 만들기 (⑤ 대시보드 파일 등록용 보조. 대시보드 기본은 직접 조회) |
+| `dags/common/fullrun.py` · `dags/fullrun_server.sh` | 전체 흐름 한 번 실행 기록: 배치 1 → 드리프트 → 재학습 → 나쁜 모델 → 롤백 → API 복귀 (아래 9장) |
+| `dags/common/sendfiles.py` | ④ 배치 파일과 같은 블록의 E1~E29 → ② 송신기용 `day_NN.csv` |
+| `dags/common/alertsim.py` | 일차 파일로 [이상] 알림 수·첫 알림 지연 모의 계산 (운영과 같은 판단 코드) |
 | `compose.airflow.yml` | 공식 compose 기반 Airflow 2.10.5 (LocalExecutor + PostgreSQL) + MailHog |
 | `dags/automation.env.example` | `.env` 에 붙여 넣을 ③ 설정 |
 | `tests/test_automation.py` · `test_automation_airflow.py` | 시험 (가짜 ①②④·Slack·메일로 흐름 전체) |
@@ -148,6 +151,8 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 |---|---|---|---|
 | 감시 주기 | 5분 (`*/5 * * * *`) | 30초 | MONITOR_EVERY_SEC |
 | 알림 | 이상 비율 ≥ 4% 그리고 이상 ≥ 10건 | 같음 | ALERT_RATE, ALERT_MIN_ANOMALIES |
+| 알림 판정 창 | 감시 주기와 같음 (5분) · `ALWAYS_ON=1` 은 최근 50분 | 30초 | ALERT_WINDOW_SEC |
+| 묶음 알림 | 끔 · `ALWAYS_ON=1` 은 30분 안에 다시 채우면 같은 장애, 4시간마다 `[이상 지속]` | 끔 | ALERT_GROUP_GAP_SEC, ALERT_REMIND_SEC |
 | 롤백 | 지금 champion 의 경보 비율 ≥ 15% 가 2주기 연속 | 같음 | ROLLBACK_RATE, ROLLBACK_CYCLES |
 | 재시도 | 3회, 30 → 60 → 120초 | 1회, 10초 | TASK_RETRIES, TASK_RETRY_DELAY_SEC |
 | 태스크 시간 제한 | 감시 300초, 나머지 1800초 | 감시 60초 | MONITOR_TIMEOUT_SEC, TASK_TIMEOUT_SEC (`0` 이면 없음) |
@@ -159,6 +164,7 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 - 알림 기준은 **4%·10건으로 확정**했다 (합의 #9, 12/11 · 허브 결정 #13). 기획서 처음 값은 5% 였다. 근거는 ② Day 4 실측(`api/README.md`): 일차 전체 판정 이상 비율이 4% 를 넘는 날은 5일차(5.31%)뿐이고 1일차(3.87%)는 넘지 않는다. 5% 로 하면 시연 3단계(5일차 2,000건, 초당 20건)의 30초 창에서 첫 창 알림 확률이 66% 로 떨어진다 (4% 는 94%).
 - 시연의 '조용한 날' 예시는 3·7·8일차(1.5% 이하)를 쓴다. 1·2일차(3.6~3.9%)는 창마다 가끔 4% 를 넘는다. 시연 전에 5일차 앞 2,000건의 이상 비율을 확인하고, 4% 미만이면 기준값이 아니라 송신 `--limit` 을 늘린다. 모델을 다시 학습해 판정 비율이 달라지면 ② `streamer/measure.py` 로 다시 재고 `.env` 만 고친다.
 - 집계 구간은 실행 구간(5분)에 고정한다. 같은 실행을 다시 돌려도 결과와 알림이 같다 (멱등성).
+- **24시간 모드의 알림 창과 묶음 (피드백 1).** 0.2건/초에서 1분 창은 12블록뿐이라 이상 10건·4% 를 거의 채울 수 없다. 그래서 `ALWAYS_ON=1` 은 1분마다 감시하되 [이상] 은 **최근 50분(600블록, ① 운영 평가의 판정 창)** 을 센다. 장애가 몰린 5일차처럼 조건이 계속 채워지면 같은 장애로 묶어 첫 알림 1건 + 4시간마다 `[이상 지속]` 만 보낸다. 묶은 감시는 `alert_timing.skipped='묶음 (…)'` 으로 남는다. 5일차: 50분 창마다 알리면 24시간 27.8건 → 묶음 6.0건(예산 12건), 첫 알림은 장애 시작 0.5분 뒤. 계산: `python dags/common/alertsim.py data/day_05.csv --markdown` (같은 판단 코드), 결과 [docs/evidence/part3_alert_budget.md](../docs/evidence/part3_alert_budget.md).
 - 롤백 판단은 **지금 champion 버전의 판정만** 센다. 롤백하면 champion 이 바뀌므로 앞 주기에 남은 나쁜 판정으로 또 롤백하지 않는다.
 - 시연 모드에서 API 를 멈추면: 다음 주기까지 ≤30초 + 응답 대기 + 재시도 10초 → 1분 안에 실패 알림 1건, 그 뒤 3분 동안 같은 알림은 다시 보내지 않는다.
 - ② 송신기는 `--file data/day_drift.csv` 로 보낸 변형 배치를 `day` 없이(NULL) 저장한다. ③ 은 day 없는 판정이 100건 이상 모이면 그 묶음을 `drift` 일차로 보고 `data/batches/batch_drift.csv` 를 검사한다.
@@ -334,3 +340,40 @@ python dags/common/replay.py             # 지금 칸 보내기 (k3s CronJob 이
    (Airflow 없이: `python dags/common/jobs.py hub-push`. `loop` 도 설정이 있으면 같은 주기로 보낸다.)
 5. 허브 관리 카드의 "마지막으로 받은 기록" 에 받은 시각·행 수가 나오면 된다. 열쇠가 틀리면 `[실패] … 401` 알림이 한 번 오고(쿨다운), 열쇠를 다시 만들어 넣으면 된다.
 
+## 9. 전체 흐름 한 번 실행 기록 (피드백 1차 최우선)
+
+같은 실행 하나로 다음을 남긴다.
+
+- 최초 모델 (champion 이 없을 때만)
+- 배치 1 송신 → `drift_dag` 감지 → `train_dag drift__<drift Run ID>`
+  - 정답 대기 → 학습 → 게이트 → 승격/거부 → API 확인
+- 나쁜 모델 강제 투입 → 배치 2 앞부분 → `monitor_dag` 롤백 → API 버전 복귀
+
+결과는 `RUN.md` 와 json 이다.
+
+- DAG Run ID 와 태스크 상태
+- `retrain_runs`: 재학습 한 번의 드리프트 Run ID·배치·후보·결정·champion·API 버전
+- 알림과 채널별 결과·응답 시각 (`alert_delivery`)
+- 메일함이 받은 시각
+- 2초마다 읽은 API 버전
+
+서버 (저장소 폴더에서, 시연 리허설 때만. 운영 champion 이 바뀐다):
+
+```bash
+bash dags/fullrun_server.sh
+```
+
+- `.env` 의 `AIRFLOW_ADMIN_USER`·`AIRFLOW_ADMIN_PASSWORD` 로 Airflow REST 에 들어간다. 비밀번호는 화면·기록에 남기지 않는다.
+- ①④ 코드는 `airflow-scheduler` 컨테이너 안 파이썬으로 돈다.
+- ② 송신기는 서버 파이썬(pandas·requests 가 없으면 `.venv-fullrun` 을 만듦)으로 돈다.
+- API 는 `http://127.0.0.1:30800`, 메일함(MailHog·Mailpit)은 `:8025` 다.
+  - 다르면 `API=`, `MAILBOX=`, `AIRFLOW_URL=` 로 넘긴다.
+- 송신 파일이 없으면 `sendfiles.py` 로 `data/send/day_01·02.csv` 를 먼저 만든다.
+- 끝나면 monitor·drift·train DAG 의 켜짐/꺼짐을 실행 전 상태로 되돌린다.
+- 기록은 `reports/fullrun/<UTC 시각>/RUN.md` 에 남는다.
+- 연결만 확인하려면 `FULLRUN_ARGS="--steps collect" bash dags/fullrun_server.sh` 를 쓴다. 아무것도 바꾸지 않고 지금 기록만 모은다.
+
+로컬에서 실제 HDFS 데이터로 돌린 기록: [docs/evidence/fullrun-local-20261221/](../docs/evidence/fullrun-local-20261221/README.md)
+
+- 이 기록은 ④ `monitoring/concept.py` 의 SQL 한 곳을 로컬에서만 고친 상태로 돌렸다.
+- 고치기 전에는 배치 1(120,000블록) 드리프트 검사가 30분 안에 끝나지 않는다. ④ 반영이 필요하다.

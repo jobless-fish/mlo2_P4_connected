@@ -1,0 +1,4080 @@
+{
+ "monitor_dag": [
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:52:30+00:00",
+   "data_interval_end": "2026-12-21T08:53:00+00:00",
+   "data_interval_start": "2026-12-21T08:52:30+00:00",
+   "end_date": "2026-12-21T08:53:24.742876+00:00",
+   "execution_date": "2026-12-21T08:52:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:53:24.741041+00:00",
+   "logical_date": "2026-12-21T08:52:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:53:21.716819+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T08:53:21.929645+00:00",
+     "end_date": "2026-12-21T08:53:22.065311+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T08:53:23.928612+00:00",
+     "end_date": "2026-12-21T08:53:24.083563+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T08:53:23.013633+00:00",
+     "end_date": "2026-12-21T08:53:23.152056+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:53:24.031849+00:00",
+     "end_date": "2026-12-21T08:53:24.031849+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:53:23.874866+00:00",
+     "end_date": "2026-12-21T08:53:24.044936+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:53:24.071091+00:00",
+     "end_date": "2026-12-21T08:53:24.071091+00:00",
+     "try_number": 0
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:53:00+00:00",
+   "data_interval_end": "2026-12-21T08:53:30+00:00",
+   "data_interval_start": "2026-12-21T08:53:00+00:00",
+   "end_date": "2026-12-21T08:53:33.734221+00:00",
+   "execution_date": "2026-12-21T08:53:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:53:33.732646+00:00",
+   "logical_date": "2026-12-21T08:53:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:53:30.762013+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T08:53:31.060318+00:00",
+     "end_date": "2026-12-21T08:53:31.209494+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T08:53:32.087523+00:00",
+     "end_date": "2026-12-21T08:53:32.269537+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T08:53:33.173941+00:00",
+     "end_date": "2026-12-21T08:53:33.312975+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:53:33.330862+00:00",
+     "end_date": "2026-12-21T08:53:33.330862+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:53:33.301158+00:00",
+     "end_date": "2026-12-21T08:53:33.301158+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:53:33.186468+00:00",
+     "end_date": "2026-12-21T08:53:33.342808+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:53:30+00:00",
+   "data_interval_end": "2026-12-21T08:54:00+00:00",
+   "data_interval_start": "2026-12-21T08:53:30+00:00",
+   "end_date": "2026-12-21T08:54:03.924495+00:00",
+   "execution_date": "2026-12-21T08:53:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:54:03.922638+00:00",
+   "logical_date": "2026-12-21T08:53:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:54:00.961617+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:54:03.566492+00:00",
+     "end_date": "2026-12-21T08:54:03.566492+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:54:03.576437+00:00",
+     "end_date": "2026-12-21T08:54:03.576437+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T08:54:01.247786+00:00",
+     "end_date": "2026-12-21T08:54:01.412510+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:54:03.428592+00:00",
+     "end_date": "2026-12-21T08:54:03.583077+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T08:54:03.439621+00:00",
+     "end_date": "2026-12-21T08:54:03.593106+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T08:54:02.317608+00:00",
+     "end_date": "2026-12-21T08:54:02.552464+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:54:00+00:00",
+   "data_interval_end": "2026-12-21T08:54:30+00:00",
+   "data_interval_start": "2026-12-21T08:54:00+00:00",
+   "end_date": "2026-12-21T08:54:33.353558+00:00",
+   "execution_date": "2026-12-21T08:54:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:54:33.351704+00:00",
+   "logical_date": "2026-12-21T08:54:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:54:30.120674+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T08:54:30.400455+00:00",
+     "end_date": "2026-12-21T08:54:30.529710+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T08:54:31.450326+00:00",
+     "end_date": "2026-12-21T08:54:31.674862+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:54:32.671470+00:00",
+     "end_date": "2026-12-21T08:54:32.671470+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:54:32.680851+00:00",
+     "end_date": "2026-12-21T08:54:32.680851+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:54:32.527210+00:00",
+     "end_date": "2026-12-21T08:54:32.685046+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T08:54:32.548089+00:00",
+     "end_date": "2026-12-21T08:54:32.695770+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:54:30+00:00",
+   "data_interval_end": "2026-12-21T08:55:00+00:00",
+   "data_interval_start": "2026-12-21T08:54:30+00:00",
+   "end_date": "2026-12-21T08:55:03.663575+00:00",
+   "execution_date": "2026-12-21T08:54:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:55:03.661375+00:00",
+   "logical_date": "2026-12-21T08:54:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:55:00.346816+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T08:55:00.691528+00:00",
+     "end_date": "2026-12-21T08:55:00.847927+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T08:55:01.812579+00:00",
+     "end_date": "2026-12-21T08:55:02.106315+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:55:03.021884+00:00",
+     "end_date": "2026-12-21T08:55:03.021884+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T08:55:02.854753+00:00",
+     "end_date": "2026-12-21T08:55:03.038763+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:55:03.061653+00:00",
+     "end_date": "2026-12-21T08:55:03.061653+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:55:02.904446+00:00",
+     "end_date": "2026-12-21T08:55:03.077414+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:55:00+00:00",
+   "data_interval_end": "2026-12-21T08:55:30+00:00",
+   "data_interval_start": "2026-12-21T08:55:00+00:00",
+   "end_date": "2026-12-21T08:55:33.780987+00:00",
+   "execution_date": "2026-12-21T08:55:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:55:33.779066+00:00",
+   "logical_date": "2026-12-21T08:55:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:55:30.527761+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:55:33.093604+00:00",
+     "end_date": "2026-12-21T08:55:33.093604+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:55:32.954096+00:00",
+     "end_date": "2026-12-21T08:55:33.107259+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T08:55:30.786014+00:00",
+     "end_date": "2026-12-21T08:55:30.921524+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T08:55:31.894458+00:00",
+     "end_date": "2026-12-21T08:55:32.107155+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:55:33.114942+00:00",
+     "end_date": "2026-12-21T08:55:33.114942+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T08:55:32.962991+00:00",
+     "end_date": "2026-12-21T08:55:33.132548+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:55:30+00:00",
+   "data_interval_end": "2026-12-21T08:56:00+00:00",
+   "data_interval_start": "2026-12-21T08:55:30+00:00",
+   "end_date": "2026-12-21T08:56:04.012729+00:00",
+   "execution_date": "2026-12-21T08:55:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:56:04.010735+00:00",
+   "logical_date": "2026-12-21T08:55:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:56:00.729711+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T08:56:01.021964+00:00",
+     "end_date": "2026-12-21T08:56:01.211748+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T08:56:02.062560+00:00",
+     "end_date": "2026-12-21T08:56:02.266835+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:56:03.281587+00:00",
+     "end_date": "2026-12-21T08:56:03.281587+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T08:56:03.145766+00:00",
+     "end_date": "2026-12-21T08:56:03.294030+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:56:03.315635+00:00",
+     "end_date": "2026-12-21T08:56:03.315635+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:56:03.166421+00:00",
+     "end_date": "2026-12-21T08:56:03.326535+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:56:00+00:00",
+   "data_interval_end": "2026-12-21T08:56:30+00:00",
+   "data_interval_start": "2026-12-21T08:56:00+00:00",
+   "end_date": "2026-12-21T08:56:34.173322+00:00",
+   "execution_date": "2026-12-21T08:56:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:56:34.170285+00:00",
+   "logical_date": "2026-12-21T08:56:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:56:30.907541+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T08:56:31.165891+00:00",
+     "end_date": "2026-12-21T08:56:31.301758+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T08:56:32.262135+00:00",
+     "end_date": "2026-12-21T08:56:32.494698+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:56:33.585753+00:00",
+     "end_date": "2026-12-21T08:56:33.585753+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:56:33.598818+00:00",
+     "end_date": "2026-12-21T08:56:33.598818+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T08:56:33.421329+00:00",
+     "end_date": "2026-12-21T08:56:33.599633+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:56:33.401481+00:00",
+     "end_date": "2026-12-21T08:56:33.615051+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:56:30+00:00",
+   "data_interval_end": "2026-12-21T08:57:00+00:00",
+   "data_interval_start": "2026-12-21T08:56:30+00:00",
+   "end_date": "2026-12-21T08:57:04.510151+00:00",
+   "execution_date": "2026-12-21T08:56:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:57:04.507270+00:00",
+   "logical_date": "2026-12-21T08:56:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:57:00.088019+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T08:57:00.451361+00:00",
+     "end_date": "2026-12-21T08:57:00.609550+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T08:57:01.527582+00:00",
+     "end_date": "2026-12-21T08:57:01.771792+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:57:02.778562+00:00",
+     "end_date": "2026-12-21T08:57:02.778562+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:57:02.573874+00:00",
+     "end_date": "2026-12-21T08:57:02.752940+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T08:57:02.613315+00:00",
+     "end_date": "2026-12-21T08:57:02.794559+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:57:03.777772+00:00",
+     "end_date": "2026-12-21T08:57:03.963592+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:57:00+00:00",
+   "data_interval_end": "2026-12-21T08:57:30+00:00",
+   "data_interval_start": "2026-12-21T08:57:00+00:00",
+   "end_date": "2026-12-21T08:57:34.639065+00:00",
+   "execution_date": "2026-12-21T08:57:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:57:34.636724+00:00",
+   "logical_date": "2026-12-21T08:57:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:57:30.186734+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:57:32.966415+00:00",
+     "end_date": "2026-12-21T08:57:32.966415+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "send_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:57:33.855883+00:00",
+     "end_date": "2026-12-21T08:57:34.027657+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T08:57:30.466292+00:00",
+     "end_date": "2026-12-21T08:57:30.620343+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T08:57:31.630169+00:00",
+     "end_date": "2026-12-21T08:57:31.837302+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:57:32.783874+00:00",
+     "end_date": "2026-12-21T08:57:32.979935+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T08:57:32.799288+00:00",
+     "end_date": "2026-12-21T08:57:32.982852+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:57:30+00:00",
+   "data_interval_end": "2026-12-21T08:58:00+00:00",
+   "data_interval_start": "2026-12-21T08:57:30+00:00",
+   "end_date": "2026-12-21T08:58:04.879871+00:00",
+   "execution_date": "2026-12-21T08:57:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:58:04.878090+00:00",
+   "logical_date": "2026-12-21T08:57:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:58:00.287119+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T08:58:03.048748+00:00",
+     "end_date": "2026-12-21T08:58:03.278824+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T08:58:01.942446+00:00",
+     "end_date": "2026-12-21T08:58:02.201430+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T08:58:00.676052+00:00",
+     "end_date": "2026-12-21T08:58:00.875010+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:58:03.252429+00:00",
+     "end_date": "2026-12-21T08:58:03.252429+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:58:03.037495+00:00",
+     "end_date": "2026-12-21T08:58:03.267373+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:58:04.059152+00:00",
+     "end_date": "2026-12-21T08:58:04.289070+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:58:00+00:00",
+   "data_interval_end": "2026-12-21T08:58:30+00:00",
+   "data_interval_start": "2026-12-21T08:58:00+00:00",
+   "end_date": "2026-12-21T08:58:35.106561+00:00",
+   "execution_date": "2026-12-21T08:58:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:58:35.103942+00:00",
+   "logical_date": "2026-12-21T08:58:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:58:30.365060+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T08:58:33.348568+00:00",
+     "end_date": "2026-12-21T08:58:33.625905+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:58:33.401039+00:00",
+     "end_date": "2026-12-21T08:58:33.661376+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T08:58:30.638740+00:00",
+     "end_date": "2026-12-21T08:58:30.808461+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T08:58:32.146635+00:00",
+     "end_date": "2026-12-21T08:58:32.419813+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:58:33.605507+00:00",
+     "end_date": "2026-12-21T08:58:33.605507+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "send_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:58:34.350328+00:00",
+     "end_date": "2026-12-21T08:58:34.592536+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:58:30+00:00",
+   "data_interval_end": "2026-12-21T08:59:00+00:00",
+   "data_interval_start": "2026-12-21T08:58:30+00:00",
+   "end_date": "2026-12-21T08:59:04.244086+00:00",
+   "execution_date": "2026-12-21T08:58:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:59:04.242424+00:00",
+   "logical_date": "2026-12-21T08:58:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:59:00.473366+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "send_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:59:03.399436+00:00",
+     "end_date": "2026-12-21T08:59:03.561647+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T08:59:00.794959+00:00",
+     "end_date": "2026-12-21T08:59:00.953856+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T08:59:01.274046+00:00",
+     "end_date": "2026-12-21T08:59:01.500079+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:59:02.464063+00:00",
+     "end_date": "2026-12-21T08:59:02.464063+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T08:59:02.317737+00:00",
+     "end_date": "2026-12-21T08:59:02.476730+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:59:02.332738+00:00",
+     "end_date": "2026-12-21T08:59:02.516476+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:59:00+00:00",
+   "data_interval_end": "2026-12-21T08:59:30+00:00",
+   "data_interval_start": "2026-12-21T08:59:00+00:00",
+   "end_date": "2026-12-21T08:59:33.340289+00:00",
+   "execution_date": "2026-12-21T08:59:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:59:33.338229+00:00",
+   "logical_date": "2026-12-21T08:59:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:59:30.545817+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:59:32.618841+00:00",
+     "end_date": "2026-12-21T08:59:32.618841+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T08:59:30.800275+00:00",
+     "end_date": "2026-12-21T08:59:30.927402+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T08:59:32.484638+00:00",
+     "end_date": "2026-12-21T08:59:32.632670+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:59:32.761489+00:00",
+     "end_date": "2026-12-21T08:59:32.761489+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T08:59:32.609543+00:00",
+     "end_date": "2026-12-21T08:59:32.775698+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T08:59:31.421275+00:00",
+     "end_date": "2026-12-21T08:59:31.609961+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:59:30+00:00",
+   "data_interval_end": "2026-12-21T09:00:00+00:00",
+   "data_interval_start": "2026-12-21T08:59:30+00:00",
+   "end_date": "2026-12-21T09:00:03.601279+00:00",
+   "execution_date": "2026-12-21T08:59:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:00:03.599064+00:00",
+   "logical_date": "2026-12-21T08:59:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:00:00.648827+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:00:01.742378+00:00",
+     "end_date": "2026-12-21T09:00:02.045143+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:00:02.996255+00:00",
+     "end_date": "2026-12-21T09:00:02.996255+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:00:02.951681+00:00",
+     "end_date": "2026-12-21T09:00:02.951681+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:00:02.811868+00:00",
+     "end_date": "2026-12-21T09:00:02.963470+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:00:02.847426+00:00",
+     "end_date": "2026-12-21T09:00:03.007878+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:00:00.954840+00:00",
+     "end_date": "2026-12-21T09:00:01.139285+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:00:00+00:00",
+   "data_interval_end": "2026-12-21T09:00:30+00:00",
+   "data_interval_start": "2026-12-21T09:00:00+00:00",
+   "end_date": "2026-12-21T09:00:33.790532+00:00",
+   "execution_date": "2026-12-21T09:00:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:00:33.788400+00:00",
+   "logical_date": "2026-12-21T09:00:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:00:30.736341+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:00:31.101869+00:00",
+     "end_date": "2026-12-21T09:00:31.269530+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:00:31.910468+00:00",
+     "end_date": "2026-12-21T09:00:32.124255+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:00:32.966412+00:00",
+     "end_date": "2026-12-21T09:00:33.139021+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:00:33.118026+00:00",
+     "end_date": "2026-12-21T09:00:33.118026+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:00:33.118328+00:00",
+     "end_date": "2026-12-21T09:00:33.118328+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:00:32.963138+00:00",
+     "end_date": "2026-12-21T09:00:33.134404+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:00:30+00:00",
+   "data_interval_end": "2026-12-21T09:01:00+00:00",
+   "data_interval_start": "2026-12-21T09:00:30+00:00",
+   "end_date": "2026-12-21T09:01:04.029831+00:00",
+   "execution_date": "2026-12-21T09:00:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:01:04.027849+00:00",
+   "logical_date": "2026-12-21T09:00:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:01:00.829507+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:01:01.122245+00:00",
+     "end_date": "2026-12-21T09:01:01.297173+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:01:03.327676+00:00",
+     "end_date": "2026-12-21T09:01:03.327676+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:01:02.135031+00:00",
+     "end_date": "2026-12-21T09:01:02.347703+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:01:03.190956+00:00",
+     "end_date": "2026-12-21T09:01:03.339827+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:01:03.412923+00:00",
+     "end_date": "2026-12-21T09:01:03.412923+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:01:03.267929+00:00",
+     "end_date": "2026-12-21T09:01:03.428875+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:01:00+00:00",
+   "data_interval_end": "2026-12-21T09:01:30+00:00",
+   "data_interval_start": "2026-12-21T09:01:00+00:00",
+   "end_date": "2026-12-21T09:01:34.229452+00:00",
+   "execution_date": "2026-12-21T09:01:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:01:34.227419+00:00",
+   "logical_date": "2026-12-21T09:01:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:01:30.929967+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:01:33.666245+00:00",
+     "end_date": "2026-12-21T09:01:33.666245+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:01:33.565343+00:00",
+     "end_date": "2026-12-21T09:01:33.565343+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:01:33.407019+00:00",
+     "end_date": "2026-12-21T09:01:33.584749+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:01:31.268937+00:00",
+     "end_date": "2026-12-21T09:01:31.424849+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:01:32.399774+00:00",
+     "end_date": "2026-12-21T09:01:32.702962+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:01:33.482321+00:00",
+     "end_date": "2026-12-21T09:01:33.684726+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:01:30+00:00",
+   "data_interval_end": "2026-12-21T09:02:00+00:00",
+   "data_interval_start": "2026-12-21T09:01:30+00:00",
+   "end_date": "2026-12-21T09:02:04.399799+00:00",
+   "execution_date": "2026-12-21T09:01:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:02:04.397315+00:00",
+   "logical_date": "2026-12-21T09:01:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:02:01.016681+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:02:01.409547+00:00",
+     "end_date": "2026-12-21T09:02:01.628619+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:02:03.819436+00:00",
+     "end_date": "2026-12-21T09:02:03.819436+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:02:02.426972+00:00",
+     "end_date": "2026-12-21T09:02:02.732024+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:02:03.645291+00:00",
+     "end_date": "2026-12-21T09:02:03.836476+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:02:03.875550+00:00",
+     "end_date": "2026-12-21T09:02:03.875550+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:02:03.696029+00:00",
+     "end_date": "2026-12-21T09:02:03.892802+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:02:00+00:00",
+   "data_interval_end": "2026-12-21T09:02:30+00:00",
+   "data_interval_start": "2026-12-21T09:02:00+00:00",
+   "end_date": "2026-12-21T09:02:33.506760+00:00",
+   "execution_date": "2026-12-21T09:02:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:02:33.504928+00:00",
+   "logical_date": "2026-12-21T09:02:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:02:30.068874+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:02:30.349671+00:00",
+     "end_date": "2026-12-21T09:02:30.502677+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:02:31.431346+00:00",
+     "end_date": "2026-12-21T09:02:31.652057+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:02:32.515727+00:00",
+     "end_date": "2026-12-21T09:02:32.659320+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:02:32.640565+00:00",
+     "end_date": "2026-12-21T09:02:32.640565+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:02:32.648719+00:00",
+     "end_date": "2026-12-21T09:02:32.648719+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:02:32.507252+00:00",
+     "end_date": "2026-12-21T09:02:32.652765+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:02:30+00:00",
+   "data_interval_end": "2026-12-21T09:03:00+00:00",
+   "data_interval_start": "2026-12-21T09:02:30+00:00",
+   "end_date": "2026-12-21T09:03:04.799535+00:00",
+   "execution_date": "2026-12-21T09:02:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:03:04.797958+00:00",
+   "logical_date": "2026-12-21T09:02:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:03:00.180333+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:03:00.407668+00:00",
+     "end_date": "2026-12-21T09:03:00.584043+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:03:02.724438+00:00",
+     "end_date": "2026-12-21T09:03:02.724438+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:03:01.539672+00:00",
+     "end_date": "2026-12-21T09:03:01.778717+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:03:02.599306+00:00",
+     "end_date": "2026-12-21T09:03:02.736833+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:03:02.711181+00:00",
+     "end_date": "2026-12-21T09:03:02.877846+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:03:03.967171+00:00",
+     "end_date": "2026-12-21T09:03:04.176031+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:03:00+00:00",
+   "data_interval_end": "2026-12-21T09:03:30+00:00",
+   "data_interval_start": "2026-12-21T09:03:00+00:00",
+   "end_date": "2026-12-21T09:03:33.988808+00:00",
+   "execution_date": "2026-12-21T09:03:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:03:33.986669+00:00",
+   "logical_date": "2026-12-21T09:03:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:03:30.292736+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "send_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:03:33.125134+00:00",
+     "end_date": "2026-12-21T09:03:33.277868+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:03:30.533268+00:00",
+     "end_date": "2026-12-21T09:03:30.694434+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:03:31.612621+00:00",
+     "end_date": "2026-12-21T09:03:31.848624+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:03:32.832040+00:00",
+     "end_date": "2026-12-21T09:03:32.832040+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:03:32.700305+00:00",
+     "end_date": "2026-12-21T09:03:32.856067+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:03:32.697395+00:00",
+     "end_date": "2026-12-21T09:03:32.848684+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:03:30+00:00",
+   "data_interval_end": "2026-12-21T09:04:00+00:00",
+   "data_interval_start": "2026-12-21T09:03:30+00:00",
+   "end_date": "2026-12-21T09:04:03.087272+00:00",
+   "execution_date": "2026-12-21T09:03:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:04:03.085652+00:00",
+   "logical_date": "2026-12-21T09:03:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:04:00.407310+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:04:00.654817+00:00",
+     "end_date": "2026-12-21T09:04:00.803896+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:04:01.755271+00:00",
+     "end_date": "2026-12-21T09:04:01.971666+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:04:02.969836+00:00",
+     "end_date": "2026-12-21T09:04:02.969836+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:04:02.835403+00:00",
+     "end_date": "2026-12-21T09:04:02.985250+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:04:03.005331+00:00",
+     "end_date": "2026-12-21T09:04:03.005331+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:04:02.844614+00:00",
+     "end_date": "2026-12-21T09:04:03.019589+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:04:00+00:00",
+   "data_interval_end": "2026-12-21T09:04:30+00:00",
+   "data_interval_start": "2026-12-21T09:04:00+00:00",
+   "end_date": "2026-12-21T09:04:33.274243+00:00",
+   "execution_date": "2026-12-21T09:04:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:04:33.272228+00:00",
+   "logical_date": "2026-12-21T09:04:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:04:30.515452+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:04:30.793429+00:00",
+     "end_date": "2026-12-21T09:04:30.937921+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:04:31.861592+00:00",
+     "end_date": "2026-12-21T09:04:32.106976+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:04:33.083962+00:00",
+     "end_date": "2026-12-21T09:04:33.083962+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:04:33.094021+00:00",
+     "end_date": "2026-12-21T09:04:33.094021+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:04:32.942364+00:00",
+     "end_date": "2026-12-21T09:04:33.100274+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:04:32.948615+00:00",
+     "end_date": "2026-12-21T09:04:33.114337+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:04:30+00:00",
+   "data_interval_end": "2026-12-21T09:05:00+00:00",
+   "data_interval_start": "2026-12-21T09:04:30+00:00",
+   "end_date": "2026-12-21T09:05:03.477078+00:00",
+   "execution_date": "2026-12-21T09:04:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:05:03.475496+00:00",
+   "logical_date": "2026-12-21T09:04:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:05:00.633416+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:05:00.950462+00:00",
+     "end_date": "2026-12-21T09:05:01.132742+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:05:02.029050+00:00",
+     "end_date": "2026-12-21T09:05:02.243252+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:05:03.198381+00:00",
+     "end_date": "2026-12-21T09:05:03.198381+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:05:03.065343+00:00",
+     "end_date": "2026-12-21T09:05:03.210193+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:05:03.233035+00:00",
+     "end_date": "2026-12-21T09:05:03.233035+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:05:03.096621+00:00",
+     "end_date": "2026-12-21T09:05:03.244528+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:05:00+00:00",
+   "data_interval_end": "2026-12-21T09:05:30+00:00",
+   "data_interval_start": "2026-12-21T09:05:00+00:00",
+   "end_date": "2026-12-21T09:05:33.666612+00:00",
+   "execution_date": "2026-12-21T09:05:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:05:33.664862+00:00",
+   "logical_date": "2026-12-21T09:05:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:05:30.747162+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:05:30.983033+00:00",
+     "end_date": "2026-12-21T09:05:31.122853+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:05:32.131121+00:00",
+     "end_date": "2026-12-21T09:05:32.352094+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:05:33.152686+00:00",
+     "end_date": "2026-12-21T09:05:33.301007+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:05:33.159019+00:00",
+     "end_date": "2026-12-21T09:05:33.303828+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:05:33.286982+00:00",
+     "end_date": "2026-12-21T09:05:33.286982+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:05:33.287694+00:00",
+     "end_date": "2026-12-21T09:05:33.287694+00:00",
+     "try_number": 0
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:05:30+00:00",
+   "data_interval_end": "2026-12-21T09:06:00+00:00",
+   "data_interval_start": "2026-12-21T09:05:30+00:00",
+   "end_date": "2026-12-21T09:06:03.852183+00:00",
+   "execution_date": "2026-12-21T09:05:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:06:03.850493+00:00",
+   "logical_date": "2026-12-21T09:05:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:06:00.821747+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:06:03.305994+00:00",
+     "end_date": "2026-12-21T09:06:03.467293+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:06:01.075535+00:00",
+     "end_date": "2026-12-21T09:06:01.211888+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:06:02.181460+00:00",
+     "end_date": "2026-12-21T09:06:02.395963+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:06:03.451706+00:00",
+     "end_date": "2026-12-21T09:06:03.451706+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:06:03.452690+00:00",
+     "end_date": "2026-12-21T09:06:03.452690+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:06:03.295094+00:00",
+     "end_date": "2026-12-21T09:06:03.466295+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:06:00+00:00",
+   "data_interval_end": "2026-12-21T09:06:30+00:00",
+   "data_interval_start": "2026-12-21T09:06:00+00:00",
+   "end_date": "2026-12-21T09:06:34.105739+00:00",
+   "execution_date": "2026-12-21T09:06:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:06:34.102855+00:00",
+   "logical_date": "2026-12-21T09:06:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:06:30.886012+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:06:33.440085+00:00",
+     "end_date": "2026-12-21T09:06:33.440085+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:06:31.140681+00:00",
+     "end_date": "2026-12-21T09:06:31.265385+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:06:32.219487+00:00",
+     "end_date": "2026-12-21T09:06:32.376628+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:06:33.440384+00:00",
+     "end_date": "2026-12-21T09:06:33.440384+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:06:33.319067+00:00",
+     "end_date": "2026-12-21T09:06:33.452447+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:06:33.317929+00:00",
+     "end_date": "2026-12-21T09:06:33.452628+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:06:30+00:00",
+   "data_interval_end": "2026-12-21T09:07:00+00:00",
+   "data_interval_start": "2026-12-21T09:06:30+00:00",
+   "end_date": "2026-12-21T09:07:04.274006+00:00",
+   "execution_date": "2026-12-21T09:06:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:07:04.272631+00:00",
+   "logical_date": "2026-12-21T09:06:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:07:00.963570+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:02.336418+00:00",
+     "end_date": "2026-12-21T09:07:02.493928+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:07:03.505297+00:00",
+     "end_date": "2026-12-21T09:07:03.505297+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:07:03.518660+00:00",
+     "end_date": "2026-12-21T09:07:03.518660+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:01.242275+00:00",
+     "end_date": "2026-12-21T09:07:01.399475+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:03.383053+00:00",
+     "end_date": "2026-12-21T09:07:03.516123+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:03.389290+00:00",
+     "end_date": "2026-12-21T09:07:03.533151+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:07:00+00:00",
+   "data_interval_end": "2026-12-21T09:07:30+00:00",
+   "data_interval_start": "2026-12-21T09:07:00+00:00",
+   "end_date": "2026-12-21T09:07:34.442333+00:00",
+   "execution_date": "2026-12-21T09:07:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:07:34.440680+00:00",
+   "logical_date": "2026-12-21T09:07:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:07:31.039408+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:31.298414+00:00",
+     "end_date": "2026-12-21T09:07:31.425960+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:32.494431+00:00",
+     "end_date": "2026-12-21T09:07:32.637764+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:07:33.703562+00:00",
+     "end_date": "2026-12-21T09:07:33.703562+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:33.581528+00:00",
+     "end_date": "2026-12-21T09:07:33.713664+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:07:33.692463+00:00",
+     "end_date": "2026-12-21T09:07:33.692463+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:33.577246+00:00",
+     "end_date": "2026-12-21T09:07:33.705948+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:07:30+00:00",
+   "data_interval_end": "2026-12-21T09:08:00+00:00",
+   "data_interval_start": "2026-12-21T09:07:30+00:00",
+   "end_date": "2026-12-21T09:08:04.541719+00:00",
+   "execution_date": "2026-12-21T09:07:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:08:04.539523+00:00",
+   "logical_date": "2026-12-21T09:07:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:08:00.073780+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:08:00.332659+00:00",
+     "end_date": "2026-12-21T09:08:00.475571+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:08:01.416259+00:00",
+     "end_date": "2026-12-21T09:08:01.557723+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:08:02.752864+00:00",
+     "end_date": "2026-12-21T09:08:02.752864+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:08:02.623513+00:00",
+     "end_date": "2026-12-21T09:08:02.771563+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:08:02.620461+00:00",
+     "end_date": "2026-12-21T09:08:02.768141+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:08:03.745410+00:00",
+     "end_date": "2026-12-21T09:08:03.931273+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:08:00+00:00",
+   "data_interval_end": "2026-12-21T09:08:30+00:00",
+   "data_interval_start": "2026-12-21T09:08:00+00:00",
+   "end_date": "2026-12-21T09:08:36.033795+00:00",
+   "execution_date": "2026-12-21T09:08:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:08:36.032151+00:00",
+   "logical_date": "2026-12-21T09:08:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:08:30.151336+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:08:30.488883+00:00",
+     "end_date": "2026-12-21T09:08:30.645809+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:08:31.481782+00:00",
+     "end_date": "2026-12-21T09:08:31.655459+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:08:32.704314+00:00",
+     "end_date": "2026-12-21T09:08:32.850349+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:08:32.702572+00:00",
+     "end_date": "2026-12-21T09:08:32.847896+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:08:33.803255+00:00",
+     "end_date": "2026-12-21T09:08:33.990422+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "success",
+     "start_date": "2026-12-21T09:08:33.803809+00:00",
+     "end_date": "2026-12-21T09:08:35.537577+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:08:30+00:00",
+   "data_interval_end": "2026-12-21T09:09:00+00:00",
+   "data_interval_start": "2026-12-21T09:08:30+00:00",
+   "end_date": "2026-12-21T09:09:04.761636+00:00",
+   "execution_date": "2026-12-21T09:08:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:09:04.759649+00:00",
+   "logical_date": "2026-12-21T09:08:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:09:00.183075+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:09:01.586168+00:00",
+     "end_date": "2026-12-21T09:09:01.761094+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:09:00.463835+00:00",
+     "end_date": "2026-12-21T09:09:00.629695+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:09:02.869258+00:00",
+     "end_date": "2026-12-21T09:09:03.043822+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:09:03.083260+00:00",
+     "end_date": "2026-12-21T09:09:03.083260+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:09:02.932779+00:00",
+     "end_date": "2026-12-21T09:09:03.100668+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:09:04.015100+00:00",
+     "end_date": "2026-12-21T09:09:04.198854+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:09:00+00:00",
+   "data_interval_end": "2026-12-21T09:09:30+00:00",
+   "data_interval_start": "2026-12-21T09:09:00+00:00",
+   "end_date": "2026-12-21T09:09:33.803508+00:00",
+   "execution_date": "2026-12-21T09:09:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:09:33.800689+00:00",
+   "logical_date": "2026-12-21T09:09:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:09:30.274475+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:09:30.596072+00:00",
+     "end_date": "2026-12-21T09:09:30.757183+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:09:31.771963+00:00",
+     "end_date": "2026-12-21T09:09:31.977201+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:09:33.180151+00:00",
+     "end_date": "2026-12-21T09:09:33.180151+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:09:33.124504+00:00",
+     "end_date": "2026-12-21T09:09:33.124504+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:09:32.960546+00:00",
+     "end_date": "2026-12-21T09:09:33.139396+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:09:33.033871+00:00",
+     "end_date": "2026-12-21T09:09:33.194820+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:09:30+00:00",
+   "data_interval_end": "2026-12-21T09:10:00+00:00",
+   "data_interval_start": "2026-12-21T09:09:30+00:00",
+   "end_date": "2026-12-21T09:10:04.029667+00:00",
+   "execution_date": "2026-12-21T09:09:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:10:04.027088+00:00",
+   "logical_date": "2026-12-21T09:09:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:10:00.362317+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:10:02.023271+00:00",
+     "end_date": "2026-12-21T09:10:02.244501+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:10:03.440505+00:00",
+     "end_date": "2026-12-21T09:10:03.440505+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:10:00.739652+00:00",
+     "end_date": "2026-12-21T09:10:00.947390+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:10:03.422071+00:00",
+     "end_date": "2026-12-21T09:10:03.422071+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:10:03.248258+00:00",
+     "end_date": "2026-12-21T09:10:03.436783+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:10:03.263995+00:00",
+     "end_date": "2026-12-21T09:10:03.458253+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:10:00+00:00",
+   "data_interval_end": "2026-12-21T09:10:30+00:00",
+   "data_interval_start": "2026-12-21T09:10:00+00:00",
+   "end_date": "2026-12-21T09:10:34.012380+00:00",
+   "execution_date": "2026-12-21T09:10:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:10:34.009960+00:00",
+   "logical_date": "2026-12-21T09:10:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:10:30.450433+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:10:32.169516+00:00",
+     "end_date": "2026-12-21T09:10:32.388084+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:10:30.746404+00:00",
+     "end_date": "2026-12-21T09:10:30.935452+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:10:33.340518+00:00",
+     "end_date": "2026-12-21T09:10:33.340518+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:10:33.198002+00:00",
+     "end_date": "2026-12-21T09:10:33.354304+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:10:33.419588+00:00",
+     "end_date": "2026-12-21T09:10:33.419588+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:10:33.247585+00:00",
+     "end_date": "2026-12-21T09:10:33.433649+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:10:30+00:00",
+   "data_interval_end": "2026-12-21T09:11:00+00:00",
+   "data_interval_start": "2026-12-21T09:10:30+00:00",
+   "end_date": "2026-12-21T09:11:03.024870+00:00",
+   "execution_date": "2026-12-21T09:10:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:11:03.022845+00:00",
+   "logical_date": "2026-12-21T09:10:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:11:00.167934+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:11:02.359373+00:00",
+     "end_date": "2026-12-21T09:11:02.359373+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:11:00.479510+00:00",
+     "end_date": "2026-12-21T09:11:00.647715+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:11:02.165598+00:00",
+     "end_date": "2026-12-21T09:11:02.375416+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:11:01.394509+00:00",
+     "end_date": "2026-12-21T09:11:01.606498+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:11:02.412198+00:00",
+     "end_date": "2026-12-21T09:11:02.412198+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:11:02.248515+00:00",
+     "end_date": "2026-12-21T09:11:02.428614+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:11:00+00:00",
+   "data_interval_end": "2026-12-21T09:11:30+00:00",
+   "data_interval_start": "2026-12-21T09:11:00+00:00",
+   "end_date": "2026-12-21T09:11:34.257364+00:00",
+   "execution_date": "2026-12-21T09:11:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:11:34.254811+00:00",
+   "logical_date": "2026-12-21T09:11:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:11:30.618128+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:11:32.573314+00:00",
+     "end_date": "2026-12-21T09:11:32.573314+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:11:30.963367+00:00",
+     "end_date": "2026-12-21T09:11:31.135285+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:11:31.642766+00:00",
+     "end_date": "2026-12-21T09:11:31.858194+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:11:33.509956+00:00",
+     "end_date": "2026-12-21T09:11:33.755750+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:11:32.398316+00:00",
+     "end_date": "2026-12-21T09:11:32.591983+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:11:32.423412+00:00",
+     "end_date": "2026-12-21T09:11:32.632770+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:11:30+00:00",
+   "data_interval_end": "2026-12-21T09:12:00+00:00",
+   "data_interval_start": "2026-12-21T09:11:30+00:00",
+   "end_date": "2026-12-21T09:12:03.272649+00:00",
+   "execution_date": "2026-12-21T09:11:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:12:03.270248+00:00",
+   "logical_date": "2026-12-21T09:11:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:12:00.569114+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:12:00.901824+00:00",
+     "end_date": "2026-12-21T09:12:01.085985+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:12:01.820843+00:00",
+     "end_date": "2026-12-21T09:12:02.033492+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:12:02.638039+00:00",
+     "end_date": "2026-12-21T09:12:02.638039+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:12:02.666124+00:00",
+     "end_date": "2026-12-21T09:12:02.666124+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:12:02.462652+00:00",
+     "end_date": "2026-12-21T09:12:02.652664+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:12:02.483619+00:00",
+     "end_date": "2026-12-21T09:12:02.685140+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:12:00+00:00",
+   "data_interval_end": "2026-12-21T09:12:30+00:00",
+   "data_interval_start": "2026-12-21T09:12:00+00:00",
+   "end_date": "2026-12-21T09:12:33.381064+00:00",
+   "execution_date": "2026-12-21T09:12:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:12:33.378401+00:00",
+   "logical_date": "2026-12-21T09:12:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:12:30.770663+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:12:31.094936+00:00",
+     "end_date": "2026-12-21T09:12:31.273439+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:12:31.973561+00:00",
+     "end_date": "2026-12-21T09:12:32.151382+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:12:32.729973+00:00",
+     "end_date": "2026-12-21T09:12:32.729973+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:12:32.745653+00:00",
+     "end_date": "2026-12-21T09:12:32.745653+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:12:32.538581+00:00",
+     "end_date": "2026-12-21T09:12:32.749010+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:12:32.589146+00:00",
+     "end_date": "2026-12-21T09:12:32.760947+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:12:30+00:00",
+   "data_interval_end": "2026-12-21T09:13:00+00:00",
+   "data_interval_start": "2026-12-21T09:12:30+00:00",
+   "end_date": "2026-12-21T09:13:04.559460+00:00",
+   "execution_date": "2026-12-21T09:12:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:13:04.556783+00:00",
+   "logical_date": "2026-12-21T09:12:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:13:00.856869+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:13:01.171004+00:00",
+     "end_date": "2026-12-21T09:13:01.347548+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:13:02.264782+00:00",
+     "end_date": "2026-12-21T09:13:02.466474+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:13:03.932180+00:00",
+     "end_date": "2026-12-21T09:13:03.932180+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:13:03.947426+00:00",
+     "end_date": "2026-12-21T09:13:03.947426+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:13:03.778126+00:00",
+     "end_date": "2026-12-21T09:13:03.947859+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:13:03.778176+00:00",
+     "end_date": "2026-12-21T09:13:03.962097+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:13:00+00:00",
+   "data_interval_end": "2026-12-21T09:13:30+00:00",
+   "data_interval_start": "2026-12-21T09:13:00+00:00",
+   "end_date": "2026-12-21T09:13:34.660108+00:00",
+   "execution_date": "2026-12-21T09:13:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:13:34.657476+00:00",
+   "logical_date": "2026-12-21T09:13:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:13:30.948833+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:13:31.219110+00:00",
+     "end_date": "2026-12-21T09:13:31.366660+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:13:32.367944+00:00",
+     "end_date": "2026-12-21T09:13:32.564799+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:13:33.999548+00:00",
+     "end_date": "2026-12-21T09:13:33.999548+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:13:33.851065+00:00",
+     "end_date": "2026-12-21T09:13:34.013339+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:13:34.035088+00:00",
+     "end_date": "2026-12-21T09:13:34.035088+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:13:33.891605+00:00",
+     "end_date": "2026-12-21T09:13:34.048107+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:13:30+00:00",
+   "data_interval_end": "2026-12-21T09:14:00+00:00",
+   "data_interval_start": "2026-12-21T09:13:30+00:00",
+   "end_date": "2026-12-21T09:14:02.624694+00:00",
+   "execution_date": "2026-12-21T09:13:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:14:02.622755+00:00",
+   "logical_date": "2026-12-21T09:13:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:14:00.381260+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:14:00.611870+00:00",
+     "end_date": "2026-12-21T09:14:00.739364+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:14:01.283423+00:00",
+     "end_date": "2026-12-21T09:14:01.450291+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:14:02.541080+00:00",
+     "end_date": "2026-12-21T09:14:02.541080+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:14:02.392351+00:00",
+     "end_date": "2026-12-21T09:14:02.559335+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:14:02.543386+00:00",
+     "end_date": "2026-12-21T09:14:02.543386+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:14:02.401983+00:00",
+     "end_date": "2026-12-21T09:14:02.555211+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:14:00+00:00",
+   "data_interval_end": "2026-12-21T09:14:30+00:00",
+   "data_interval_start": "2026-12-21T09:14:00+00:00",
+   "end_date": "2026-12-21T09:14:33.832789+00:00",
+   "execution_date": "2026-12-21T09:14:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:14:33.830416+00:00",
+   "logical_date": "2026-12-21T09:14:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:14:30.997294+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:14:31.258727+00:00",
+     "end_date": "2026-12-21T09:14:31.405621+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:14:32.472552+00:00",
+     "end_date": "2026-12-21T09:14:32.647124+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:14:33.152608+00:00",
+     "end_date": "2026-12-21T09:14:33.152608+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:14:32.994505+00:00",
+     "end_date": "2026-12-21T09:14:33.169774+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:14:33.193814+00:00",
+     "end_date": "2026-12-21T09:14:33.193814+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:14:33.022412+00:00",
+     "end_date": "2026-12-21T09:14:33.209336+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:14:30+00:00",
+   "data_interval_end": "2026-12-21T09:15:00+00:00",
+   "data_interval_start": "2026-12-21T09:14:30+00:00",
+   "end_date": "2026-12-21T09:15:02.732596+00:00",
+   "execution_date": "2026-12-21T09:14:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:15:02.730940+00:00",
+   "logical_date": "2026-12-21T09:14:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:15:00.781986+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:15:01.029384+00:00",
+     "end_date": "2026-12-21T09:15:01.153339+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:15:01.399511+00:00",
+     "end_date": "2026-12-21T09:15:01.547078+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:15:02.614529+00:00",
+     "end_date": "2026-12-21T09:15:02.614529+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:15:02.628768+00:00",
+     "end_date": "2026-12-21T09:15:02.628768+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:15:02.486436+00:00",
+     "end_date": "2026-12-21T09:15:02.627385+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:15:02.492278+00:00",
+     "end_date": "2026-12-21T09:15:02.639874+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:15:00+00:00",
+   "data_interval_end": "2026-12-21T09:15:30+00:00",
+   "data_interval_start": "2026-12-21T09:15:00+00:00",
+   "end_date": "2026-12-21T09:15:34.046928+00:00",
+   "execution_date": "2026-12-21T09:15:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:15:34.045252+00:00",
+   "logical_date": "2026-12-21T09:15:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:15:31.020047+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:15:31.336337+00:00",
+     "end_date": "2026-12-21T09:15:31.492927+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:15:33.224540+00:00",
+     "end_date": "2026-12-21T09:15:33.364140+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:15:33.309901+00:00",
+     "end_date": "2026-12-21T09:15:33.309901+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:15:32.595667+00:00",
+     "end_date": "2026-12-21T09:15:32.784067+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:15:33.178124+00:00",
+     "end_date": "2026-12-21T09:15:33.321131+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:15:33.352711+00:00",
+     "end_date": "2026-12-21T09:15:33.352711+00:00",
+     "try_number": 0
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:15:30+00:00",
+   "data_interval_end": "2026-12-21T09:16:00+00:00",
+   "data_interval_start": "2026-12-21T09:15:30+00:00",
+   "end_date": "2026-12-21T09:16:04.133930+00:00",
+   "execution_date": "2026-12-21T09:15:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:16:04.132109+00:00",
+   "logical_date": "2026-12-21T09:15:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:16:00.103319+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:16:02.720380+00:00",
+     "end_date": "2026-12-21T09:16:02.720380+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:16:01.409582+00:00",
+     "end_date": "2026-12-21T09:16:01.564173+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:16:00.381632+00:00",
+     "end_date": "2026-12-21T09:16:00.512424+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:16:02.585565+00:00",
+     "end_date": "2026-12-21T09:16:02.731820+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:16:02.586578+00:00",
+     "end_date": "2026-12-21T09:16:02.748563+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:16:03.275948+00:00",
+     "end_date": "2026-12-21T09:16:03.427835+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:16:00+00:00",
+   "data_interval_end": "2026-12-21T09:16:30+00:00",
+   "data_interval_start": "2026-12-21T09:16:00+00:00",
+   "end_date": "2026-12-21T09:16:33.145530+00:00",
+   "execution_date": "2026-12-21T09:16:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:16:33.143731+00:00",
+   "logical_date": "2026-12-21T09:16:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:16:30.018948+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:16:30.250506+00:00",
+     "end_date": "2026-12-21T09:16:30.374401+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:16:31.326839+00:00",
+     "end_date": "2026-12-21T09:16:31.477580+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:16:32.811154+00:00",
+     "end_date": "2026-12-21T09:16:32.811154+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:16:32.667256+00:00",
+     "end_date": "2026-12-21T09:16:32.812420+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:16:32.798817+00:00",
+     "end_date": "2026-12-21T09:16:32.798817+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:16:32.681841+00:00",
+     "end_date": "2026-12-21T09:16:32.824119+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:16:30+00:00",
+   "data_interval_end": "2026-12-21T09:17:00+00:00",
+   "data_interval_start": "2026-12-21T09:16:30+00:00",
+   "end_date": "2026-12-21T09:17:03.238281+00:00",
+   "execution_date": "2026-12-21T09:16:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:17:03.236087+00:00",
+   "logical_date": "2026-12-21T09:16:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:17:00.395308+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:17:00.625294+00:00",
+     "end_date": "2026-12-21T09:17:00.753000+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:17:01.671775+00:00",
+     "end_date": "2026-12-21T09:17:01.826947+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:17:02.902987+00:00",
+     "end_date": "2026-12-21T09:17:02.902987+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:17:02.757080+00:00",
+     "end_date": "2026-12-21T09:17:02.918011+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:17:02.900721+00:00",
+     "end_date": "2026-12-21T09:17:02.900721+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:17:02.752682+00:00",
+     "end_date": "2026-12-21T09:17:02.917732+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:17:00+00:00",
+   "data_interval_end": "2026-12-21T09:17:30+00:00",
+   "data_interval_start": "2026-12-21T09:17:00+00:00",
+   "end_date": "2026-12-21T09:17:33.345022+00:00",
+   "execution_date": "2026-12-21T09:17:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:17:33.342997+00:00",
+   "logical_date": "2026-12-21T09:17:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:17:30.048904+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:17:30.301640+00:00",
+     "end_date": "2026-12-21T09:17:30.453907+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:17:31.374109+00:00",
+     "end_date": "2026-12-21T09:17:31.539008+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:17:32.959421+00:00",
+     "end_date": "2026-12-21T09:17:32.959421+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:17:32.963903+00:00",
+     "end_date": "2026-12-21T09:17:32.963903+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:17:32.820271+00:00",
+     "end_date": "2026-12-21T09:17:32.975486+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:17:32.822559+00:00",
+     "end_date": "2026-12-21T09:17:32.978673+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:17:30+00:00",
+   "data_interval_end": "2026-12-21T09:18:00+00:00",
+   "data_interval_start": "2026-12-21T09:17:30+00:00",
+   "end_date": "2026-12-21T09:18:03.460449+00:00",
+   "execution_date": "2026-12-21T09:17:30+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:18:03.458583+00:00",
+   "logical_date": "2026-12-21T09:17:30+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:18:00.727787+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:18:03.049042+00:00",
+     "end_date": "2026-12-21T09:18:03.049042+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:18:03.053039+00:00",
+     "end_date": "2026-12-21T09:18:03.053039+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:18:01.835120+00:00",
+     "end_date": "2026-12-21T09:18:01.996961+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:18:00.969948+00:00",
+     "end_date": "2026-12-21T09:18:01.121189+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:18:02.911708+00:00",
+     "end_date": "2026-12-21T09:18:03.063579+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:18:02.909830+00:00",
+     "end_date": "2026-12-21T09:18:03.068568+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "monitor_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:18:00+00:00",
+   "data_interval_end": "2026-12-21T09:18:30+00:00",
+   "data_interval_start": "2026-12-21T09:18:00+00:00",
+   "end_date": "2026-12-21T09:18:32.756601+00:00",
+   "execution_date": "2026-12-21T09:18:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:18:32.754695+00:00",
+   "logical_date": "2026-12-21T09:18:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:18:30.072405+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "decide_alert",
+     "state": "success",
+     "start_date": "2026-12-21T09:18:31.936025+00:00",
+     "end_date": "2026-12-21T09:18:32.110095+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api_health",
+     "state": "success",
+     "start_date": "2026-12-21T09:18:30.350701+00:00",
+     "end_date": "2026-12-21T09:18:30.485632+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "aggregate",
+     "state": "success",
+     "start_date": "2026-12-21T09:18:31.403400+00:00",
+     "end_date": "2026-12-21T09:18:31.561997+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "rollback",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:18:32.085671+00:00",
+     "end_date": "2026-12-21T09:18:32.085671+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "send_alert",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:18:32.092419+00:00",
+     "end_date": "2026-12-21T09:18:32.092419+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "check_spike",
+     "state": "success",
+     "start_date": "2026-12-21T09:18:31.925728+00:00",
+     "end_date": "2026-12-21T09:18:32.098636+00:00",
+     "try_number": 1
+    }
+   ]
+  }
+ ],
+ "drift_dag": [
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:52:00+00:00",
+   "data_interval_end": "2026-12-21T08:53:00+00:00",
+   "data_interval_start": "2026-12-21T08:52:00+00:00",
+   "end_date": "2026-12-21T08:53:22.796615+00:00",
+   "execution_date": "2026-12-21T08:52:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:53:22.794788+00:00",
+   "logical_date": "2026-12-21T08:52:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:53:21.716614+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T08:53:21.954839+00:00",
+     "end_date": "2026-12-21T08:53:22.086403+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "trigger_train",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:53:22.058722+00:00",
+     "end_date": "2026-12-21T08:53:22.058722+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "run_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:53:22.058722+00:00",
+     "end_date": "2026-12-21T08:53:22.058722+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:53:22.058722+00:00",
+     "end_date": "2026-12-21T08:53:22.058722+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:53:22.058722+00:00",
+     "end_date": "2026-12-21T08:53:22.058722+00:00",
+     "try_number": 0
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:53:00+00:00",
+   "data_interval_end": "2026-12-21T08:54:00+00:00",
+   "data_interval_start": "2026-12-21T08:53:00+00:00",
+   "end_date": "2026-12-21T08:54:02.062290+00:00",
+   "execution_date": "2026-12-21T08:53:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:54:02.059799+00:00",
+   "logical_date": "2026-12-21T08:53:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:54:00.960684+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "trigger_train",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:54:01.379877+00:00",
+     "end_date": "2026-12-21T08:54:01.379877+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "run_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:54:01.379877+00:00",
+     "end_date": "2026-12-21T08:54:01.379877+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:54:01.379877+00:00",
+     "end_date": "2026-12-21T08:54:01.379877+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T08:54:01.236549+00:00",
+     "end_date": "2026-12-21T08:54:01.411140+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:54:01.379877+00:00",
+     "end_date": "2026-12-21T08:54:01.379877+00:00",
+     "try_number": 0
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:54:00+00:00",
+   "data_interval_end": "2026-12-21T08:55:00+00:00",
+   "data_interval_start": "2026-12-21T08:54:00+00:00",
+   "end_date": "2026-12-21T08:55:01.469827+00:00",
+   "execution_date": "2026-12-21T08:54:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:55:01.467805+00:00",
+   "logical_date": "2026-12-21T08:54:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:55:00.345591+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T08:55:00.660614+00:00",
+     "end_date": "2026-12-21T08:55:00.864148+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "trigger_train",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:55:00.823603+00:00",
+     "end_date": "2026-12-21T08:55:00.823603+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "run_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:55:00.823603+00:00",
+     "end_date": "2026-12-21T08:55:00.823603+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:55:00.823603+00:00",
+     "end_date": "2026-12-21T08:55:00.823603+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:55:00.823603+00:00",
+     "end_date": "2026-12-21T08:55:00.823603+00:00",
+     "try_number": 0
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:55:00+00:00",
+   "data_interval_end": "2026-12-21T08:56:00+00:00",
+   "data_interval_start": "2026-12-21T08:55:00+00:00",
+   "end_date": "2026-12-21T08:56:01.830096+00:00",
+   "execution_date": "2026-12-21T08:55:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:56:01.827801+00:00",
+   "logical_date": "2026-12-21T08:55:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:56:00.729105+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "trigger_train",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:56:01.152552+00:00",
+     "end_date": "2026-12-21T08:56:01.152552+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "run_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:56:01.152552+00:00",
+     "end_date": "2026-12-21T08:56:01.152552+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:56:01.152552+00:00",
+     "end_date": "2026-12-21T08:56:01.152552+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:56:01.152552+00:00",
+     "end_date": "2026-12-21T08:56:01.152552+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T08:56:01.002491+00:00",
+     "end_date": "2026-12-21T08:56:01.183275+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:56:00+00:00",
+   "data_interval_end": "2026-12-21T08:57:00+00:00",
+   "data_interval_start": "2026-12-21T08:56:00+00:00",
+   "end_date": "2026-12-21T08:57:01.206654+00:00",
+   "execution_date": "2026-12-21T08:56:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:57:01.203778+00:00",
+   "logical_date": "2026-12-21T08:56:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:57:00.087150+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "trigger_train",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:57:00.650244+00:00",
+     "end_date": "2026-12-21T08:57:00.650244+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "run_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:57:00.650244+00:00",
+     "end_date": "2026-12-21T08:57:00.650244+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:57:00.650244+00:00",
+     "end_date": "2026-12-21T08:57:00.650244+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:57:00.650244+00:00",
+     "end_date": "2026-12-21T08:57:00.650244+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T08:57:00.483100+00:00",
+     "end_date": "2026-12-21T08:57:00.686804+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:57:00+00:00",
+   "data_interval_end": "2026-12-21T08:58:00+00:00",
+   "data_interval_start": "2026-12-21T08:57:00+00:00",
+   "end_date": "2026-12-21T08:58:01.591110+00:00",
+   "execution_date": "2026-12-21T08:57:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:58:01.588711+00:00",
+   "logical_date": "2026-12-21T08:57:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:58:00.286250+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "trigger_train",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:58:00.875749+00:00",
+     "end_date": "2026-12-21T08:58:00.875749+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "run_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:58:00.875749+00:00",
+     "end_date": "2026-12-21T08:58:00.875749+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:58:00.875749+00:00",
+     "end_date": "2026-12-21T08:58:00.875749+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T08:58:00.671045+00:00",
+     "end_date": "2026-12-21T08:58:00.919079+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:58:00.875749+00:00",
+     "end_date": "2026-12-21T08:58:00.875749+00:00",
+     "try_number": 0
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:58:00+00:00",
+   "data_interval_end": "2026-12-21T08:59:00+00:00",
+   "data_interval_start": "2026-12-21T08:58:00+00:00",
+   "end_date": "2026-12-21T08:59:01.023673+00:00",
+   "execution_date": "2026-12-21T08:58:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T08:59:01.022116+00:00",
+   "logical_date": "2026-12-21T08:58:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T08:59:00.472327+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "trigger_train",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:59:00.958398+00:00",
+     "end_date": "2026-12-21T08:59:00.958398+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "run_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:59:00.958398+00:00",
+     "end_date": "2026-12-21T08:59:00.958398+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:59:00.958398+00:00",
+     "end_date": "2026-12-21T08:59:00.958398+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:59:00.958398+00:00",
+     "end_date": "2026-12-21T08:59:00.958398+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T08:59:00.789512+00:00",
+     "end_date": "2026-12-21T08:59:00.992968+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T08:59:00+00:00",
+   "data_interval_end": "2026-12-21T09:00:00+00:00",
+   "data_interval_start": "2026-12-21T08:59:00+00:00",
+   "end_date": "2026-12-21T09:00:01.383449+00:00",
+   "execution_date": "2026-12-21T08:59:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:00:01.380737+00:00",
+   "logical_date": "2026-12-21T08:59:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:00:00.648227+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T09:00:00.963434+00:00",
+     "end_date": "2026-12-21T09:00:01.189160+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "trigger_train",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:00:01.150772+00:00",
+     "end_date": "2026-12-21T09:00:01.150772+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "run_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:00:01.150772+00:00",
+     "end_date": "2026-12-21T09:00:01.150772+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:00:01.150772+00:00",
+     "end_date": "2026-12-21T09:00:01.150772+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:00:01.150772+00:00",
+     "end_date": "2026-12-21T09:00:01.150772+00:00",
+     "try_number": 0
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:00:00+00:00",
+   "data_interval_end": "2026-12-21T09:01:00+00:00",
+   "data_interval_start": "2026-12-21T09:00:00+00:00",
+   "end_date": "2026-12-21T09:01:01.826999+00:00",
+   "execution_date": "2026-12-21T09:00:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:01:01.824463+00:00",
+   "logical_date": "2026-12-21T09:00:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:01:00.828972+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "trigger_train",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:01:01.303730+00:00",
+     "end_date": "2026-12-21T09:01:01.303730+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "run_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:01:01.303730+00:00",
+     "end_date": "2026-12-21T09:01:01.303730+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:01:01.303730+00:00",
+     "end_date": "2026-12-21T09:01:01.303730+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:01:01.303730+00:00",
+     "end_date": "2026-12-21T09:01:01.303730+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T09:01:01.120922+00:00",
+     "end_date": "2026-12-21T09:01:01.336779+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:01:00+00:00",
+   "data_interval_end": "2026-12-21T09:02:00+00:00",
+   "data_interval_start": "2026-12-21T09:01:00+00:00",
+   "end_date": "2026-12-21T09:02:02.136047+00:00",
+   "execution_date": "2026-12-21T09:01:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:02:02.133643+00:00",
+   "logical_date": "2026-12-21T09:01:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:02:01.015879+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "trigger_train",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:02:01.654653+00:00",
+     "end_date": "2026-12-21T09:02:01.654653+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T09:02:01.425567+00:00",
+     "end_date": "2026-12-21T09:02:01.707816+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "run_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:02:01.654653+00:00",
+     "end_date": "2026-12-21T09:02:01.654653+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:02:01.654653+00:00",
+     "end_date": "2026-12-21T09:02:01.654653+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:02:01.654653+00:00",
+     "end_date": "2026-12-21T09:02:01.654653+00:00",
+     "try_number": 0
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:02:00+00:00",
+   "data_interval_end": "2026-12-21T09:03:00+00:00",
+   "data_interval_start": "2026-12-21T09:02:00+00:00",
+   "end_date": "2026-12-21T09:03:01.263669+00:00",
+   "execution_date": "2026-12-21T09:02:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:03:01.261745+00:00",
+   "logical_date": "2026-12-21T09:02:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:03:00.179881+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "trigger_train",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:03:00.538345+00:00",
+     "end_date": "2026-12-21T09:03:00.538345+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "run_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:03:00.538345+00:00",
+     "end_date": "2026-12-21T09:03:00.538345+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:03:00.538345+00:00",
+     "end_date": "2026-12-21T09:03:00.538345+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:03:00.538345+00:00",
+     "end_date": "2026-12-21T09:03:00.538345+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T09:03:00.400290+00:00",
+     "end_date": "2026-12-21T09:03:00.572171+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:03:00+00:00",
+   "data_interval_end": "2026-12-21T09:04:00+00:00",
+   "data_interval_start": "2026-12-21T09:03:00+00:00",
+   "end_date": "2026-12-21T09:04:01.490462+00:00",
+   "execution_date": "2026-12-21T09:03:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:04:01.488631+00:00",
+   "logical_date": "2026-12-21T09:03:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:04:00.406833+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "trigger_train",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:04:00.809975+00:00",
+     "end_date": "2026-12-21T09:04:00.809975+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "run_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:04:00.809975+00:00",
+     "end_date": "2026-12-21T09:04:00.809975+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:04:00.809975+00:00",
+     "end_date": "2026-12-21T09:04:00.809975+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:04:00.809975+00:00",
+     "end_date": "2026-12-21T09:04:00.809975+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T09:04:00.650607+00:00",
+     "end_date": "2026-12-21T09:04:00.838254+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:04:00+00:00",
+   "data_interval_end": "2026-12-21T09:05:00+00:00",
+   "data_interval_start": "2026-12-21T09:04:00+00:00",
+   "end_date": "2026-12-21T09:05:01.758598+00:00",
+   "execution_date": "2026-12-21T09:04:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:05:01.756851+00:00",
+   "logical_date": "2026-12-21T09:04:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:05:00.632618+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "trigger_train",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:05:01.162696+00:00",
+     "end_date": "2026-12-21T09:05:01.162696+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "run_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:05:01.162696+00:00",
+     "end_date": "2026-12-21T09:05:01.162696+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:05:01.162696+00:00",
+     "end_date": "2026-12-21T09:05:01.162696+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:05:01.162696+00:00",
+     "end_date": "2026-12-21T09:05:01.162696+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T09:05:00.966263+00:00",
+     "end_date": "2026-12-21T09:05:01.194656+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:05:00+00:00",
+   "data_interval_end": "2026-12-21T09:06:00+00:00",
+   "data_interval_start": "2026-12-21T09:05:00+00:00",
+   "end_date": "2026-12-21T09:06:18.977333+00:00",
+   "execution_date": "2026-12-21T09:05:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:06:18.975371+00:00",
+   "logical_date": "2026-12-21T09:05:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:06:00.821068+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T09:06:01.114350+00:00",
+     "end_date": "2026-12-21T09:06:01.284817+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "run_drift",
+     "state": "success",
+     "start_date": "2026-12-21T09:06:02.198742+00:00",
+     "end_date": "2026-12-21T09:06:15.052494+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "success",
+     "start_date": "2026-12-21T09:06:17.179443+00:00",
+     "end_date": "2026-12-21T09:06:17.325127+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "trigger_train",
+     "state": "success",
+     "start_date": "2026-12-21T09:06:18.243898+00:00",
+     "end_date": "2026-12-21T09:06:18.404432+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "decide",
+     "state": "success",
+     "start_date": "2026-12-21T09:06:16.052677+00:00",
+     "end_date": "2026-12-21T09:06:16.190983+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {},
+   "dag_id": "drift_dag",
+   "dag_run_id": "scheduled__2026-12-21T09:06:00+00:00",
+   "data_interval_end": "2026-12-21T09:07:00+00:00",
+   "data_interval_start": "2026-12-21T09:06:00+00:00",
+   "end_date": "2026-12-21T09:07:02.081877+00:00",
+   "execution_date": "2026-12-21T09:06:00+00:00",
+   "external_trigger": false,
+   "last_scheduling_decision": "2026-12-21T09:07:02.080143+00:00",
+   "logical_date": "2026-12-21T09:06:00+00:00",
+   "note": null,
+   "run_type": "scheduled",
+   "start_date": "2026-12-21T09:07:00.962436+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "pick_day",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:01.245446+00:00",
+     "end_date": "2026-12-21T09:07:01.440143+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "trigger_train",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:07:01.410614+00:00",
+     "end_date": "2026-12-21T09:07:01.410614+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "run_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:07:01.410614+00:00",
+     "end_date": "2026-12-21T09:07:01.410614+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "decide",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:07:01.410614+00:00",
+     "end_date": "2026-12-21T09:07:01.410614+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "notify_drift",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:07:01.410614+00:00",
+     "end_date": "2026-12-21T09:07:01.410614+00:00",
+     "try_number": 0
+    }
+   ]
+  }
+ ],
+ "train_dag": [
+  {
+   "conf": {
+    "reason": "initial"
+   },
+   "dag_id": "train_dag",
+   "dag_run_id": "fullrun__initial__20261221T085232",
+   "data_interval_end": "2026-12-21T08:52:37.287860+00:00",
+   "data_interval_start": "2026-12-21T08:52:37.287860+00:00",
+   "end_date": "2026-12-21T08:53:05.628479+00:00",
+   "execution_date": "2026-12-21T08:52:37.287860+00:00",
+   "external_trigger": true,
+   "last_scheduling_decision": "2026-12-21T08:53:05.626299+00:00",
+   "logical_date": "2026-12-21T08:52:37.287860+00:00",
+   "note": null,
+   "run_type": "manual",
+   "start_date": "2026-12-21T08:52:37.439195+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "wait_review",
+     "state": "success",
+     "start_date": "2026-12-21T08:52:37.677886+00:00",
+     "end_date": "2026-12-21T08:52:37.793015+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "train",
+     "state": "success",
+     "start_date": "2026-12-21T08:52:38.584455+00:00",
+     "end_date": "2026-12-21T08:52:49.547837+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "promote",
+     "state": "success",
+     "start_date": "2026-12-21T08:52:56.959987+00:00",
+     "end_date": "2026-12-21T08:52:58.632408+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "record",
+     "state": "success",
+     "start_date": "2026-12-21T08:52:50.723392+00:00",
+     "end_date": "2026-12-21T08:52:50.851689+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "reject",
+     "state": "skipped",
+     "start_date": "2026-12-21T08:52:55.559153+00:00",
+     "end_date": "2026-12-21T08:52:55.559153+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "gate",
+     "state": "success",
+     "start_date": "2026-12-21T08:52:51.804773+00:00",
+     "end_date": "2026-12-21T08:52:55.590566+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "reload_api",
+     "state": "success",
+     "start_date": "2026-12-21T08:52:59.796466+00:00",
+     "end_date": "2026-12-21T08:53:02.978430+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api",
+     "state": "success",
+     "start_date": "2026-12-21T08:53:03.773160+00:00",
+     "end_date": "2026-12-21T08:53:04.957818+00:00",
+     "try_number": 1
+    }
+   ]
+  },
+  {
+   "conf": {
+    "day": "1",
+    "drift_run": "scheduled__2026-12-21T09:05:00+00:00",
+    "reason": "drift"
+   },
+   "dag_id": "train_dag",
+   "dag_run_id": "drift__scheduled__2026-12-21T09:05:00+00:00",
+   "data_interval_end": "2026-12-21T09:06:18.353420+00:00",
+   "data_interval_start": "2026-12-21T09:06:18.353420+00:00",
+   "end_date": "2026-12-21T09:07:49.214750+00:00",
+   "execution_date": "2026-12-21T09:06:18.353420+00:00",
+   "external_trigger": true,
+   "last_scheduling_decision": "2026-12-21T09:07:49.212923+00:00",
+   "logical_date": "2026-12-21T09:06:18.353420+00:00",
+   "note": null,
+   "run_type": "manual",
+   "start_date": "2026-12-21T09:06:18.964024+00:00",
+   "state": "success",
+   "tasks": [
+    {
+     "task_id": "wait_review",
+     "state": "success",
+     "start_date": "2026-12-21T09:06:55.537824+00:00",
+     "end_date": "2026-12-21T09:07:02.669958+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "train",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:03.395652+00:00",
+     "end_date": "2026-12-21T09:07:20.463525+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "record",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:20.765755+00:00",
+     "end_date": "2026-12-21T09:07:37.404590+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "reject",
+     "state": "skipped",
+     "start_date": "2026-12-21T09:07:42.119625+00:00",
+     "end_date": "2026-12-21T09:07:42.119625+00:00",
+     "try_number": 0
+    },
+    {
+     "task_id": "gate",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:37.925797+00:00",
+     "end_date": "2026-12-21T09:07:42.152613+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "reload_api",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:44.685677+00:00",
+     "end_date": "2026-12-21T09:07:46.190194+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "check_api",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:47.327330+00:00",
+     "end_date": "2026-12-21T09:07:48.579895+00:00",
+     "try_number": 1
+    },
+    {
+     "task_id": "promote",
+     "state": "success",
+     "start_date": "2026-12-21T09:07:42.548201+00:00",
+     "end_date": "2026-12-21T09:07:43.947503+00:00",
+     "try_number": 1
+    }
+   ]
+  }
+ ],
+ "cleanup_dag": [],
+ "export_dag": [],
+ "hubpush_dag": []
+}

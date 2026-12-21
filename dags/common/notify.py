@@ -14,6 +14,8 @@
 - tag: 같은 종류에 같은 tag(실행·구간)가 이미 alerts 에 있으면 다시 보내지 않는다 → "같은 DAG 실행·같은 종류 알림은 1번만".
 - cooldown: 같은 종류·같은 제목(첫 " · " 앞)이 쿨다운 안에 있으면 건너뛴다. 시연 모드 기본 3분 (API 를 멈춘 동안 30초마다 알림이 쌓이지 않게).
 보내기에 실패해도 기록은 남기고, 실제로 간 곳을 sent_to 에 적는다 (아무 데도 못 가면 "-").
+채널마다 결과와 응답 시각은 alert_delivery 표에 따로 남긴다: delivered(Slack 2xx·SMTP 수락) · failed · not_configured
+(발송처 설정이 없어도 '안 보냈다'는 줄이 남는다). Slack 은 웹훅이 받은 시각, 메일은 메일 서버가 받은 시각이다.
 Slack 웹훅 주소·메일 비밀번호는 비밀이라 로그·기록에 남기지 않는다.
 
 메일 (settings: SMTP_HOST·SMTP_PORT·SMTP_SECURITY·SMTP_USER·SMTP_PASSWORD)
@@ -40,7 +42,7 @@ if __package__ in (None, ""):  # 파일을 직접 실행할 때
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from common import settings as cfg  # noqa: E402
-from common.opsdb import connect, ensure_alerts, iso, utcnow  # noqa: E402
+from common.opsdb import connect, ensure_alerts, iso, log_deliveries, utcnow  # noqa: E402
 
 log = logging.getLogger("hdfs.notify")
 SEP = " · "
@@ -53,31 +55,43 @@ ROUTES = {
 }
 
 
-def send_slack(text: str, channel: str = "alerts", s: cfg.Settings | None = None) -> bool:
-    """Slack Incoming Webhook 으로 보낸다. channel 은 alerts 또는 pipeline (웹훅이 채널마다 하나)."""
+def slack_result(text: str, channel: str = "alerts", s: cfg.Settings | None = None) -> tuple[str, str]:
+    """Slack Incoming Webhook 으로 보낸다 → (상태, 자세히). 상태는 delivered · failed · not_configured."""
     s = s or cfg.S
     url = s.slack_alerts if channel == "alerts" else s.slack_pipeline
     if not url:
-        return False
+        return "not_configured", "웹훅 없음"
     body = json.dumps({"text": text}, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=body, method="POST",
                                  headers={"Content-Type": "application/json; charset=utf-8"})
     try:
         with urllib.request.urlopen(req, timeout=s.http_timeout) as res:
             if 200 <= res.status < 300:
-                return True
+                return "delivered", f"HTTP {res.status}"
             log.warning("Slack #%s 전송 실패: 응답 %s", channel, res.status)
+            return "failed", f"HTTP {res.status}"
     except Exception as error:  # 오류 문구에 웹훅 주소가 섞일 수 있어 종류만 남긴다
         log.warning("Slack #%s 전송 실패: %s", channel, type(error).__name__)
-    return False
+        code = getattr(error, "code", None)
+        return "failed", f"HTTP {code}" if code else type(error).__name__
+
+
+def send_slack(text: str, channel: str = "alerts", s: cfg.Settings | None = None) -> bool:
+    """Slack Incoming Webhook 으로 보낸다. channel 은 alerts 또는 pipeline (웹훅이 채널마다 하나)."""
+    return slack_result(text, channel, s)[0] == "delivered"
 
 
 def send_email(subject: str, text: str, s: cfg.Settings | None = None) -> bool:
     """SMTP 로 보낸다. 시연·개발에서는 MailHog(1025)가 받고 localhost:8025 에서 본다.
     실제 메일 서버는 smtp_security(starttls·ssl)로 암호화하고 smtp_user 가 있으면 로그인한다 (인증서도 확인)."""
+    return email_result(subject, text, s)[0] == "delivered"
+
+
+def email_result(subject: str, text: str, s: cfg.Settings | None = None) -> tuple[str, str]:
+    """메일을 보낸다 → (상태, 자세히). 메일 서버가 받으면(send_message 성공) delivered."""
     s = s or cfg.S
     if not s.smtp_host or not s.mail_to:
-        return False
+        return "not_configured", "SMTP_HOST 없음" if not s.smtp_host else "ALERT_EMAIL_TO 없음"
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = s.mail_from
@@ -95,15 +109,15 @@ def send_email(subject: str, text: str, s: cfg.Settings | None = None) -> bool:
             if s.smtp_user:
                 smtp.login(s.smtp_user, s.smtp_password)
             smtp.send_message(msg)
-        return True
+        return "delivered", f"{s.smtp_host}:{s.smtp_port} 수락"
     except smtplib.SMTPAuthenticationError as error:  # 서버 응답 코드만 (계정·비밀번호는 남기지 않는다)
         log.warning("메일 로그인 실패 (%s:%s): 응답 %s · SMTP_USER·SMTP_PASSWORD(앱 비밀번호)를 확인하세요",
                     s.smtp_host, s.smtp_port, error.smtp_code)
-        return False
+        return "failed", f"로그인 실패 {error.smtp_code}"
     except Exception as error:
         log.warning("메일 전송 실패 (%s:%s, %s): %s: %s", s.smtp_host, s.smtp_port, s.smtp_security,
                     type(error).__name__, error)
-        return False
+        return "failed", type(error).__name__
 
 
 def log_alert(con: sqlite3.Connection, kind: str, message: str, sent_to: str, ts: datetime | None = None) -> None:
@@ -153,18 +167,31 @@ def notify(kind: str, message: str, *, tag: str | None = None, cooldown: timedel
             log.info("쿨다운 중이라 건너뜀: [%s] %s", kind, key)
             return {"kind": kind, "message": message, "sent_to": "", "skipped": "쿨다운", "ts": iso(utcnow())}
         text = f"(시연) {message}" if s.demo else message
-        sent = []
+        title = message.split(SEP, 1)[0]
+        sent, tries = [], []
         for route in ROUTES[kind]:
+            channel = "email" if route == "email" else f"slack#{route}"
+            began = utcnow()
             if route == "email":
-                if send_email(f"[HDFS 운영] {message.split(SEP, 1)[0]}", text, s):
-                    sent.append("email")
-            elif send_slack(text, route, s):
-                sent.append(f"slack#{route}")
+                status, detail = email_result(f"[HDFS 운영] {title}", text, s)
+            else:
+                status, detail = slack_result(text, route, s)
+            done = utcnow()
+            if status == "delivered":
+                sent.append(channel)
+            tries.append({"kind": kind, "title": title[:120], "channel": channel, "status": status,
+                          "at": None if status == "not_configured" else done.isoformat(timespec="milliseconds"),
+                          "elapsed_ms": int((done - began).total_seconds() * 1000), "detail": detail})
         sent_to = ",".join(sent) or "-"
         at = utcnow()   # 보내기를 마친 시각 = alerts.ts
         log_alert(con, kind, message, sent_to, at)
+        try:   # 채널별 결과 (기록 실패가 알림을 실패시키지 않게)
+            log_deliveries(con, [{**t, "alert_ts": iso(at)} for t in tries])
+        except sqlite3.Error as error:
+            log.warning("알림 채널별 기록(alert_delivery)에 실패했습니다: %s", error)
         log.info("알림 [%s] %s → %s", kind, message, sent_to)
-        return {"kind": kind, "message": message, "sent_to": sent_to, "skipped": "", "ts": iso(at)}
+        return {"kind": kind, "message": message, "sent_to": sent_to, "skipped": "", "ts": iso(at),
+                "delivery": [{"channel": t["channel"], "status": t["status"], "at": t["at"]} for t in tries]}
     finally:
         if own:
             con.close()

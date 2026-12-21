@@ -128,6 +128,67 @@ def log_alert_timing(con: sqlite3.Connection, row: dict) -> None:
                     f"VALUES ({', '.join('?' * len(ALERT_TIMING))})", values)
 
 
+# 알림 한 건이 채널마다 어떻게 됐는지 (③ 만 쓰는 덧붙임 표, ⑤ 의 alerts 열은 그대로).
+#   alert_ts    그 알림의 alerts.ts        kind·title  종류와 문구 첫 부분 ("[이상] 최근 5분 …")
+#   channel     slack#alerts · slack#pipeline · email
+#   status      delivered (Slack 2xx·SMTP 수락) · failed (보냈는데 실패) · not_configured (발송처 설정 없음)
+#   at          채널 응답을 받은 시각(UTC ISO, 초 아래 밀리초까지) · elapsed_ms 보내는 데 걸린 시간 · detail 응답 코드·오류 종류
+ALERT_DELIVERY = ("alert_ts", "kind", "title", "channel", "status", "at", "elapsed_ms", "detail")
+
+
+def ensure_alert_delivery(con: sqlite3.Connection) -> None:
+    con.execute("CREATE TABLE IF NOT EXISTS alert_delivery (alert_ts TEXT NOT NULL, kind TEXT NOT NULL, title TEXT, "
+                "channel TEXT NOT NULL, status TEXT NOT NULL, at TEXT, elapsed_ms INTEGER, detail TEXT)")
+
+
+def log_deliveries(con: sqlite3.Connection, rows: list[dict]) -> None:
+    if not rows:
+        return
+    ensure_alert_delivery(con)
+    with con:
+        con.executemany(f"INSERT INTO alert_delivery ({', '.join(ALERT_DELIVERY)}) "
+                        f"VALUES ({', '.join('?' * len(ALERT_DELIVERY))})",
+                        [tuple(r.get(c) for c in ALERT_DELIVERY) for r in rows])
+
+
+def deliveries(con: sqlite3.Connection, since: str | None = None) -> list[dict]:
+    if not has_table(con, "alert_delivery"):
+        return []
+    q, args = "SELECT * FROM alert_delivery", ()
+    if since:
+        q, args = q + " WHERE alert_ts >= ?", (since,)
+    return [dict(r) for r in con.execute(q + " ORDER BY rowid", args)]
+
+
+# 재학습 한 번의 흐름을 DAG Run ID 로 잇는 기록 (③ 만 쓰는 덧붙임 표).
+#   run_id       train_dag 실행 ID (drift_dag 가 부르면 drift__<drift_dag 실행 ID>)
+#   drift_run_id 부른 drift_dag 실행 ID (손 실행이면 NULL) · reason drift/manual
+#   batch·folder 재학습 배치와 ④ 재학습 폴더 · candidate 새 버전 · decision promote/reject
+#   champion     끝난 뒤 ① champion · api_version 끝난 뒤 ② API 가 쓰는 버전 · api_ok 둘이 같은지(1/0)
+#   started_at   train_dag 실행 시작 · checked_at API 버전을 확인한 시각
+RETRAIN_RUNS = ("run_id", "drift_run_id", "reason", "batch", "folder", "candidate", "decision", "champion",
+                "api_version", "api_ok", "started_at", "checked_at")
+
+
+def ensure_retrain_runs(con: sqlite3.Connection) -> None:
+    con.execute("CREATE TABLE IF NOT EXISTS retrain_runs (run_id TEXT NOT NULL, drift_run_id TEXT, reason TEXT, "
+                "batch INTEGER, folder TEXT, candidate TEXT, decision TEXT, champion TEXT, api_version TEXT, "
+                "api_ok INTEGER, started_at TEXT, checked_at TEXT NOT NULL)")
+
+
+def log_retrain_run(con: sqlite3.Connection, row: dict) -> None:
+    ensure_retrain_runs(con)
+    with con:
+        con.execute(f"INSERT INTO retrain_runs ({', '.join(RETRAIN_RUNS)}) "
+                    f"VALUES ({', '.join('?' * len(RETRAIN_RUNS))})", tuple(row.get(c) for c in RETRAIN_RUNS))
+
+
+def retrain_runs(con: sqlite3.Connection) -> list[dict]:
+    if not has_table(con, "retrain_runs"):
+        return []
+    return [dict(r) for r in con.execute("SELECT * FROM retrain_runs ORDER BY rowid")]
+
+
 def alert_timings(con: sqlite3.Connection, limit: int = 500) -> list[dict]:
     """alert_timing 의 최근 limit 줄을 오래된 것부터."""
     if not has_table(con, "alert_timing"):
