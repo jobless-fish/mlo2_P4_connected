@@ -128,7 +128,7 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 - 학습한 뒤 `learn.csv` 나 `val.csv` 가 바뀌면 `gate` 가 `ValueError` 로 멈춥니다. 다시 학습해야 합니다.
 - 통과 기준은 최초 학습과 같습니다 (F1 ≥ champion, 정상 블록 1,000개당 오경보 40 이하). 임계값도 0.4 그대로입니다.
 - 운영은 블록 단위 모델로 합니다. 로그 단위 모델은 추가 실험이라 재학습 경로가 없습니다.
-- ③ `train_dag` 는 아직 `until_day` 로 부릅니다. 자동으로 돌리려면 `retrain_dir` 를 넘기도록 바꿔야 합니다.
+- ③ `train_dag` 가 드리프트를 감지한 배치의 폴더를 `retrain_dir` 로 넘깁니다.
 
 ## 다른 파트 사용법
 
