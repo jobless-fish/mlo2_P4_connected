@@ -110,7 +110,7 @@ $env:MLFLOW_TRACKING_URI="http://127.0.0.1:5000"
 | 미지 템플릿 | `"E30": 2` — E+숫자 형식인데 학습 목록에 없음 | **202** `status="held"` 판정 보류 (`unknown_templates`, 참고값 `anomaly_prob_known`) | quarantine `unknown_template` |
 | 깨진 입력 | 음수 · 정수 아님 · `foo`/`label` 같은 다른 키 · block_id 없음 | **422** 거절 | quarantine `invalid_input` |
 
-- 보류·거절은 predictions 에 넣지 않아 **③ 경보율·알림에 섞이지 않는다**. ④ 는 quarantine 으로 미지 템플릿 비율을, ⑤ 는 건수를 화면에 쓴다
+- 보류·거절은 predictions 에 넣지 않아 **③ 경보율·알림에 섞이지 않는다**. 미지 템플릿 비율·건수는 quarantine 으로 계산한다 (⑤ 화면, 평가서 3-2). ④ 드리프트·재학습은 quarantine 을 읽지 않는다
 - 미지 템플릿 값이 0 이면 없는 것으로 보고 판정한다. `/predict/batch` 는 `save=true` 일 때만 quarantine 에 기록
 - 송신기는 202·422 를 재시도하지 않고 **판정 · 보류 · 거절 · 실패**를 따로 센다 (실패만 API 장애)
 
@@ -156,4 +156,5 @@ python streamer/send.py --batch 1 --only-missing     # 이미 보낸 배치에�
 - 다 보낸 뒤 DB 를 다시 읽어 판정·정답이 빠진 블록을 최대 3번(`--refill`) 다시 보냅니다. 다시 보낼 때는 정답을 중복으로 넣지 않습니다.
 - 끝에 `완료: predictions·labels 에 모든 블록이 있습니다` 가 나오면 종료 코드 0, 빠진 블록이 남으면 1 입니다.
 - 실측 (12/21, 데모 모델 기준값 0.4, 노트북 아닌 작업 환경): 배치 1 120,000블록 약 13초, predictions·labels 각 120,000블록, ④ `monitoring.retrain_data --batch 1` 로 학습 192,000 / val 48,000 생성 확인.
-- 보류(미지 템플릿, 202)된 블록은 판정이 없어 재학습 데이터가 만들어지지 않습니다. 처리 방법은 ④ 와 정하는 중입니다. 실제 배치 1~4 에는 E1~E29 밖의 이벤트가 없어 보류가 생기지 않습니다.
+- 운영 배치에서는 보류(202)가 생기지 않습니다. 배치 1~4 에 E1~E29 밖의 이벤트가 없음을 확인했고, 있으면 송신기가 보내기 전에 오류로 멈춥니다.
+- 보류는 미지 템플릿 시연 파일(`dev/make_unknown_samples.py`)에서만 생기며 재학습과 무관합니다. ④ `retrain_data` 는 block_id 별 판정을 predictions 전체에서 읽으므로, 배치 송신이 끝나 있으면 시연 파일의 보류 블록도 배치 송신의 판정을 씁니다. 보류 블록용 추가 처리(A·B·C)는 하지 않습니다 (④ 의견서·② 합의 12/21).

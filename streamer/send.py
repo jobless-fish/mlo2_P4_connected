@@ -223,7 +223,7 @@ def run_batch(args) -> int:
           f"정답 없음 {len(g['no_label'])}")
     ok = not g["no_prediction"] and not g["no_label"] and not g["held"]
     print("완료: predictions·labels 에 모든 블록이 있습니다" if ok else
-          "미완료: 위 빠진 블록이 남아 있습니다 (보류 블록은 처리 방법을 ④ 와 정해야 합니다)")
+          "미완료: 위 빠진 블록이 남아 있습니다 (보류 블록은 배치 파일에 E1~E29 밖 이벤트가 있다는 뜻이라 데이터를 확인해야 합니다)")
     return 0 if ok else 1
 
 
