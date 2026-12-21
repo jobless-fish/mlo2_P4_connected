@@ -38,7 +38,7 @@ from common import settings as cfg  # noqa: E402
 from common.notify import notify  # noqa: E402
 from common.opsdb import (ALERT_TIMING, Bucket, alert_timings, buckets, day_activity, drift_checked_at,  # noqa: E402
                           drift_judged, drift_row, iso, latest_version, log_alert_timing, opened, parse_ts,
-                          prune_before, rows_after, utcnow, window_rows)
+                          prune_before, recent_batches, rows_after, utcnow, window_rows)
 
 log = logging.getLogger("hdfs.jobs")
 
@@ -165,7 +165,7 @@ def monitor_once(now: datetime | None = None) -> dict:
 # ── train_dag ──────────────────────────────────────────────────
 
 def resolve_until_day(day=None, now: datetime | None = None) -> int | None:
-    """재학습에 넣을 마지막 일차 (checks.until_day). 숫자가 아니면 ops.db 에서 송신이 끝난 마지막 숫자 일차."""
+    """재학습할 배치 (checks.until_day). 숫자가 아니면 ops.db 에서 송신이 끝난 마지막 숫자 배치."""
     text = "" if day is None else str(day).strip()
     if text.isdigit():
         return int(text)
@@ -175,15 +175,76 @@ def resolve_until_day(day=None, now: datetime | None = None) -> int | None:
     return checks.until_day(text, activity, now or utcnow(), s.drift_quiet)
 
 
-def train(model_type: str = "random_forest", day=None, now: datetime | None = None) -> str:
-    """① run(model_type, until_day) → 새 버전. day 는 drift_dag 가 검사한 일차(conf day) 또는 손으로 준 일차.
-    until_day 가 None 이면 v1 과 같은 호출(run(model_type))이라 until_day 를 모르는 ① 과도 돈다."""
-    until = resolve_until_day(day, now)
-    log.info("재학습 데이터: %s (요청 일차 %r)", checks.until_text(until), day)
+class ReviewWait(Exception):
+    """④ ReviewNotReady: 검수 정답이 덜 와서 재학습 데이터를 아직 못 만든다. 실패가 아니라 나중에 다시."""
+
+    def __init__(self, batch: int, reason: str):
+        super().__init__(reason)
+        self.batch, self.reason = batch, reason
+
+
+def prepare_retrain(day=None, now: datetime | None = None) -> dict:
+    """④ retrain_data.build → save 로 재학습 폴더를 만든다 (train_dag 첫 단계).
+
+    {"batch": 3, "folder": "…/data/retrain/batch_03"}. 재학습할 배치가 없으면 {"batch": None, "folder": None}
+    (→ run(model_type), 최초 학습과 같은 데이터). 정답이 덜 왔으면 ReviewWait.
+    champion 판정은 운영 DB predictions, 검수 정답은 labels 에서 ④ 함수가 읽는다.
+    """
+    batch = resolve_until_day(day, now)
+    if batch is None:
+        log.info("재학습 데이터: %s (요청 일차 %r)", checks.until_text(None), day)
+        return {"batch": None, "folder": None}
+    rd = project("monitoring.retrain_data")
+    with opened(cfg.S.ops_db) as con:
+        decisions, review = rd.champion_decisions(con), rd.review_labels(con)
+    try:
+        folder = rd.save(rd.build(batch, decisions, review))
+    except rd.ReviewNotReady as wait:
+        raise ReviewWait(batch, str(wait)) from None
+    log.info("재학습 데이터: %s (요청 일차 %r)", checks.until_text(batch, folder), day)
+    return {"batch": batch, "folder": str(folder)}
+
+
+def wait_review(day=None, now: datetime | None = None, tag: str | None = None) -> dict | None:
+    """prepare_retrain 을 해 보고, 정답이 덜 왔으면 None (train_dag 센서가 나중에 다시 부른다).
+    처음 기다릴 때 #pipeline 에 한 번 알린다 (tag 가 같으면 다시 보내지 않는다)."""
+    try:
+        return prepare_retrain(day, now)
+    except ReviewWait as wait:
+        log.info("배치 %s 검수 정답 대기: %s", wait.batch, wait.reason)
+        s = cfg.S
+        notify("pipeline", checks.review_wait_message(wait.batch, wait.reason, s.review_wait, s.review_timeout),
+               tag=tag or f"정답 대기 {wait.batch}")
+        return None
+
+
+def review_skipped(day=None, tag: str | None = None) -> dict:
+    """REVIEW_TIMEOUT_SEC 를 기다려도 정답이 덜 와서 이번 재학습을 건너뛴다 → #pipeline "[재학습 건너뜀]".
+    train_dag 의 wait_review 센서가 시간을 넘겨 건너뛸 때(on_skipped_callback)와 jobs.py loop 가 함께 쓴다."""
+    batch = resolve_until_day(day)
+    return notify("pipeline", checks.review_timeout_message(day if batch is None else batch, cfg.S.review_timeout),
+                  tag=tag)
+
+
+def train(model_type: str = "random_forest", plan: dict | None = None) -> str:
+    """① run(model_type, retrain_dir=폴더) → 새 버전. 폴더가 없으면 run(model_type) (until_day 는 쓰지 않는다)."""
+    folder = (plan or {}).get("folder")
     run = project("training.train").run
-    ver = run(model_type=model_type) if until is None else run(model_type=model_type, until_day=until)
+    ver = run(model_type=model_type) if not folder else run(model_type=model_type, retrain_dir=folder)
     if ver in (None, ""):
         raise RuntimeError("training.train.run() 이 새 버전 번호를 돌려주지 않았습니다")
+    return str(ver)
+
+
+def record(ver: str, plan: dict | None = None) -> str:
+    """④ 새 버전에 재학습 데이터 기록과 드리프트 기준을 붙인다 (심사 전에. 승격되면 다음 드리프트 검사가 이 기준을 쓴다).
+    재학습 폴더가 없으면(최초 학습과 같은 데이터) 아무것도 안 한다."""
+    folder = (plan or {}).get("folder")
+    if folder:
+        project("monitoring.record").log_retrain_data(ver, folder)
+        base = project("monitoring.baseline")
+        base.save_to_mlflow(base.build_retrain(ver, folder))
+        log.info("v%s 에 재학습 기록·드리프트 기준 저장 (%s)", ver, folder)
     return str(ver)
 
 
@@ -243,8 +304,12 @@ def bad_model() -> dict:
 
 def train_flow(model_type: str = "random_forest", tag: str | None = None, day=None,
                now: datetime | None = None) -> dict:
-    """train_dag 와 같은 순서 (Airflow 없이 돌릴 때). day 는 train() 과 같다."""
-    ver = train(model_type, day, now)
+    """train_dag 와 같은 순서 (Airflow 없이 돌릴 때): 재학습 데이터 → 학습 → 기록 → 심사 → 승격/거부.
+    정답이 덜 왔으면 {"waiting": 배치} 를 돌려주고 끝낸다 (loop 가 다음 드리프트 주기에 다시 부른다)."""
+    plan = wait_review(day, now, tag=f"정답 대기 {tag}" if tag else None)
+    if plan is None:
+        return {"waiting": resolve_until_day(day, now), "day": day, "tag": tag}
+    ver = record(train(model_type, plan), plan)
     if gate(ver) == "promote":
         return reload_api(promote(ver), tag)
     return reject(ver, tag)
@@ -259,7 +324,7 @@ def pick_day(conf: dict | None = None, now: datetime | None = None) -> dict | No
     conf = conf or {}
     if conf.get("day") not in (None, ""):
         day = str(conf["day"]).strip()
-        path = Path(conf["path"]) if conf.get("path") else checks.day_file(s.data_dir, day)
+        path = Path(conf["path"]) if conf.get("path") else checks.batch_file(s.data_dir, day)
         if not path.is_absolute():
             path = s.project_dir / path
         if not path.exists():
@@ -315,9 +380,11 @@ def prune_ops_db(now: datetime | None = None) -> dict:
         return {"skipped": "KEEP_DAYS=0 (지우지 않음)"}
     cutoff = (now or utcnow()) - timedelta(days=s.keep_days)
     with opened(s.ops_db) as con:
-        out = {table: prune_before(con, table, cutoff) for table in ("predictions", "labels")}
-    log.info("운영 DB 정리 (%s 이전): %s", iso(cutoff), out)
-    return {"before": iso(cutoff), "deleted": out}
+        # ④ 재학습이 읽는 최근 배치는 날짜와 상관없이 남긴다. 가장 큰 배치는 아직 보내는 중일 수 있어 하나 더 남긴다.
+        keep = recent_batches(con, s.keep_batches + 1) if s.keep_batches > 0 else ()
+        out = {table: prune_before(con, table, cutoff, keep_days=keep) for table in ("predictions", "labels")}
+    log.info("운영 DB 정리 (%s 이전, 남긴 배치 %s): %s", iso(cutoff), ",".join(keep) or "없음", out)
+    return {"before": iso(cutoff), "kept_batches": list(keep), "deleted": out}
 
 
 def prune_airflow_logs(now: datetime | None = None) -> dict:
@@ -418,17 +485,34 @@ def _with_retries(name: str, fn, *args):
             delay = min(delay * 2, s.retry_max_delay)
 
 
+def retry_waiting(waiting: dict, now: datetime) -> None:
+    """정답을 기다리는 재학습을 다시 해 본다 (train_dag 의 wait_review 센서와 같은 일).
+    REVIEW_TIMEOUT_SEC 가 지나도 정답이 덜 왔으면 이번 재학습은 건너뛰고 #pipeline 에 알린다."""
+    for day, (tag, since) in list(waiting.items()):
+        if now - since > cfg.S.review_timeout:
+            waiting.pop(day)
+            review_skipped(day, tag=f"정답 대기 끝 {tag}")
+            continue
+        out = _with_retries("train.retrain", train_flow, "random_forest", tag, day)
+        if out is not None and "waiting" not in out:
+            waiting.pop(day)
+
+
 def loop(stop_after: int | None = None) -> None:
     s = cfg.S
     log.info("순수 Python 스케줄러 시작: %s", s.summary())
     next_drift = next_hub = utcnow()
+    waiting: dict = {}   # 정답이 덜 와서 미룬 재학습 {일차: (꼬리표, 처음 미룬 시각)}. 드리프트 주기마다 다시 해 본다
     rounds = 0
     while stop_after is None or rounds < stop_after:
         rounds += 1
         started = utcnow()
         _with_retries("monitor.check_api_health", monitor_once)
         if s.drift_every and started >= next_drift:
-            _with_retries("drift.run_drift", drift_once)
+            retry_waiting(waiting, started)
+            found = _with_retries("drift.run_drift", drift_once)
+            if found and "waiting" in (found.get("train") or {}):
+                waiting.setdefault(found["day"], (found["train"]["tag"], started))
             next_drift = started + s.drift_every
         if s.hub_on and started >= next_hub:     # 허브 설정이 있을 때만 (hubpush_dag 와 같은 주기)
             _with_retries("hubpush.push", push_hub)
@@ -451,7 +535,7 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--day", help="검사할 일차 (예: 5, drift). 없으면 송신이 끝난 일차 중 아직 안 잰 것")
     t = sub.add_parser("train", help="학습 → 게이트 → 승격/거부")
     t.add_argument("--model-type", default="random_forest")
-    t.add_argument("--day", help="학습에 넣을 마지막 일차 (예: 5). 없으면 송신이 끝난 마지막 일차까지")
+    t.add_argument("--day", help="재학습할 배치 (예: 1). 없으면 송신이 끝난 마지막 배치. 그런 배치가 없으면 최초 학습과 같은 데이터")
     sub.add_parser("bad-model", help="시연용 나쁜 모델 강제 투입 + /reload")
     sub.add_parser("cleanup", help="24시간 운영: 오래된 판정·정답·Airflow 로그 정리")
     sub.add_parser("export", help="24시간 운영: 운영 요약을 Cloudflare D1 에 올리기")

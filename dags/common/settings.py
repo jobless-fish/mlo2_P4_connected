@@ -159,6 +159,10 @@ class Settings:
     airflow_log_dir: Path = Path("/opt/airflow/logs")
     airflow_db_clean: bool = True   # cleanup_dag 가 'airflow db clean' 으로 Airflow 메타DB 의 옛 실행 기록도 지운다
     recheck_min: int = 100          # 이미 잰 일차에 새 판정이 이만큼 쌓이면 드리프트를 다시 잰다
+    keep_batches: int = 3           # 정리할 때 날짜와 상관없이 남기는 최근 배치 수 (④ 재학습이 최근 3배치의 판정·정답을 읽는다)
+    # 재학습 검수 정답 기다리기 (④ ReviewNotReady → 실패가 아니라 나중에 다시)
+    review_wait: timedelta = timedelta(minutes=10)    # 다시 확인하는 간격
+    review_timeout: timedelta = timedelta(hours=24)   # 이만큼 기다려도 안 오면 이번 재학습은 건너뜀 (실패 아님)
     # Cloudflare D1 (운영 요약 바깥 사본)
     d1_account: str = ""
     d1_database: str = ""
@@ -236,7 +240,8 @@ class Settings:
                 f" · 메일 {self.mail_summary()}"
                 f" · D1 {'켜짐' if self.d1_on else '꺼짐'}"
                 f" · 허브 사본 {'켜짐' if self.hub_on else '꺼짐'}"
-                + (f" · 보관 {self.keep_days}일" if self.always_on else ""))
+                f" · 정답 대기 {sec(self.review_wait)}초마다·최대 {sec(self.review_timeout)}초"
+                + (f" · 보관 {self.keep_days}일(최근 {self.keep_batches}배치는 계속)" if self.always_on else ""))
 
 
 def replay_items(text: str) -> tuple[str, ...]:
@@ -270,15 +275,15 @@ def load() -> Settings:
         #   나쁜 모델을 넣으면 2주기(약 1분) 안에 롤백 (WBS 3.5)
         #   태스크 시간 제한: 감시 60초 (다음 주기가 30초 뒤라 멈춘 감시를 오래 두지 않는다)
         d = dict(every=30, cooldown=180, retries=1, retry_delay=10, retry_max=10, drift_every=60, quiet=20,
-                 monitor_timeout=60)
+                 monitor_timeout=60, review_wait=30)
     elif always:
         # 24시간: 1분마다 감시(적은 데이터로도 나쁜 모델은 2분 안에 롤백), 같은 알림은 30분에 한 번,
         #   재시도는 짧게 2번 (다음 감시가 1분 뒤라 오래 기다리지 않는다)
         d = dict(every=60, cooldown=1800, retries=2, retry_delay=15, retry_max=30, drift_every=600, quiet=300,
-                 monitor_timeout=120)
+                 monitor_timeout=120, review_wait=600)
     else:
         d = dict(every=300, cooldown=0, retries=3, retry_delay=30, retry_max=120, drift_every=600, quiet=300,
-                 monitor_timeout=300)
+                 monitor_timeout=300, review_wait=600)
     drift_every = _int("DRIFT_EVERY_SEC", d["drift_every"])
     shared_hook = _text("SLACK_WEBHOOK_URL")  # 채널을 나누지 않을 때 하나만 넣어도 된다
     smtp_port = _int("SMTP_PORT", 1025)
@@ -323,6 +328,9 @@ def load() -> Settings:
         airflow_log_dir=Path(_text("AIRFLOW_LOG_DIR", "/opt/airflow/logs")),
         airflow_db_clean=_flag("AIRFLOW_DB_CLEAN", True),
         recheck_min=_int("DRIFT_RECHECK_MIN_ROWS", _int("NODAY_MIN_ROWS", 100)),
+        keep_batches=_int("KEEP_BATCHES", 3),
+        review_wait=_sec("REVIEW_WAIT_SEC", d["review_wait"]),
+        review_timeout=_sec("REVIEW_TIMEOUT_SEC", 86400),
         d1_account=_text("CF_ACCOUNT_ID"),
         d1_database=_text("D1_DATABASE_ID"),
         d1_token=_text("CF_API_TOKEN"),
@@ -347,8 +355,10 @@ def load() -> Settings:
         raise ValueError("MONITOR_EVERY_SEC 는 30초 이상이어야 합니다")
     if s.rollback_cycles < 1 or s.retries < 0 or s.alert_min < 1 or s.noday_min < 1:
         raise ValueError("ROLLBACK_CYCLES·ALERT_MIN_ANOMALIES·NODAY_MIN_ROWS 는 1 이상, TASK_RETRIES 는 0 이상이어야 합니다")
-    if s.keep_days < 0 or s.log_keep_days < 0 or s.recheck_min < 1:
-        raise ValueError("KEEP_DAYS·AIRFLOW_LOG_KEEP_DAYS 는 0 이상, DRIFT_RECHECK_MIN_ROWS 는 1 이상이어야 합니다")
+    if s.keep_days < 0 or s.log_keep_days < 0 or s.recheck_min < 1 or s.keep_batches < 0:
+        raise ValueError("KEEP_DAYS·AIRFLOW_LOG_KEEP_DAYS·KEEP_BATCHES 는 0 이상, DRIFT_RECHECK_MIN_ROWS 는 1 이상이어야 합니다")
+    if s.review_wait.total_seconds() < 10 or s.review_timeout < s.review_wait:
+        raise ValueError("REVIEW_WAIT_SEC 는 10 이상, REVIEW_TIMEOUT_SEC 는 REVIEW_WAIT_SEC 이상이어야 합니다")
     if not (s.replay_rate > 0 and 0 < s.replay_fill <= 1 and s.replay_slot.total_seconds() >= 60):
         raise ValueError("REPLAY_RATE 는 0 보다 크고, REPLAY_FILL 은 0~1, REPLAY_SLOT_SEC 는 60 이상이어야 합니다")
     if s.d1_every.total_seconds() < 60:

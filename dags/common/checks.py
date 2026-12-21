@@ -122,13 +122,13 @@ def rollback_message(recent: list[Bucket], bad: str | None, back: str | None, s:
 # ── train_dag ──────────────────────────────────────────────────
 
 def until_day(day, activity: list[tuple[str, datetime | None]], now: datetime, quiet: timedelta) -> int | None:
-    """재학습에 넣을 마지막 일차 (명세서 16장 #16, training_funcs v2 의 run(..., until_day)).
+    """재학습할 배치 번호 (블록 단위 운영: 일차 = ④ 배치 번호).
 
-    ① 은 송신이 끝난 일차를 모르므로 ③ 이 정한다 (아직 안 보낸 일차가 학습에 섞이면 미래 데이터 누수).
-    - day 가 숫자(5, "05")면 그 일차 — drift_dag 가 검사한 일차를 그대로 넘긴다.
-    - 비었거나 숫자가 아니면("drift" 변형 배치) 송신이 끝난(마지막 판정 뒤 quiet 만큼 조용한) 숫자 일차 중
-      가장 최근에 끝난 것. 변형 배치를 보내기 직전 일차가 된다.
-    - 그런 일차가 없으면 None → train.csv 만 (v1 과 같음).
+    ① 은 송신이 끝난 배치를 모르므로 ③ 이 정한다 (아직 안 보낸 배치가 학습에 섞이면 미래 데이터 누수).
+    - day 가 숫자(1, "01")면 그 배치 — drift_dag 가 검사한 배치를 그대로 넘긴다.
+    - 비었거나 숫자가 아니면("drift" 변형 배치) 송신이 끝난(마지막 판정 뒤 quiet 만큼 조용한) 숫자 배치 중
+      가장 최근에 끝난 것. 변형 배치를 보내기 직전 배치가 된다.
+    - 그런 배치가 없으면 None → 재학습 폴더 없이 run(model_type) (최초 학습과 같음).
     """
     text = "" if day is None else str(day).strip()
     if text.isdigit():
@@ -138,9 +138,30 @@ def until_day(day, activity: list[tuple[str, datetime | None]], now: datetime, q
     return max(done)[1] if done else None
 
 
-def until_text(until: int | None) -> str:
-    """로그·결과용: train.csv + day_01~05 / train.csv 만."""
-    return "train.csv 만" if until is None else f"train.csv + day_01~{until:02d}"
+def until_text(until: int | None, folder=None) -> str:
+    """로그·결과용: 배치 3 재학습 폴더 data/retrain/batch_03 / 재학습 폴더 없음 (최초 학습과 같은 데이터)."""
+    if until is None:
+        return "재학습 폴더 없음 (최초 학습과 같은 데이터)"
+    return f"배치 {until} 재학습 폴더 {folder}" if folder else f"배치 {until}"
+
+
+def span_text(t: timedelta) -> str:
+    """24시간 / 10분 / 30초"""
+    sec = int(t.total_seconds())
+    return f"{sec // 3600}시간" if sec and sec % 3600 == 0 else f"{sec // 60}분" if sec and sec % 60 == 0 else f"{sec}초"
+
+
+def review_wait_message(batch: int, reason: str, every: timedelta, limit: timedelta) -> str:
+    """[재학습 대기] 배치 1 · 검수 정답이 덜 옴 → 10분마다 다시 확인 (24시간 넘으면 이번 재학습은 건너뜀) · ④ 사유"""
+    span = span_text
+    detail = " ".join(str(reason).split())[:160]
+    return (f"[재학습 대기] 배치 {batch}{SEP}검수 정답이 덜 옴 → {span(every)}마다 다시 확인 "
+            f"({span(limit)} 넘으면 이번 재학습은 건너뜀)" + (f"{SEP}{detail}" if detail else ""))
+
+
+def review_timeout_message(batch, limit: timedelta) -> str:
+    """[재학습 건너뜀] 배치 1 · 24시간 기다려도 검수 정답이 덜 옴 → champion 유지"""
+    return f"[재학습 건너뜀] 배치 {batch}{SEP}{span_text(limit)} 기다려도 검수 정답이 덜 옴 → champion 유지"
 
 
 def gate_choice(result) -> str:
@@ -171,7 +192,7 @@ def reject_message(ver: str, reason: str | None) -> str:
 # ── drift_dag ──────────────────────────────────────────────────
 
 def day_file(data_dir: Path, day: str) -> Path:
-    """일차 → 파일. 5 → data/day_05.csv, drift → data/day_drift.csv (계약 train_data·drift_signal)."""
+    """일차 → ② 가 보내는 파일 (24시간 재생). 5 → data/day_05.csv, drift → data/day_drift.csv."""
     day = str(day).strip()
     name = f"day_{int(day):02d}.csv" if day.isdigit() else f"day_{day}.csv"
     return Path(data_dir) / name
@@ -196,10 +217,18 @@ def next_drift_day(activity: list[tuple[str, datetime | None]], checked, data_di
             at = checked.get(day) if isinstance(checked, dict) else None
             if at is None or last_ts <= at or fresh is None or not fresh(day, at):
                 continue
-        path = day_file(data_dir, day)
+        path = batch_file(data_dir, day)
         if path.exists():
             return day, path
     return None
+
+
+def batch_file(data_dir: Path, day: str) -> Path:
+    """드리프트 검사 파일 (블록 단위 운영, ④ monitoring.batches 와 같은 이름).
+    1 → data/batches/batch_01.csv, drift → data/batches/batch_drift.csv."""
+    day = str(day).strip()
+    name = f"batch_{int(day):02d}.csv" if day.isdigit() else f"batch_{day}.csv"
+    return Path(data_dir) / "batches" / name
 
 
 def drift_message(day: str, share, judged: list[tuple[str, bool]] | None = None) -> str:
