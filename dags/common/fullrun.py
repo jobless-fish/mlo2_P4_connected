@@ -25,6 +25,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import shlex
 import sqlite3
 import subprocess
@@ -50,15 +51,22 @@ def iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds")
 
 
-def kst(text: str | None) -> str:
+def parse(text: str | None) -> datetime | None:
+    """ISO 시각 (MailHog 의 나노초 9자리·Z 도). 못 읽으면 None."""
     if not text:
-        return ""
+        return None
+    s = re.sub(r"(\.\d{6})\d+", r"\1", str(text).strip().replace("Z", "+00:00"))
     try:
-        dt = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(s)
     except ValueError:
-        return str(text)
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+
+def kst(text: str | None) -> str:
+    dt = parse(text)
+    if dt is None:
+        return str(text or "")
     return dt.astimezone(KST).strftime("%H:%M:%S")
 
 
@@ -99,6 +107,9 @@ class Http:
 class Airflow:
     def __init__(self, http: Http):
         self.h = http
+
+    def paused(self, dag: str) -> bool:
+        return bool(self.h.get(f"/api/v1/dags/{dag}")["is_paused"])
 
     def pause(self, dag: str, paused: bool):
         self.h.call("PATCH", f"/api/v1/dags/{dag}?update_mask=is_paused", {"is_paused": paused})
@@ -175,7 +186,7 @@ def py(args, code: list[str], env: dict | None = None, log: Log | None = None, s
 
 def send(args, day: int, log: Log, limit: int | None = None, label_delay: float = 0) -> dict:
     """② 송신기 (streamer/send.py) 로 배치 하나를 보낸다. 정답은 label_delay 초 늦게 labels 표에."""
-    cmd = [args.send_python, "streamer/send.py", "--day", str(day), "--data-dir", str(args.send_dir),
+    cmd = shlex.split(args.send_python) + ["streamer/send.py", "--day", str(day), "--data-dir", str(args.send_dir),
            "--rate", str(args.rate), "--api", args.api, "--label-delay", str(label_delay)]
     if limit:
         cmd += ["--limit", str(limit)]
@@ -324,13 +335,20 @@ def collect(args, af: Airflow, watch: VersionWatch, log: Log, since: datetime, o
         (out / f"{name}.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     received = []
     if args.mailhog:   # MailHog·Mailpit: 메일 서버가 받은 시각
-        try:
-            items = Http(args.mailhog).get("/api/v2/messages?limit=200").get("items", [])
-            received += [{"channel": "email", "received_at": m.get("Created"),
-                          "subject": (m.get("Content", {}).get("Headers", {}).get("Subject") or [""])[0]}
-                         for m in items]
-        except Exception as e:
-            log("collect", f"MailHog 를 못 읽음: {type(e).__name__}")
+        mail = Http(args.mailhog)
+        try:      # MailHog
+            items = mail.get("/api/v2/messages?limit=200").get("items", [])
+            got = [{"channel": "email", "received_at": m.get("Created"),
+                    "subject": (m.get("Content", {}).get("Headers", {}).get("Subject") or [""])[0]} for m in items]
+        except Exception:
+            try:  # Mailpit (ARM 서버)
+                items = mail.get("/api/v1/messages?limit=200").get("messages", [])
+                got = [{"channel": "email", "received_at": m.get("Created"), "subject": m.get("Subject", "")}
+                       for m in items]
+            except Exception as e:
+                got = []
+                log("collect", f"메일함(MailHog·Mailpit)을 못 읽음: {type(e).__name__}")
+        received += [m for m in got if (parse(m["received_at"]) or since) >= since]
     for path in args.receiver_log or []:   # 로컬 수신기 (Slack·SMTP 흉내) 가 받은 시각
         p = Path(path)
         if p.exists():
@@ -393,7 +411,7 @@ def main(argv=None) -> int:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--py", default=sys.executable, help="①④·③ 코드를 돌릴 파이썬 (서버: docker compose … exec -T … python)")
     p.add_argument("--send-python", default=sys.executable, help="② 송신기를 돌릴 파이썬")
-    p.add_argument("--mailhog", default="", help="MailHog/Mailpit 주소 (받은 시각을 읽는다)")
+    p.add_argument("--mailhog", "--mailbox", dest="mailhog", default="", help="MailHog/Mailpit 주소 (받은 시각을 읽는다)")
     p.add_argument("--receiver-log", action="append", help="로컬 수신기 기록 (jsonl, received_at·channel·text)")
     p.add_argument("--label", default="")
     p.add_argument("--rate", type=float, default=300)
@@ -403,7 +421,8 @@ def main(argv=None) -> int:
     p.add_argument("--train-limit", type=float, default=3600)
     p.add_argument("--rollback-limit", type=float, default=600)
     p.add_argument("--fallback-manual", action="store_true", help="드리프트가 감지되지 않으면 train_dag 를 day=1 로 손 실행")
-    p.add_argument("--steps", default="initial,batch1,rollback")
+    p.add_argument("--steps", default="initial,batch1,rollback",
+                   help="돌릴 단계 (collect 만 주면 실행 없이 지금까지의 기록만 모음 — 연결 확인용)")
     args = p.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
     log = Log(args.out)
@@ -422,10 +441,17 @@ def main(argv=None) -> int:
         summary["settings"] = f"(읽지 못함: {e})"
     log("start", f"커밋 {commit}" + (f" + 커밋 안 한 변경 {', '.join(dirty)}" if dirty else "")
         + f" · Airflow {args.airflow} · API {args.api}")
+    before = {}
+    for dag in ("monitor_dag", "drift_dag", "train_dag"):   # 끝나면 이 상태로 되돌린다 (서버 24시간 감시를 끄지 않게)
+        try:
+            before[dag] = af.paused(dag)
+        except Exception as e:
+            log("start", f"{dag} 상태를 못 읽음: {e}")
+    summary["paused_before"] = before
     watch.start()
     code = 0
     try:
-        for step in [s.strip() for s in args.steps.split(",") if s.strip()]:
+        for step in [s.strip() for s in args.steps.split(",") if s.strip() and s.strip() != "collect"]:
             fn = {"initial": lambda: step_initial(args, af, watch, log, stamp),
                   "batch1": lambda: step_batch1(args, af, watch, log, since),
                   "rollback": lambda: step_rollback(args, af, watch, log)}[step]
@@ -438,11 +464,12 @@ def main(argv=None) -> int:
         time.sleep(4)
         watch.stop.set()
         summary["ended"] = iso(now())
-        for dag in ("monitor_dag", "drift_dag", "train_dag"):
+        for dag, was in before.items():   # 실행 전 켜짐·꺼짐 그대로
             try:
-                af.pause(dag, True)
-            except Exception:
-                pass
+                af.pause(dag, was)
+            except Exception as e:
+                log("end", f"{dag} 를 {'멈춤' if was else '켬'} 으로 되돌리지 못함: {e}")
+        log("end", "DAG 켜짐·꺼짐을 실행 전으로 되돌림: " + ", ".join(f"{d} {'멈춤' if w else '켬'}" for d, w in before.items()))
         collect(args, af, watch, log, since, args.out, summary)
         (args.out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"기록: {args.out / 'RUN.md'}")

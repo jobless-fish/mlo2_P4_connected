@@ -1,0 +1,9 @@
+[
+ {
+  "ts": "2026-12-21 09:06:15",
+  "day": "1",
+  "drift_share": 0.75,
+  "detected": 1,
+  "report_path": "<실행폴더>/reports/drift_1.html"
+ }
+]

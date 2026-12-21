@@ -24,6 +24,9 @@ Airflow DAG 3개로 운영을 자동화한다. 5분마다 판정 결과를 점�
 | `dags/common/checks.py` | 알림·롤백 판단과 알림 문구 (입출력 없음) |
 | `dags/common/opsdb.py` · `api.py` | ops.db 읽고 쓰기 · ② API 호출 |
 | `dags/common/export.py` | `alerts.csv` · `dag_runs.csv` 만들기 (⑤ 대시보드 파일 등록용 보조. 대시보드 기본은 직접 조회) |
+| `dags/common/fullrun.py` · `dags/fullrun_server.sh` | 전체 흐름 한 번 실행 기록: 배치 1 → 드리프트 → 재학습 → 나쁜 모델 → 롤백 → API 복귀 (아래 9장) |
+| `dags/common/sendfiles.py` | ④ 배치 파일과 같은 블록의 E1~E29 → ② 송신기용 `day_NN.csv` |
+| `dags/common/alertsim.py` | 일차 파일로 [이상] 알림 수·첫 알림 지연 모의 계산 (운영과 같은 판단 코드) |
 | `compose.airflow.yml` | 공식 compose 기반 Airflow 2.10.5 (LocalExecutor + PostgreSQL) + MailHog |
 | `dags/automation.env.example` | `.env` 에 붙여 넣을 ③ 설정 |
 | `tests/test_automation.py` · `test_automation_airflow.py` | 시험 (가짜 ①②④·Slack·메일로 흐름 전체) |
@@ -337,3 +340,40 @@ python dags/common/replay.py             # 지금 칸 보내기 (k3s CronJob 이
    (Airflow 없이: `python dags/common/jobs.py hub-push`. `loop` 도 설정이 있으면 같은 주기로 보낸다.)
 5. 허브 관리 카드의 "마지막으로 받은 기록" 에 받은 시각·행 수가 나오면 된다. 열쇠가 틀리면 `[실패] … 401` 알림이 한 번 오고(쿨다운), 열쇠를 다시 만들어 넣으면 된다.
 
+## 9. 전체 흐름 한 번 실행 기록 (피드백 1차 최우선)
+
+같은 실행 하나로 다음을 남긴다.
+
+- 최초 모델 (champion 이 없을 때만)
+- 배치 1 송신 → `drift_dag` 감지 → `train_dag drift__<drift Run ID>`
+  - 정답 대기 → 학습 → 게이트 → 승격/거부 → API 확인
+- 나쁜 모델 강제 투입 → 배치 2 앞부분 → `monitor_dag` 롤백 → API 버전 복귀
+
+결과는 `RUN.md` 와 json 이다.
+
+- DAG Run ID 와 태스크 상태
+- `retrain_runs`: 재학습 한 번의 드리프트 Run ID·배치·후보·결정·champion·API 버전
+- 알림과 채널별 결과·응답 시각 (`alert_delivery`)
+- 메일함이 받은 시각
+- 2초마다 읽은 API 버전
+
+서버 (저장소 폴더에서, 시연 리허설 때만. 운영 champion 이 바뀐다):
+
+```bash
+bash dags/fullrun_server.sh
+```
+
+- `.env` 의 `AIRFLOW_ADMIN_USER`·`AIRFLOW_ADMIN_PASSWORD` 로 Airflow REST 에 들어간다. 비밀번호는 화면·기록에 남기지 않는다.
+- ①④ 코드는 `airflow-scheduler` 컨테이너 안 파이썬으로 돈다.
+- ② 송신기는 서버 파이썬(pandas·requests 가 없으면 `.venv-fullrun` 을 만듦)으로 돈다.
+- API 는 `http://127.0.0.1:30800`, 메일함(MailHog·Mailpit)은 `:8025` 다.
+  - 다르면 `API=`, `MAILBOX=`, `AIRFLOW_URL=` 로 넘긴다.
+- 송신 파일이 없으면 `sendfiles.py` 로 `data/send/day_01·02.csv` 를 먼저 만든다.
+- 끝나면 monitor·drift·train DAG 의 켜짐/꺼짐을 실행 전 상태로 되돌린다.
+- 기록은 `reports/fullrun/<UTC 시각>/RUN.md` 에 남는다.
+- 연결만 확인하려면 `FULLRUN_ARGS="--steps collect" bash dags/fullrun_server.sh` 를 쓴다. 아무것도 바꾸지 않고 지금 기록만 모은다.
+
+로컬에서 실제 HDFS 데이터로 돌린 기록: [docs/evidence/fullrun-local-20261221/](../docs/evidence/fullrun-local-20261221/README.md)
+
+- 이 기록은 ④ `monitoring/concept.py` 의 SQL 한 곳을 로컬에서만 고친 상태로 돌렸다.
+- 고치기 전에는 배치 1(120,000블록) 드리프트 검사가 30분 안에 끝나지 않는다. ④ 반영이 필요하다.
