@@ -139,8 +139,11 @@ def build(batch, decisions, review, folder=None):
     """state review_missing: 정답이 아직 덜 온 배치 번호 목록 (문자열)."""
     def f(d):
         d.setdefault("log", []).append(["retrain_build", int(batch)])
-        return list(d.get("review_missing", []))
-    if str(int(batch)) in _rw(f):
+        return list(d.get("review_missing", [])), d.get("build_sleep", 0)
+    missing, sleep = _rw(f)
+    if sleep:  # 멈춘 준비 흉내 (작업 시간 제한 시험)
+        import time; time.sleep(sleep)
+    if str(int(batch)) in missing:
         raise ReviewNotReady(f"배치 {int(batch)} 검수 정답 0/10 건")
     return {"batch": int(batch), "folder": folder}
 

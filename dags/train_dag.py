@@ -26,12 +26,20 @@ try:  # Airflow 3
 except ImportError:  # Airflow 2
     from airflow.decorators import dag, task
     from airflow.sensors.base import PokeReturnValue
+from airflow.exceptions import AirflowTaskTimeout
 
 from common import jobs
 from common import settings as cfg
 from common.notify import on_failure
 
 S = cfg.S
+
+
+def review_skipped(context) -> None:
+    """wait_review 가 REVIEW_TIMEOUT_SEC 를 넘겨 건너뛰면 "[재학습 건너뜀]" (#pipeline). 뒤 태스크도 모두 건너뛴다."""
+    conf = getattr(context.get("dag_run"), "conf", None) or {}
+    jobs.review_skipped(conf.get("day"), tag=f"정답 대기 끝 train_dag/{context.get('run_id')}")
+
 
 DEFAULT_ARGS = {
     "owner": "③ 자동화",
@@ -56,11 +64,16 @@ DEFAULT_ARGS = {
     doc_md=__doc__,
 )
 def train_dag():
+    # soft_fail: 정답을 끝내 못 받으면 실패가 아니라 건너뜀. 그 밖의 오류는 그대로 실패 → 재시도 → [실패] 알림.
     @task.sensor(poke_interval=S.review_wait.total_seconds(), timeout=S.review_timeout.total_seconds(),
-                 mode="reschedule", soft_fail=True)
+                 mode="reschedule", soft_fail=True, on_skipped_callback=review_skipped)
     def wait_review(dag_run=None, run_id=None) -> PokeReturnValue:
         conf = getattr(dag_run, "conf", None) or {}
-        plan = jobs.wait_review(conf.get("day"), tag=f"정답 대기 train_dag/{run_id}")
+        try:
+            plan = jobs.wait_review(conf.get("day"), tag=f"정답 대기 train_dag/{run_id}")
+        except AirflowTaskTimeout as stuck:
+            # soft_fail 은 작업 시간 제한(TASK_TIMEOUT_SEC)도 '건너뜀'으로 바꿔 조용히 묻힌다 → 보통 실패로 돌린다
+            raise RuntimeError(f"재학습 데이터 준비가 작업 시간 제한을 넘었습니다: {stuck}") from stuck
         return PokeReturnValue(is_done=plan is not None, xcom_value=plan)
 
     @task

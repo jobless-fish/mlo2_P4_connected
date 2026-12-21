@@ -203,7 +203,7 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 
 | train_dag 태스크 | 하는 일 |
 |---|---|
-| wait_review | 재학습할 배치를 정하고 ④ `retrain_data.build → save` 로 재학습 폴더(`data/retrain/batch_NN`)를 만든다. 검수 정답이 덜 왔으면(`ReviewNotReady`) 실패 대신 `REVIEW_WAIT_SEC`(기본 10분, 시연 30초)마다 다시 확인한다 (센서 reschedule — 기다리는 동안 워커를 잡지 않는다). 처음 기다릴 때 #pipeline 에 `[재학습 대기]` 한 번. `REVIEW_TIMEOUT_SEC`(24시간)를 넘으면 이번 재학습은 건너뛴다(skipped, champion 유지) |
+| wait_review | 재학습할 배치를 정하고 ④ `retrain_data.build → save` 로 재학습 폴더(`data/retrain/batch_NN`)를 만든다. 검수 정답이 덜 왔으면(`ReviewNotReady`) 실패 대신 `REVIEW_WAIT_SEC`(기본 10분, 시연 30초)마다 다시 확인한다 (센서 reschedule — 기다리는 동안 워커를 잡지 않는다). 처음 기다릴 때 #pipeline 에 `[재학습 대기]` 한 번. `REVIEW_TIMEOUT_SEC`(24시간)를 넘으면 이번 재학습은 건너뛰고(skipped, champion 유지) `[재학습 건너뜀]` 을 알린다. 확인 자체가 오류나 작업 시간 제한(`TASK_TIMEOUT_SEC`)에 걸리면 건너뜀이 아니라 실패 → 재시도 → `[실패]` 알림 |
 | train | ① `run(model_type, retrain_dir=폴더)`. 재학습할 배치가 없으면 `run(model_type)` (최초 학습과 같은 데이터) |
 | record | ④ `record.log_retrain_data(버전, 폴더)` · `baseline.save_to_mlflow(baseline.build_retrain(버전, 폴더))` |
 | gate → promote / reject | ① 심사(폴더의 val.csv) → 교체 또는 유지 (지금과 같음) |

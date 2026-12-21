@@ -218,6 +218,14 @@ def wait_review(day=None, now: datetime | None = None, tag: str | None = None) -
         return None
 
 
+def review_skipped(day=None, tag: str | None = None) -> dict:
+    """REVIEW_TIMEOUT_SEC 를 기다려도 정답이 덜 와서 이번 재학습을 건너뛴다 → #pipeline "[재학습 건너뜀]".
+    train_dag 의 wait_review 센서가 시간을 넘겨 건너뛸 때(on_skipped_callback)와 jobs.py loop 가 함께 쓴다."""
+    batch = resolve_until_day(day)
+    return notify("pipeline", checks.review_timeout_message(day if batch is None else batch, cfg.S.review_timeout),
+                  tag=tag)
+
+
 def train(model_type: str = "random_forest", plan: dict | None = None) -> str:
     """① run(model_type, retrain_dir=폴더) → 새 버전. 폴더가 없으면 run(model_type) (until_day 는 쓰지 않는다)."""
     folder = (plan or {}).get("folder")
@@ -483,7 +491,7 @@ def retry_waiting(waiting: dict, now: datetime) -> None:
     for day, (tag, since) in list(waiting.items()):
         if now - since > cfg.S.review_timeout:
             waiting.pop(day)
-            notify("pipeline", checks.review_timeout_message(day, cfg.S.review_timeout), tag=f"정답 대기 끝 {tag}")
+            review_skipped(day, tag=f"정답 대기 끝 {tag}")
             continue
         out = _with_retries("train.retrain", train_flow, "random_forest", tag, day)
         if out is not None and "waiting" not in out:

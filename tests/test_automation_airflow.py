@@ -214,6 +214,43 @@ class AirflowDagTests(unittest.TestCase):
         self.assertEqual(len(waits), 1, waits)
         self.assertTrue(waits[0].startswith("[재학습 대기] 배치 5"), waits[0])
 
+    def test_review_timeout_skips_with_alert(self):
+        """정답을 REVIEW_TIMEOUT_SEC 넘게 못 받으면 실패가 아니라 건너뜀 + "[재학습 건너뜀]". 학습·승격은 없다."""
+        dag = self.bag.get_dag("train_dag")
+        sensor = dag.get_task("wait_review")
+        self.w.patch(review_missing=["5"])
+        old = sensor.timeout
+        sensor.timeout = 5
+        try:
+            dr = dag.test(run_conf={"day": "5"})
+        finally:
+            sensor.timeout = old
+        st = self.states(dr)
+        self.assertEqual((st["wait_review"], st["train"], st["promote"], st["reject"]),
+                         ("skipped", "skipped", "skipped", "skipped"), st)
+        self.assertEqual(self.w.train_log(), [])
+        msgs = [r["message"] for r in self.w.alerts("pipeline")]
+        self.assertEqual(len(msgs), 2, msgs)
+        self.assertTrue(msgs[0].startswith("[재학습 대기] 배치 5"), msgs[0])
+        self.assertTrue(msgs[1].startswith("[재학습 건너뜀] 배치 5 · 24시간 기다려도"), msgs[1])
+
+    def test_review_stuck_is_failure_not_skip(self):
+        """정답 확인이 작업 시간 제한(TASK_TIMEOUT_SEC)에 걸리면 soft_fail 로 묻히지 않고 실패 → [실패] 알림."""
+        dag = self.bag.get_dag("train_dag")
+        sensor = dag.get_task("wait_review")
+        self.w.patch(build_sleep=60)
+        old = sensor.retries
+        sensor.retries = 0
+        try:
+            dr = dag.test(run_conf={"day": "5"})
+        finally:
+            sensor.retries = old
+        st = self.states(dr)
+        self.assertEqual((st["wait_review"], st["train"]), ("failed", "upstream_failed"), st)
+        rows = self.w.alerts("pipeline")
+        self.assertEqual(len(rows), 1, [r["message"] for r in rows])
+        self.assertIn("[실패] train_dag.wait_review", rows[0]["message"])
+
     def test_drift_detected_triggers_train_dag(self):
         from airflow.models import DagRun
 
