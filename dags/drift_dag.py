@@ -6,9 +6,9 @@
 | 태스크 | 하는 일 |
 |---|---|
 | pick_day | 검사할 일차. conf `{"day": "drift"}` 로 정하거나, 없으면 송신이 끝난 일차 중 아직 안 잰 것. 없으면 여기서 끝 |
-| run_drift | ④ run_drift(day, 파일) → 감지 여부, drift 표에서 드리프트 열 비율을 읽음 |
+| run_drift | ④ run_drift(day, 파일) → 감지 여부, drift 표의 비율과 drift_items 의 항목별 결과(있으면)를 읽음 |
 | decide | 감지되면 notify_drift, 아니면 끝 |
-| notify_drift | Slack #alerts: "[드리프트] day_drift · 드리프트 열 비율 0.28 ≥ 0.25 → 재학습 시작" |
+| notify_drift | Slack #alerts: "[드리프트] 5일차 · 주요 항목 2/4 넘음 (쓰기 멈춤, 삭제 오류) → 재학습 시작" |
 | trigger_train | train_dag 실행 (conf reason=drift, day=검사한 일차 → 그 일차까지 누적 재학습) |
 
 일차 → 파일: 5 → data/day_05.csv, drift → data/day_drift.csv.

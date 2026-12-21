@@ -339,3 +339,15 @@ def drift_row(con: sqlite3.Connection, day: str) -> dict | None:
     row = con.execute("SELECT * FROM drift WHERE CAST(day AS TEXT)=? ORDER BY rowid DESC LIMIT 1",
                       (str(day),)).fetchone()
     return dict(row) if row else None
+
+
+def drift_judged(con: sqlite3.Connection, day: str, ts) -> list[tuple[str, bool]]:
+    """같은 검사(ts·day)에서 ④ 가 판정한 항목과 넘었는지. ④ 의 drift_items 표(④ 제안, 합의 전)가 없으면 [].
+
+    임계값이 없어 거리만 기록한 항목(exceeded NULL)은 판정 항목이 아니라 뺀다.
+    """
+    if ts is None or not has_table(con, "drift_items"):
+        return []
+    rows = con.execute("SELECT name, exceeded FROM drift_items WHERE CAST(day AS TEXT)=? AND ts=? "
+                       "AND exceeded IS NOT NULL ORDER BY rowid", (str(day), str(ts))).fetchall()
+    return [(str(r[0]), bool(r[1])) for r in rows]

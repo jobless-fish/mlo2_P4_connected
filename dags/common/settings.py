@@ -136,7 +136,7 @@ class Settings:
     # 드리프트 (drift_dag)
     drift_every: timedelta | None
     drift_quiet: timedelta
-    drift_threshold: float
+    drift_threshold: float   # ③ 은 쓰지 않는다: 감지는 ④ 가 정함 (주요 묶음 4개 중 2개 이상). ⑤ 화면 기준선·예전 .env 호환용
     noday_as: str        # day 없이 들어온 판정 묶음을 이 일차로 본다 ("" 이면 보지 않음)
     noday_min: int       # 그 묶음이 이 건수 이상일 때만
     # 알림 보낼 곳
