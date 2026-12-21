@@ -35,7 +35,7 @@ from sklearn.metrics import precision_recall_curve  # noqa: E402
 
 from training import config as C  # noqa: E402
 from training.features import load_split, time_split, to_xy  # noqa: E402
-from training.train import build_model, data_version, evaluate, train_and_register  # noqa: E402
+from training.train import build_model, data_version, evaluate, pick, train_and_register, with_cost  # noqa: E402
 
 log = logging.getLogger(__name__)
 
@@ -45,19 +45,6 @@ ROLE = {   # 왜 후보에 넣었나 (발표·대시보드 설명용)
     "xgboost": "부스팅 비교: 표 데이터에서 흔히 가장 강한 계열. RF 보다 나은지 확인",
     "isolation_forest": "비지도 비교: 정답 없이 '평소와 다른 블록'만 찾을 때 성능. 정답 라벨의 가치 확인",
 }
-
-
-def pick(table: pd.DataFrame) -> tuple[str, str]:
-    """비교표에서 최초 모델을 고른다 → (모델 종류, 고른 이유)."""
-    usable = table[table["serving"]]
-    if usable.empty:
-        raise ValueError("비교표에 서빙할 수 있는 모델이 없습니다")
-    ranked = usable.sort_values(["cost", "f1", "pr_auc"], ascending=[True, False, False])
-    best = ranked.iloc[0]
-    scores = ", ".join(f"{r.model_type} {r.cost:,.0f}" for r in table.sort_values("cost").itertuples())
-    return str(best["model_type"]), (
-        f"모델 {len(table)}종 비교로 선택: {best['model_type']} 비용 {best['cost']:,.0f} "
-        f"(미탐 {best['fn']:.0f} × {C.COST_FN_WEIGHT} + 오경보 {best['fp']:.0f}), F1 {best['f1']:.4f} [비용: {scores}]")
 
 
 def select_initial(promote: bool = False, train_path=C.TRAIN_FILE, out_dir=C.REPORT_DIR) -> dict:
@@ -105,9 +92,7 @@ def compare(models=None, train_path=C.TRAIN_FILE, out_dir=C.REPORT_DIR) -> pd.Da
             proba = model.predict_proba(X_va)[:, 1]
             pred_ms = (time.perf_counter() - t0) / len(X_va) * 1000 * 1000   # 1,000건당 ms
             m = evaluate(y_va, proba, C.DEFAULT_THRESHOLD)
-            pred, truth = proba >= C.DEFAULT_THRESHOLD, y_va.to_numpy() == 1
-            fp, fn = int((pred & ~truth).sum()), int((~pred & truth).sum())
-            m.update(fp=fp, fn=fn, cost=C.COST_FN_WEIGHT * fn + fp)
+            m = with_cost(m, y_va, proba, C.DEFAULT_THRESHOLD)
             with mlflow.start_run(run_name=f"compare-{model_type}", nested=True):
                 mlflow.set_tags({"purpose": "model_comparison", "model_type": model_type})
                 mlflow.log_params({"model_type": model_type, **{f"clf__{k}": v for k, v in params.items()}})

@@ -2,7 +2,7 @@
 
 계약 (명세서 6-1, ③ train_dag 가 부름):
     training.train.run(model_type="random_forest") -> str   # 새 버전 번호
-    training.train.run("auto", retrain_dir=폴더) -> str     # 드리프트 재학습 (④ 의 learn.csv·val.csv). auto = champion 과 같은 종류
+    training.train.run("auto", retrain_dir=폴더) -> str     # 드리프트 재학습 (④ 의 learn.csv·val.csv). auto = 비교해서 더 좋은 종류
 
 실행 예 (저장소 루트):
     python -m training.train --model logreg
@@ -97,12 +97,34 @@ def build_model(model_type: str, params: dict | None = None):
     return est, p
 
 
-def resolve_model_type(model_type: str, champion_tags: dict | None) -> str:
-    """"auto" → 지금 champion 의 종류. champion 이 없거나 ② 가 못 불러오는 종류면 기본값. 다른 이름은 그대로."""
-    if model_type != C.MODEL_TYPE_AUTO:
-        return model_type
-    current = (champion_tags or {}).get(C.TAG_MODEL_TYPE)
-    return current if current in C.SERVING_MODEL_TYPES else C.DEFAULT_MODEL_TYPE
+def with_cost(metrics: dict, y_true, proba, threshold: float) -> dict:
+    """지표에 오경보 수(fp)·놓친 이상 수(fn)·비용(놓친 이상 × 10 + 오경보)을 더한다."""
+    pred, truth = np.asarray(proba) >= threshold, np.asarray(y_true) == 1
+    fp, fn = int((pred & ~truth).sum()), int((~pred & truth).sum())
+    return {**metrics, "fp": fp, "fn": fn, "cost": C.COST_FN_WEIGHT * fn + fp}
+
+
+def pick(table: pd.DataFrame) -> tuple[str, str]:
+    """비교표에서 비용이 가장 낮은 서빙 가능 모델을 고른다. 비용이 같으면 F1, PR-AUC 순 → (모델 종류, 고른 이유)."""
+    usable = table[table["serving"]]
+    if usable.empty:
+        raise ValueError("비교표에 서빙할 수 있는 모델이 없습니다")
+    ranked = usable.sort_values(["cost", "f1", "pr_auc"], ascending=[True, False, False])
+    best = ranked.iloc[0]
+    scores = ", ".join(f"{r.model_type} {r.cost:,.0f}" for r in table.sort_values("cost").itertuples())
+    return str(best["model_type"]), (
+        f"모델 {len(table)}종 비교로 선택: {best['model_type']} 비용 {best['cost']:,.0f} "
+        f"(미탐 {best['fn']:.0f} × {C.COST_FN_WEIGHT} + 오경보 {best['fp']:.0f}), F1 {best['f1']:.4f} [비용: {scores}]")
+
+
+def compare_serving(X_tr, y_tr, X_va, y_va, threshold: float = C.DEFAULT_THRESHOLD) -> pd.DataFrame:
+    """② 가 불러올 수 있는 종류(C.SERVING_MODEL_TYPES)를 같은 데이터로 학습·채점한 비교표 (model_type="auto" 가 쓴다)."""
+    rows = []
+    for name in C.SERVING_MODEL_TYPES:
+        proba = build_model(name)[0].fit(X_tr, y_tr).predict_proba(X_va)[:, 1]
+        rows.append({"model_type": name, **with_cost(evaluate(y_va, proba, threshold), y_va, proba, threshold),
+                     "serving": True})
+    return pd.DataFrame(rows)
 
 
 def evaluate(y_true, proba, threshold: float = C.DEFAULT_THRESHOLD) -> dict:
@@ -223,7 +245,7 @@ def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict |
 
     반환: {"run_id", "version"(str), "model_type", "threshold", "metrics", "version_reason"}
     shuffle_labels=True 는 게이트 시험용 '나쁜 모델'(정답을 섞어 학습)이다.
-    model_type="auto" 는 지금 champion 과 같은 종류로 학습한다 (champion 이 없으면 기본값).
+    model_type="auto" 는 서빙할 수 있는 종류를 같은 학습·검증 데이터로 비교해 비용이 가장 낮은 종류를 쓴다.
     reason 은 사람이 남기는 메모 (예: "Day 4 드리프트 후 재학습"). 자동 사유 앞에 붙는다.
     until_day 를 주면 train.csv + day_01~until_day 로 학습한다 (16장 #16). 분할 규칙(시간순 8:2)은 같다.
     retrain_dir 를 주면 ④ 가 만든 폴더의 learn.csv 로 학습하고 val.csv 로 평가한다. until_day 와 함께 쓸 수 없다.
@@ -259,7 +281,12 @@ def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict |
         base, base_tags = str(base_mv.version), dict(base_mv.tags or {})
     except MlflowException:
         base, base_tags = None, {}
-    model_type = resolve_model_type(model_type, base_tags)
+    candidates = None
+    if model_type == C.MODEL_TYPE_AUTO:
+        candidates = compare_serving(X_tr, y_tr, X_va, y_va, threshold)
+        model_type, picked = pick(candidates)
+        reason = f"{reason} — {picked}" if reason else picked
+        log.info(picked)
     why = _version_reason(model_type, shuffle_labels, data_ver, base, base_tags, reason, data_desc)
 
     model, used_params = build_model(model_type, params)
@@ -287,6 +314,8 @@ def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict |
                          C.TAG_RETRAIN_DIR: retrain.name if retrain else "none"})
         mlflow.log_dict({"features": FEATURES}, "features.json")
         _log_artifacts(model, y_va, proba, threshold, va)
+        if candidates is not None:
+            mlflow.log_text(candidates.to_csv(index=False), "evaluation/model_candidates.csv")
 
         sample = X_va.head(200)
         signature = infer_signature(sample, model.predict_proba(sample)[:, 1])
@@ -325,7 +354,7 @@ def _tag_new_version(client, version, why, *, threshold, model_type, data_ver, b
 def run(model_type: str = C.DEFAULT_MODEL_TYPE, until_day=None, retrain_dir=None) -> str:
     """[계약 v2] 학습·기록·등록 후 challenger 지정. 새 버전 번호(str)를 돌려준다. 실패 시 예외.
 
-    model_type: C.MODEL_TYPES 중 하나 또는 "auto"(지금 champion 과 같은 종류, 재학습용).
+    model_type: C.MODEL_TYPES 중 하나 또는 "auto"(서빙할 수 있는 종류를 비교해 더 좋은 쪽, 재학습용).
     until_day: None(기본) → train.csv 만 (v1 과 같음) / 5 또는 "05" → train.csv + day_01~05.
     1~10 밖이거나 숫자가 아니면 ValueError, 파일이 없으면 FileNotFoundError.
     retrain_dir: 드리프트 재학습에서만 준다. ④ retrain_data.save() 가 돌려준 폴더 (또는 DATA_DIR 기준 "retrain/batch_03").

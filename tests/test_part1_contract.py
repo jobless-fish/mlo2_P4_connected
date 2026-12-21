@@ -216,10 +216,9 @@ class Part1ContractTest(unittest.TestCase):
                 self.assertEqual(registry.gate(ver), want)
 
     def test_7_select_initial_model(self):
-        """4종을 비교해 서빙할 수 있는 모델 중 비용이 가장 낮은 것을 등록하고, auto 는 champion 과 같은 종류로 학습한다."""
+        """4종을 비교해 서빙할 수 있는 모델 중 비용이 가장 낮은 것을 등록한다. auto 는 재학습 데이터에서 다시 비교한다."""
         from unittest import mock
         from training import compare as M
-        from training.train import resolve_model_type
 
         def row(name, fn, fp, f1, serving):
             return {"model_type": name, "fn": fn, "fp": fp, "cost": fn * C.COST_FN_WEIGHT + fp, "f1": f1, "pr_auc": 0.9,
@@ -248,14 +247,25 @@ class Part1ContractTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "xgboost"):
                 M.select_initial(out_dir=_TMP / "reports")
 
-        # auto: champion 과 같은 종류
-        registry.promote(run("random_forest"))
-        ver = run(C.MODEL_TYPE_AUTO, retrain_dir=self._retrain_folder("retrain/batch_07"))
-        self.assertEqual(client.get_model_version(C.MODEL_NAME, ver).tags[C.TAG_MODEL_TYPE], "random_forest")
-        self.assertEqual(resolve_model_type("auto", {C.TAG_MODEL_TYPE: "logreg"}), "logreg")
-        self.assertEqual(resolve_model_type("auto", {C.TAG_MODEL_TYPE: "xgboost"}), C.DEFAULT_MODEL_TYPE)
-        self.assertEqual(resolve_model_type("auto", None), C.DEFAULT_MODEL_TYPE)
-        self.assertEqual(resolve_model_type("logreg", {C.TAG_MODEL_TYPE: "random_forest"}), "logreg")
+        # auto: champion 종류와 상관없이 재학습 데이터에서 비교해 더 좋은 종류로 학습한다
+        folder = self._retrain_folder("retrain/batch_07")
+        for best, other in (("random_forest", "logreg"), ("logreg", "random_forest")):
+            registry.promote(run(other))
+            table = pd.DataFrame([row(best, 0, 1, 0.99, True), row(other, 1, 0, 0.98, True)])
+            with mock.patch("training.train.compare_serving", return_value=table) as cmp:
+                ver = run(C.MODEL_TYPE_AUTO, retrain_dir=folder)
+            self.assertEqual((len(cmp.call_args.args[0]), len(cmp.call_args.args[2])), (4000, 2000))   # learn / val
+            mv = client.get_model_version(C.MODEL_NAME, ver)
+            self.assertEqual(mv.tags[C.TAG_MODEL_TYPE], best)
+            self.assertIn("비교로 선택", mv.tags[C.TAG_VERSION_REASON])
+            files = [f.path for f in client.list_artifacts(mv.run_id, "evaluation")]
+            self.assertIn("evaluation/model_candidates.csv", files)
+
+        from training.train import compare_serving
+        X, y = to_xy(pd.read_csv(C.TRAIN_FILE))
+        real = compare_serving(X[:4000], y[:4000], X[4000:], y[4000:])
+        self.assertEqual(sorted(real["model_type"]), sorted(C.SERVING_MODEL_TYPES))
+        self.assertTrue((real["cost"] == real["fn"] * C.COST_FN_WEIGHT + real["fp"]).all())
 
     def test_5_retrain_dir_errors(self):
         from training.dataset import load_retrain
