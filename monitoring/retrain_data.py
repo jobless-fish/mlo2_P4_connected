@@ -35,7 +35,6 @@ champion 판정 (①② 와 정하기 전 임시 규칙)
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,12 +44,13 @@ import pandas as pd
 from monitoring import batches
 from monitoring import settings as S
 from monitoring.blocks import event_counts, parse_events, read_traces
+from monitoring.common import read_json, require_columns, require_files, write_json
 from monitoring.opsdb import connect, has_table
 
 LEARN_FILE, VAL_FILE, SUMMARY_FILE = "learn.csv", "val.csv", "summary.json"
-ID, BATCH, LABEL, SOURCE, TRACE = "block_id", "batch", "label", "label_source", "Features"
+ID, BATCH, LABEL, SOURCE, TRACE = S.COL_ID, S.COL_BATCH, S.COL_LABEL, S.COL_SOURCE, S.RAW_TRACE
 COLUMNS = [ID, BATCH, LABEL, SOURCE, *S.FEATURES, TRACE]
-DECISION, ARRIVED = "is_anomaly", "arrived_ts"
+DECISION, ARRIVED = S.COL_DECISION, S.COL_ARRIVED
 _WHAT = {S.SOURCE_TRUTH: "원래 정답", S.SOURCE_CHAMPION: "champion 판정", S.SOURCE_REVIEW: "검수 정답"}
 
 
@@ -98,8 +98,9 @@ def _pick(values: pd.Series, ids: pd.Series, what: str) -> pd.Series:
 def _rows(traces: pd.DataFrame, events: pd.Series, batch: int, values: pd.Series, source: str) -> pd.DataFrame:
     """블록 묶음 하나의 표. events 의 index 는 traces 의 행 번호다."""
     picked = traces.loc[events.index]
-    label = _pick(values, picked["BlockId"], f"{batches.name(batch)} 의 {_WHAT[source]}")
-    head = pd.DataFrame({ID: picked["BlockId"].to_numpy(), BATCH: batch, LABEL: label.to_numpy(), SOURCE: source})
+    ids = picked[S.RAW_BLOCK]
+    label = _pick(values, ids, f"{batches.name(batch)} 의 {_WHAT[source]}")
+    head = pd.DataFrame({ID: ids.to_numpy(), BATCH: batch, LABEL: label.to_numpy(), SOURCE: source})
     return pd.concat([head, event_counts(events).reset_index(drop=True), picked[[TRACE]].reset_index(drop=True)],
                      axis=1)[COLUMNS]
 
@@ -122,7 +123,7 @@ def build(batch: int, decisions: pd.Series, review: pd.Series, folder: Path | st
         values = batches.read_truth(batches.truth_file(0)) if b == 0 else decisions
         learn.append(_rows(traces, first, b, values, source))
         if b == batch:
-            ids = traces.loc[rest.index, "BlockId"]
+            ids = traces.loc[rest.index, S.RAW_BLOCK]
             late = ~ids.isin(review.index)
             if late.any():
                 raise ReviewNotReady(f"{batches.name(b)} 의 val 블록 {len(ids):,}개 중 검수 정답이 아직 없는 블록이 "
@@ -160,40 +161,42 @@ def save(data: RetrainData, folder: Path | str | None = None) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     data.learn.to_csv(folder / LEARN_FILE, index=False, encoding="utf-8")
     data.val.to_csv(folder / VAL_FILE, index=False, encoding="utf-8")
-    (folder / SUMMARY_FILE).write_text(json.dumps(data.summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json(folder / SUMMARY_FILE, data.summary)
     return folder
 
 
 def load(folder: Path | str) -> RetrainData:
     """저장한 폴더에서 불러온다. 파일이 없으면 FileNotFoundError, 열이 다르면 ValueError."""
     folder = Path(folder)
-    missing = [n for n in (LEARN_FILE, VAL_FILE, SUMMARY_FILE) if not (folder / n).is_file()]
-    if missing:
-        raise FileNotFoundError(f"재학습 데이터가 없습니다: {folder} 에 {', '.join(missing)} 이 없습니다 "
-                                "(python -m monitoring.retrain_data 로 만듭니다)")
+    require_files(folder, (LEARN_FILE, VAL_FILE, SUMMARY_FILE), "재학습 데이터가 없습니다",
+                  "python -m monitoring.retrain_data 로 만듭니다")
     tables = [pd.read_csv(folder / n, dtype={ID: str, SOURCE: str, TRACE: str}, encoding="utf-8")
               for n in (LEARN_FILE, VAL_FILE)]
     if any(list(t.columns) != COLUMNS for t in tables):
         raise ValueError(f"{folder}: 학습 표나 val 표의 열이 다릅니다. 재학습 데이터를 다시 만들어야 합니다")
-    summary = json.loads((folder / SUMMARY_FILE).read_text(encoding="utf-8"))
+    summary = read_json(folder / SUMMARY_FILE)
     return RetrainData(summary["batch"], tables[0], tables[1], summary)
 
 
 def events(table: pd.DataFrame) -> pd.Series:
     """학습 표나 val 표 → 블록별 이벤트 목록 (드리프트 기준을 만들 때 쓴다)."""
-    return parse_events(table.rename(columns={ID: "BlockId"}))
+    return parse_events(table.rename(columns={ID: S.RAW_BLOCK}))
+
+
+def _zero_one(rows: pd.DataFrame, column: str, particle: str, source: str) -> pd.Series:
+    """rows 의 column 값을 0/1 정수로 바꾼다. block_id·column 열이 없거나 0·1 이 아닌 행이 있으면 ValueError."""
+    require_columns(rows.columns, (ID, column), source)
+    values = pd.to_numeric(rows[column], errors="coerce")
+    wrong = ~values.isin([0, 1])
+    if wrong.any():
+        raise ValueError(f"{source}: {column} {particle} 0·1 이 아닌 행이 {int(wrong.sum()):,}개 있습니다")
+    return values.astype(int)
 
 
 def any_anomaly(rows: pd.DataFrame, source: str) -> pd.Series:
     """block_id·is_anomaly 행들 → block_id 별 판정(0/1). 한 번이라도 이상이면 이상이다 (임시 규칙)."""
-    missing = [c for c in (ID, DECISION) if c not in rows.columns]
-    if missing:
-        raise ValueError(f"{source}: {', '.join(missing)} 열이 없습니다")
-    values = pd.to_numeric(rows[DECISION], errors="coerce")
-    wrong = ~values.isin([0, 1])
-    if wrong.any():
-        raise ValueError(f"{source}: {DECISION} 가 0·1 이 아닌 행이 {int(wrong.sum()):,}개 있습니다")
-    return values.astype(int).groupby(rows[ID].astype(str).to_numpy()).max().rename(DECISION)
+    values = _zero_one(rows, DECISION, "가", source)
+    return values.groupby(rows[ID].astype(str).to_numpy()).max().rename(DECISION)
 
 
 def champion_decisions(con, days=None) -> pd.Series:
@@ -213,14 +216,8 @@ def latest_label(rows: pd.DataFrame, source: str) -> pd.Series:
 
     행 순서가 들어간 순서다. arrived_ts 열이 있으면 그 값이 가장 늦은 행, 같으면 나중 행을 쓴다.
     """
-    missing = [c for c in (ID, LABEL) if c not in rows.columns]
-    if missing:
-        raise ValueError(f"{source}: {', '.join(missing)} 열이 없습니다")
-    values = pd.to_numeric(rows[LABEL], errors="coerce")
-    wrong = ~values.isin([0, 1])
-    if wrong.any():
-        raise ValueError(f"{source}: {LABEL} 이 0·1 이 아닌 행이 {int(wrong.sum()):,}개 있습니다")
-    table = pd.DataFrame({ID: rows[ID].astype(str).to_numpy(), LABEL: values.astype(int).to_numpy()})
+    values = _zero_one(rows, LABEL, "이", source)
+    table = pd.DataFrame({ID: rows[ID].astype(str).to_numpy(), LABEL: values.to_numpy()})
     if ARRIVED in rows.columns:
         if rows[ARRIVED].isna().any():
             raise ValueError(f"{source}: {ARRIVED} 가 빈 행이 {int(rows[ARRIVED].isna().sum()):,}개 있습니다")

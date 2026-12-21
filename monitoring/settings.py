@@ -4,6 +4,7 @@
   DRIFT_BASELINE_DIR      비교 기준을 둔 로컬 폴더. 비우면 MLflow 의 champion 버전에서 불러온다
   MLFLOW_TRACKING_URI, MODEL_NAME   MLflow 주소와 모델 이름 (① training.config 와 같은 이름)
   PROJECT_DIR, DATA_DIR, REPORTS_DIR, OPS_DB(→ DB_PATH)   경로
+열 이름과 이벤트 묶음의 규칙에 쓰는 이벤트도 여기에 둔다. 다른 파일은 글자 그대로 적지 않고 이 값을 쓴다.
 임계값은 비교 기준을 만들 때 함께 저장된다 (monitoring.baseline). MIN_THRESHOLD 를 바꾸면 기준도 다시 만들어야 한다.
 배치·재학습 값(BATCH_BLOCKS, RETRAIN_*)은 재학습 기획안(2026-12-18)의 구상이고 팀 확인 전이다.
 """
@@ -24,7 +25,14 @@ DRIFT_DAY = "drift"                     # 드리프트 배치의 day 값
 CONFIRMED_EVENTS = ["E7", "E8", "E10", "E12", "E13", "E14", "E15", "E17", "E19", "E27"]   # 확정 패턴 (①)
 READ_EVENTS = ["E2", "E3", "E4"]        # 읽기. 처음 보는 흐름을 가릴 때 조합에서 뺀다
 EVENT_ITEMS = [e for e in FEATURES if e not in CONFIRMED_EVENTS]
-FLOW_GROUPS = ["쓰기 멈춤", "복제·여분 삭제", "삭제 오류", "삭제 뒤 저장"]
+FLOW_STALL, FLOW_REPLICA, FLOW_DELETE_ERROR, FLOW_STORE_AFTER_DELETE = "쓰기 멈춤", "복제·여분 삭제", "삭제 오류", "삭제 뒤 저장"
+FLOW_GROUPS = [FLOW_STALL, FLOW_REPLICA, FLOW_DELETE_ERROR, FLOW_STORE_AFTER_DELETE]   # 주요 이벤트 묶음 (monitoring.blocks.flow_flags)
+STALL_EVENTS = ["E22", "E5"]            # 쓰기 멈춤: 이벤트 종류가 이것뿐인 블록
+REPLICA_EVENTS = ["E25", "E18", "E16", "E6"]   # 복제·여분 삭제: 하나라도 있는 블록
+ORDER_FIRST_EVENT, ORDER_SECOND_EVENT = "E21", "E23"   # 복제·여분 삭제: 앞의 것이 뒤의 것보다 먼저 나온 블록 (뒤의 것이 없어도)
+REPEAT_EVENT, REPEAT_COUNT = "E21", 4   # 복제·여분 삭제: 이 이벤트가 이 횟수 이상 나온 블록
+DELETE_ERROR_EVENT = "E20"              # 삭제 오류: 있는 블록
+STORE_AFTER_DELETE_EVENT = "E28"        # 삭제 뒤 저장: 있는 블록
 JUDGED_ITEMS = FLOW_GROUPS              # 판정에 쓰는 항목. 나머지는 거리만 기록한다
 MIN_EXCEEDED = 2                        # 판정 항목 가운데 이 개수 이상이 임계값을 넘으면 드리프트
 FLOW_ALL = "흐름 전체"
@@ -47,6 +55,11 @@ SOURCE_REVIEW = "review"                # 라벨 출처: 검수 정답 (val)
 RETRAIN_ARTIFACT = "retrain_data"       # MLflow 실행에 붙이는 폴더 이름 (버전별 학습 데이터 기록)
 TAG_VAL_RANGE = "val_range"             # 모델 버전 태그: val 범위. 학습 범위(train_range)는 ① 이 붙인다
 TAG_DETECTED_BATCH = "detected_batch"   # 모델 버전 태그: 드리프트가 감지된 배치 번호. 최초 학습은 "none"
+RAW_BLOCK, RAW_TRACE = "BlockId", "Features"     # Event_traces 형태 파일의 열: 블록, 이벤트 순서("[E5,E22,…]")
+RAW_LABEL, RAW_TYPE = "Label", "Type"   # Event_traces 형태 파일의 열: 정답, 이상 종류. 배치 파일에는 넣지 않는다
+COL_ID, COL_BATCH, COL_LABEL, COL_SOURCE = "block_id", "batch", "label", "label_source"   # 재학습 표·라벨표의 열
+COL_SPLIT, SPLIT_LEARN, SPLIT_VAL = "split", "learn", "val"   # 라벨표의 열과 값 (monitoring.record)
+COL_DECISION, COL_ARRIVED = "is_anomaly", "arrived_ts"   # 운영 DB 의 열: predictions 의 판정, labels 의 도착 시각 (②)
 
 
 def _text(name: str, default: str = "") -> str:

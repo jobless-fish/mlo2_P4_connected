@@ -22,7 +22,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -33,6 +32,7 @@ import pandas as pd
 from monitoring import retrain_data
 from monitoring import settings as S
 from monitoring.blocks import block_table, combination, exclude_confirmed, parse_events, read_traces
+from monitoring.common import mlflow_client, read_json, require_files, write_json
 from monitoring.distance import distances
 
 BLOCKS_FILE = "blocks.csv.gz"
@@ -94,33 +94,29 @@ def save(base: Baseline, folder: Path | str) -> Path:
     meta = {"model_version": base.model_version, "reference_blocks": len(base.table), "val_blocks": base.val_blocks,
             "reference_range": base.reference_range, "val_range": base.val_range,
             "threshold_method": base.threshold_method, "thresholds": base.thresholds, "known": sorted(base.known)}
-    (folder / META_FILE).write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json(folder / META_FILE, meta)
     return folder
 
 
 def load(folder: Path | str) -> Baseline:
     """폴더에서 불러온다. 파일이 없으면 FileNotFoundError, 내용이 지금 코드의 항목과 다르면 ValueError."""
     folder = Path(folder)
-    missing = [n for n in (BLOCKS_FILE, META_FILE) if not (folder / n).is_file()]
-    if missing:
-        raise FileNotFoundError(f"드리프트 기준이 없습니다: {folder} 에 {', '.join(missing)} 이 없습니다 "
-                                "(python -m monitoring.baseline 으로 만듭니다)")
-    meta = json.loads((folder / META_FILE).read_text(encoding="utf-8"))
+    require_files(folder, (BLOCKS_FILE, META_FILE), "드리프트 기준이 없습니다",
+                  "python -m monitoring.baseline 으로 만듭니다")
+    meta = read_json(folder / META_FILE)
     table = pd.read_csv(folder / BLOCKS_FILE, encoding="utf-8")
-    items = [*S.EVENT_ITEMS, *S.FLOW_ITEMS]
-    if list(table.columns) != items or set(meta["thresholds"]) != set(items) or len(table) != meta["reference_blocks"] \
-            or {c for c, t in meta["thresholds"].items() if t is not None} != set(S.JUDGED_ITEMS):
+    items, thresholds = [*S.EVENT_ITEMS, *S.FLOW_ITEMS], meta["thresholds"]
+    same_items = list(table.columns) == items and set(thresholds) == set(items)
+    same_blocks = len(table) == meta["reference_blocks"]
+    same_judged = {c for c, t in thresholds.items() if t is not None} == set(S.JUDGED_ITEMS)
+    if not (same_items and same_blocks and same_judged):
         raise ValueError(f"{folder}: 저장된 기준의 항목이나 블록 수가 맞지 않습니다. 기준을 다시 만들어야 합니다")
-    return Baseline(table, set(meta["known"]), meta["thresholds"], meta["model_version"], meta["val_blocks"],
+    return Baseline(table, set(meta["known"]), thresholds, meta["model_version"], meta["val_blocks"],
                     meta["threshold_method"], meta.get("reference_range"), meta.get("val_range"))
 
 
 def _client():
-    uri = S.mlflow_uri()
-    if not uri:
-        raise LookupError("드리프트 기준을 찾을 곳이 없습니다. DRIFT_BASELINE_DIR 또는 MLFLOW_TRACKING_URI 를 설정하세요")
-    from mlflow.tracking import MlflowClient
-    return MlflowClient(tracking_uri=uri)
+    return mlflow_client("드리프트 기준을 찾을 곳이 없습니다. DRIFT_BASELINE_DIR 또는 MLFLOW_TRACKING_URI 를 설정하세요")
 
 
 def save_to_mlflow(base: Baseline, client=None) -> None:
