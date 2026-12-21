@@ -111,7 +111,7 @@ def run_day(post: Callable[[str, dict], tuple[dict | None, float | None]], df: p
     if mode == "single":
         for rec in records:
             res, ms = post("/predict", _payload(rec, day))
-            if res is None:
+            if res is None or res.get("status") == "held":  # 실패·보류는 판정이 없다
                 preds.append(None)
                 continue
             preds.append(int(res["is_anomaly"]))
@@ -125,7 +125,7 @@ def run_day(post: Callable[[str, dict], tuple[dict | None, float | None]], df: p
         if res is None:
             preds.extend([None] * len(chunk))
             continue
-        preds.extend(int(r["is_anomaly"]) for r in res["results"])
+        preds.extend(None if r.get("status") == "held" else int(r["is_anomaly"]) for r in res["results"])
         versions.update(str(r["model_version"]) for r in res["results"])
         latencies.append(ms)
     return preds, latencies, versions
@@ -203,7 +203,8 @@ def main(argv: list[str] | None = None) -> list[DayResult]:
     log.info("모델 %s v%s (기준값 %s) 로 측정합니다", info["name"], info["version"], info["threshold"])
 
     def post(path: str, payload: dict):
-        return post_with_retry(session, base + path, payload, args.timeout)
+        res, ms, _ = post_with_retry(session, base + path, payload, args.timeout)
+        return res, ms
 
     if args.mode == "single" and not args.save:
         log.warning("single 방식은 /predict 가 predictions 표에 항상 기록합니다 (정답은 --save 일 때만)")

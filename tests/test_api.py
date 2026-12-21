@@ -47,6 +47,7 @@ def test_predict_saves_row(client):
     assert r.status_code == 200
     body = r.json()
     assert body["is_anomaly"] is True and body["model_version"] == "7" and body["threshold"] == 0.5
+    assert body["status"] == "ok"
     rows = sqlite3.connect(client.db_path).execute("SELECT block_id, day, is_anomaly, model_version FROM predictions").fetchall()
     assert rows == [("blk_1", 5, 1, "7")]
 
@@ -56,15 +57,62 @@ def test_missing_events_are_zero(client):
     assert r.status_code == 200 and r.json()["is_anomaly"] is False
 
 
+def _rows(client, sql):
+    return sqlite3.connect(client.db_path).execute(sql).fetchall()
+
+
 @pytest.mark.parametrize("payload", [
-    {"block_id": "b", "counts": {"E30": 1}},          # 없는 이벤트
     {"block_id": "b", "counts": {"E1": -1}},          # 음수
+    {"block_id": "b", "counts": {"E1": "x"}},         # 정수 아님
+    {"block_id": "b", "counts": {"foo": 1}},          # 템플릿 형식이 아닌 키
+    {"block_id": "b", "counts": {"E0": 1}},           # E0 은 없는 형식
     {"block_id": "b", "counts": {}, "label": 1},      # 정답을 섞어 보냄
     {"block_id": "", "counts": {}},                   # 빈 ID
     {"counts": {}},                                   # ID 없음
 ])
-def test_bad_input_422(client, payload):
+def test_bad_input_422_and_quarantined(client, payload):
+    """깨진 입력: 422 거절 + quarantine(invalid_input) 기록, predictions 에는 안 들어감."""
     assert client.post("/predict", json=payload).status_code == 422
+    assert _rows(client, "SELECT reason FROM quarantine") == [("invalid_input",)]
+    assert _rows(client, "SELECT COUNT(*) FROM predictions") == [(0,)]
+
+
+def test_unknown_template_held_202(client):
+    """미지 템플릿: 202 보류 + quarantine(unknown_template), predictions·경보율에 섞이지 않음."""
+    r = client.post("/predict", json={"block_id": "blk_u", "counts": {"E20": 4, "E31": 1, "E30": 2}, "day": 5})
+    assert r.status_code == 202
+    body = r.json()
+    assert body["status"] == "held" and body["reason"] == "unknown_template"
+    assert body["unknown_templates"] == ["E30", "E31"] and body["is_anomaly"] is None
+    assert 0 <= body["anomaly_prob_known"] <= 1 and body["model_version"] == "7"
+    rows = _rows(client, "SELECT block_id, day, reason, detail, model_version FROM quarantine")
+    assert rows == [("blk_u", 5, "unknown_template", '{"unknown_templates": {"E30": 2, "E31": 1}}', "7")]
+    assert _rows(client, "SELECT COUNT(*) FROM predictions") == [(0,)]
+
+
+def test_unknown_template_zero_is_ignored(client):
+    """미지 템플릿 값이 0 이면 없는 것으로 보고 그대로 판정한다."""
+    r = client.post("/predict", json={"block_id": "b", "counts": {"E20": 4, "E30": 0}})
+    assert r.status_code == 200 and r.json()["status"] == "ok" and r.json()["is_anomaly"] is True
+
+
+def test_batch_mixed_held_and_judged(client):
+    items = [{"block_id": "ok1", "counts": {"E20": 4}}, {"block_id": "u1", "counts": {"E40": 3}},
+             {"block_id": "ok2", "counts": {}}]
+    r = client.post("/predict/batch", json={"items": items})
+    body = r.json()
+    assert r.status_code == 200 and body["count"] == 3 and body["held"] == 1 and body["anomalies"] == 1
+    assert [x["status"] for x in body["results"]] == ["ok", "held", "ok"]
+    assert _rows(client, "SELECT COUNT(*) FROM quarantine") == [(0,)]  # save=false 면 기록 안 함
+    client.post("/predict/batch", json={"items": items, "save": True})
+    assert _rows(client, "SELECT COUNT(*) FROM predictions") == [(2,)]
+    assert _rows(client, "SELECT block_id, reason FROM quarantine") == [("u1", "unknown_template")]
+
+
+def test_batch_invalid_is_422_and_quarantined(client):
+    r = client.post("/predict/batch", json={"items": [{"block_id": "b", "counts": {"E1": -1}}]})
+    assert r.status_code == 422
+    assert _rows(client, "SELECT block_id, reason FROM quarantine") == [(None, "invalid_input")]
 
 
 def test_batch_not_saved_by_default(client):
