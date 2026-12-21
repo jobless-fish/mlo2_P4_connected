@@ -16,6 +16,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import sys  # noqa: E402
+
+if "training.config" in sys.modules:
+    # 다른 시험 모듈이 training 을 먼저 불러왔으면 아래 경로 바꾸기가 먹지 않아 실제 data/·mlflow.db 를 덮어쓴다
+    raise unittest.SkipTest("training.config 가 이미 로드됨: 이 모듈만 따로 실행하세요 "
+                            "(python -m unittest tests.test_part1_contract)")
+
 _TMP = Path(tempfile.mkdtemp(prefix="part1_test_"))
 os.environ["DATA_DIR"] = str(_TMP / "data")
 os.environ["MLFLOW_TRACKING_URI"] = f"sqlite:///{(_TMP / 'mlflow.db').as_posix()}"
@@ -38,7 +45,7 @@ def _make_train(n: int = 6000, seed: int = 0) -> Path:
     df.insert(0, C.SEQ_COLUMN, np.arange(n))
     df.insert(0, C.ID_COLUMN, [f"blk_{i}" for i in range(n)])
     df[C.LABEL_COLUMN] = y
-    C.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    C.TRAIN_FILE.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(C.TRAIN_FILE, index=False)
     return C.TRAIN_FILE
 
@@ -137,6 +144,92 @@ class Part1ContractTest(unittest.TestCase):
         self.assertEqual(mv.tags[C.TAG_TRAIN_UNTIL_DAY], "2")
         self.assertIn("day_01~02", mv.tags[C.TAG_VERSION_REASON])
         self.assertIn(registry.gate(ver), ("promote", "reject"))   # 같은 범위의 검증 구간으로 채점
+
+    def _retrain_folder(self, name: str = "retrain/batch_01") -> Path:
+        """④ monitoring.retrain_data.save 와 같은 형식의 폴더 (seq 없음, Features·label_source 있음)."""
+        import json
+        base = pd.read_csv(C.TRAIN_FILE).drop(columns=[C.SEQ_COLUMN])
+        base.insert(1, "batch", 1)
+        base.insert(3, "label_source", "champion")
+        base["Features"] = "[E5,E22]"
+        folder = C.DATA_DIR / name
+        folder.mkdir(parents=True, exist_ok=True)
+        base.iloc[:4000].to_csv(folder / C.RETRAIN_LEARN_NAME, index=False)
+        base.iloc[4000:].to_csv(folder / C.RETRAIN_VAL_NAME, index=False)
+        (folder / C.RETRAIN_SUMMARY_NAME).write_text(
+            json.dumps({"learn_range": "test1 앞 4,000블록", "val_range": "test1 뒤 2,000블록"}, ensure_ascii=False),
+            encoding="utf-8")
+        return folder
+
+    def test_4_retrain_dir(self):
+        """재학습 폴더를 주면 learn.csv 로 학습하고 val.csv 로 심사한다. 안 주면 최초 학습과 같다."""
+        from unittest import mock
+        client = registry.get_client()
+        folder = self._retrain_folder()
+
+        first = run("logreg")                                  # 최초 학습 경로: 재학습 폴더가 있어도 쓰지 않는다
+        mv = client.get_model_version(C.MODEL_NAME, first)
+        self.assertEqual(mv.tags[C.TAG_RETRAIN_DIR], "none")
+        params = client.get_run(mv.run_id).data.params
+        self.assertEqual((params["train_data"], params["train_rows"], params["valid_rows"]), ("train.csv", "4800", "1200"))
+        registry.promote(first)
+
+        ver = run("logreg", retrain_dir=folder)
+        mv = client.get_model_version(C.MODEL_NAME, ver)
+        self.assertEqual(mv.tags[C.TAG_RETRAIN_DIR], "retrain/batch_01")   # PC·컨테이너 경로가 달라도 같은 이름
+        self.assertEqual(mv.tags[C.TAG_TRAIN_RANGE], "test1 앞 4,000블록")
+        params = client.get_run(mv.run_id).data.params
+        self.assertEqual((params["train_rows"], params["valid_rows"]), ("4000", "2000"))
+        self.assertEqual(registry.status()["champion"], first)             # 학습만으로는 champion 이 안 바뀐다
+
+        # 두 모델 모두 val.csv 의 2,000블록으로 채점한다
+        seen, real = [], registry.score_version
+        with mock.patch.object(registry, "score_version",
+                               side_effect=lambda v, X, y: seen.append((v, len(X))) or real(v, X, y)):
+            registry.gate(ver)
+        self.assertEqual(seen, [(ver, 2000), (first, 2000)])
+
+        # 재학습 모델이 champion 이고 폴더가 바뀌어도 시연용 나쁜 모델은 만들 수 있다. 심사는 멈춘다
+        registry.promote(ver)
+        val = pd.read_csv(folder / C.RETRAIN_VAL_NAME)
+        val.iloc[:-1].to_csv(folder / C.RETRAIN_VAL_NAME, index=False)
+        with self.assertRaisesRegex(ValueError, "바뀌었습니다"):
+            registry.gate(ver)
+        registry.make_bad_model()
+        self.assertEqual(registry.rollback(), ver)
+
+    def test_6_alert_budget_counts_false_alerts_only(self):
+        """이상이 많은 구간에서 다 맞힌 모델은 통과하고, 정상 블록에 경보를 많이 낸 모델은 떨어진다."""
+        from unittest import mock
+        from training.train import evaluate
+        y = np.array([1] * 100 + [0] * 900)
+        perfect = evaluate(y, y.astype(float))
+        self.assertEqual((perfect["alerts_per_1k"], perfect["false_alerts_per_1k_normal"]), (100.0, 0.0))
+        noisy_p = y.astype(float)
+        noisy_p[100:145] = 1.0                                              # 정상 900개 중 45개 오경보 = 50/1k
+        noisy = evaluate(y, noisy_p)
+        self.assertAlmostEqual(noisy["false_alerts_per_1k_normal"], 50.0)
+        no_normal = evaluate(np.ones(10, dtype=int), np.ones(10))
+        ver = run("logreg")
+        for scores, want in ((perfect, "promote"), (noisy, "reject"), (no_normal, "reject")):
+            with mock.patch.object(registry, "score_version", return_value=scores):
+                self.assertEqual(registry.gate(ver), want)
+
+    def test_5_retrain_dir_errors(self):
+        from training.dataset import load_retrain
+        with self.assertRaises(FileNotFoundError):
+            run("logreg", retrain_dir="retrain/batch_99")
+        folder = self._retrain_folder("retrain/batch_02")
+        with self.assertRaises(ValueError):
+            run("logreg", until_day=1, retrain_dir=folder)
+        learn, val = (pd.read_csv(folder / n) for n in (C.RETRAIN_LEARN_NAME, C.RETRAIN_VAL_NAME))
+        empty = val.astype({C.LABEL_COLUMN: "float"})
+        empty.loc[0, C.LABEL_COLUMN] = np.nan
+        for bad, why in ((empty, "0·1 이 아닌"), (learn.head(10), "겹치는"), (val.head(0), "블록이 없습니다"),
+                         (val.drop(columns=["E7"]), "열이 없습니다")):
+            bad.to_csv(folder / C.RETRAIN_VAL_NAME, index=False)
+            with self.assertRaisesRegex(ValueError, why):
+                load_retrain(folder)
 
 
 if __name__ == "__main__":

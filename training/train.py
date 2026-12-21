@@ -2,6 +2,7 @@
 
 계약 (명세서 6-1, ③ train_dag 가 부름):
     training.train.run(model_type="random_forest") -> str   # 새 버전 번호
+    training.train.run(model_type, retrain_dir=폴더) -> str     # 드리프트 재학습 (④ 의 learn.csv·val.csv)
 
 실행 예 (저장소 루트):
     python -m training.train --model logreg
@@ -46,7 +47,9 @@ from sklearn.pipeline import Pipeline  # noqa: E402
 from sklearn.preprocessing import FunctionTransformer, StandardScaler  # noqa: E402
 
 from training import config as C  # noqa: E402
-from training.dataset import data_version, describe, load_training_data, parse_until_day, training_files  # noqa: E402,F401
+from training.dataset import (  # noqa: E402,F401
+    data_version, describe, load_retrain, load_training_data, parse_until_day, training_files,
+)
 from training.features import FEATURES, time_split, to_xy  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -95,7 +98,11 @@ def build_model(model_type: str, params: dict | None = None):
 
 
 def evaluate(y_true, proba, threshold: float = C.DEFAULT_THRESHOLD) -> dict:
-    """불균형 데이터용 지표. alerts_per_1k = 1,000건당 이상 판정 수(경보 예산)."""
+    """불균형 데이터용 지표.
+
+    alerts_per_1k = 1,000건당 이상 판정 수 (맞힌 경보도 포함, 기록용).
+    false_alerts_per_1k_normal = 정상 블록 1,000개당 오경보 (게이트의 경보 예산). 정상 블록이 없으면 NaN.
+    """
     y_true = np.asarray(y_true)
     pred = (np.asarray(proba) >= threshold).astype(int)
     prec, rec, f1, _ = precision_recall_fscore_support(y_true, pred, average="binary", zero_division=0)
@@ -105,6 +112,7 @@ def evaluate(y_true, proba, threshold: float = C.DEFAULT_THRESHOLD) -> dict:
         "f1": float(f1),
         "pr_auc": float(average_precision_score(y_true, proba)) if y_true.any() else 0.0,
         "alerts_per_1k": float(pred.mean() * 1000),
+        "false_alerts_per_1k_normal": float(pred[y_true == 0].mean() * 1000) if (y_true == 0).any() else float("nan"),
         "mcc": float(matthews_corrcoef(y_true, pred)) if len(set(y_true)) > 1 else 0.0,
     }
 
@@ -202,28 +210,41 @@ def _version_reason(model_type, shuffle_labels, data_ver, base, base_tags, reaso
 def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict | None = None,
                        threshold: float = C.DEFAULT_THRESHOLD, shuffle_labels: bool = False,
                        train_path=C.TRAIN_FILE, run_name: str | None = None,
-                       reason: str | None = None, until_day=None) -> dict:
+                       reason: str | None = None, until_day=None, retrain_dir=None) -> dict:
     """학습·기록·등록 후 challenger 지정. 자세한 결과를 돌려준다.
 
     반환: {"run_id", "version"(str), "model_type", "threshold", "metrics", "version_reason"}
     shuffle_labels=True 는 게이트 시험용 '나쁜 모델'(정답을 섞어 학습)이다.
     reason 은 사람이 남기는 메모 (예: "Day 4 드리프트 후 재학습"). 자동 사유 앞에 붙는다.
     until_day 를 주면 train.csv + day_01~until_day 로 학습한다 (16장 #16). 분할 규칙(시간순 8:2)은 같다.
+    retrain_dir 를 주면 ④ 가 만든 폴더의 learn.csv 로 학습하고 val.csv 로 평가한다. until_day 와 함께 쓸 수 없다.
+    둘 다 없으면 최초 학습과 같다 (train.csv 를 시간순 8:2).
     """
     mlflow.set_tracking_uri(C.MLFLOW_TRACKING_URI)
     mlflow.set_experiment(C.EXPERIMENT_NAME)
     client = MlflowClient()
 
     day = parse_until_day(until_day)
-    df = load_training_data(day, train_path)
-    tr, va = time_split(df)
+    retrain = None
+    if retrain_dir:
+        if day is not None:
+            raise ValueError("until_day 와 retrain_dir 는 함께 쓸 수 없습니다")
+        retrain = load_retrain(retrain_dir)
+        tr, va = retrain.learn, retrain.val
+        data_ver, data_desc = retrain.data_version, f"{retrain.name}: {retrain.learn_range}"
+        split_params = {"split": "retrain learn.csv/val.csv",
+                        "train_range": retrain.learn_range, "valid_range": retrain.val_range}
+    else:
+        tr, va = time_split(load_training_data(day, train_path))
+        data_ver, data_desc = data_version(*training_files(day, train_path)), describe(day)
+        split_params = {"split": f"time_ordered train{1 - C.VALID_RATIO:.0%}/valid{C.VALID_RATIO:.0%}",
+                        "train_seq_range": f"{tr[C.SEQ_COLUMN].iloc[0]}-{tr[C.SEQ_COLUMN].iloc[-1]}",
+                        "valid_seq_range": f"{va[C.SEQ_COLUMN].iloc[0]}-{va[C.SEQ_COLUMN].iloc[-1]}"}
     X_tr, y_tr = to_xy(tr)
     X_va, y_va = to_xy(va)
     if shuffle_labels:
         y_tr = pd.Series(np.random.default_rng(C.RANDOM_STATE).permutation(y_tr.values), index=y_tr.index)
 
-    data_ver = data_version(*training_files(day, train_path))
-    data_desc = describe(day)
     try:
         base_mv = client.get_model_version_by_alias(C.MODEL_NAME, C.ALIAS_CHAMPION)
         base, base_tags = str(base_mv.version), dict(base_mv.tags or {})
@@ -244,10 +265,7 @@ def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict |
             "model_type": model_type, **{f"clf__{k}": v for k, v in used_params.items()},
             "threshold": threshold, "shuffle_labels": shuffle_labels,
             "train_data": data_desc, "train_until_day": day or "none",
-            "split": f"time_ordered train{1 - C.VALID_RATIO:.0%}/valid{C.VALID_RATIO:.0%}",
-            "train_rows": len(tr), "valid_rows": len(va),
-            "train_seq_range": f"{tr[C.SEQ_COLUMN].iloc[0]}-{tr[C.SEQ_COLUMN].iloc[-1]}",
-            "valid_seq_range": f"{va[C.SEQ_COLUMN].iloc[0]}-{va[C.SEQ_COLUMN].iloc[-1]}",
+            **split_params, "train_rows": len(tr), "valid_rows": len(va),
             "n_features": len(FEATURES), "random_state": C.RANDOM_STATE,
             "sklearn_version": sklearn.__version__, "python_version": platform.python_version(),
         })
@@ -255,7 +273,8 @@ def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict |
         mlflow.set_tags({"model_type": model_type, "purpose": "gate_test" if shuffle_labels else "train",
                          C.TAG_VERSION_REASON: why, C.TAG_TRIGGER: _trigger(),
                          C.TAG_DATA_VERSION: data_ver, C.TAG_BASE_CHAMPION: base or "none",
-                         C.TAG_TRAIN_UNTIL_DAY: day or "none"})
+                         C.TAG_TRAIN_UNTIL_DAY: day or "none",
+                         C.TAG_RETRAIN_DIR: retrain.name if retrain else "none"})
         mlflow.log_dict({"features": FEATURES}, "features.json")
         _log_artifacts(model, y_va, proba, threshold, va)
 
@@ -268,7 +287,7 @@ def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict |
         version = str(info.registered_model_version)
 
     _tag_new_version(client, version, why, threshold=threshold, model_type=model_type,
-                     data_ver=data_ver, base=base, metrics=metrics, day=day, data_desc=data_desc)
+                     data_ver=data_ver, base=base, metrics=metrics, day=day, data_desc=data_desc, retrain=retrain)
     client.set_registered_model_alias(C.MODEL_NAME, C.ALIAS_CHALLENGER, version)
 
     log.info("등록 완료: v%s %s", version, json.dumps(metrics))
@@ -277,26 +296,31 @@ def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict |
 
 
 def _tag_new_version(client, version, why, *, threshold, model_type, data_ver, base, metrics,
-                     day=None, data_desc="train.csv") -> None:
+                     day=None, data_desc="train.csv", retrain=None) -> None:
     """버전 태그 + MLflow 화면에 보이는 버전 설명(description)."""
     tags = {C.TAG_THRESHOLD: threshold, C.TAG_MODEL_TYPE: model_type, C.TAG_VERSION_REASON: why,
             C.TAG_TRIGGER: _trigger(), C.TAG_DATA_VERSION: data_ver, C.TAG_BASE_CHAMPION: base or "none",
-            C.TAG_TRAIN_UNTIL_DAY: day or "none"}
+            C.TAG_TRAIN_UNTIL_DAY: day or "none", C.TAG_RETRAIN_DIR: retrain.name if retrain else "none"}
+    if retrain:
+        tags[C.TAG_TRAIN_RANGE] = retrain.learn_range
     for key, value in tags.items():
         client.set_model_version_tag(C.MODEL_NAME, version, key, str(value))
     summary = " · ".join(f"{k} {metrics[k]:.4f}" for k in ("f1", "precision", "recall", "pr_auc", "mcc"))
     client.update_model_version(C.MODEL_NAME, version, description=(
         f"왜 만들었나: {why}\n모델: {model_type} (threshold {threshold})\n"
-        f"데이터: {data_desc} ({data_ver})\n검증: {summary} · 1,000건당 경보 {metrics['alerts_per_1k']:.1f}"))
+        f"데이터: {data_desc} ({data_ver})\n검증: {summary} · 1,000건당 경보 {metrics['alerts_per_1k']:.1f} · "
+        f"정상 1,000개당 오경보 {metrics['false_alerts_per_1k_normal']:.1f}"))
 
 
-def run(model_type: str = C.DEFAULT_MODEL_TYPE, until_day=None) -> str:
+def run(model_type: str = C.DEFAULT_MODEL_TYPE, until_day=None, retrain_dir=None) -> str:
     """[계약 v2] 학습·기록·등록 후 challenger 지정. 새 버전 번호(str)를 돌려준다. 실패 시 예외.
 
     until_day: None(기본) → train.csv 만 (v1 과 같음) / 5 또는 "05" → train.csv + day_01~05.
     1~10 밖이거나 숫자가 아니면 ValueError, 파일이 없으면 FileNotFoundError.
+    retrain_dir: 드리프트 재학습에서만 준다. ④ retrain_data.save() 가 돌려준 폴더 (또는 DATA_DIR 기준 "retrain/batch_03").
+    learn.csv 로 학습하고, gate(버전)가 같은 폴더의 val.csv 로 champion 과 비교한다.
     """
-    return train_and_register(model_type, until_day=until_day)["version"]
+    return train_and_register(model_type, until_day=until_day, retrain_dir=retrain_dir)["version"]
 
 
 def main(argv=None):
@@ -307,10 +331,11 @@ def main(argv=None):
     p.add_argument("--promote", action="store_true", help="학습 후 검증 게이트 → 승격/거부")
     p.add_argument("--reason", help="버전을 만드는 이유 메모 (자동 사유 앞에 붙음)")
     p.add_argument("--until-day", help="train.csv + day_01~이 일차까지로 학습 (예: 5)")
+    p.add_argument("--retrain-dir", help="드리프트 재학습 폴더: learn.csv 로 학습, val.csv 로 심사 (예: retrain/batch_03)")
     args = p.parse_args(argv)
 
     res = train_and_register(args.model, threshold=args.threshold, shuffle_labels=args.shuffle_labels,
-                             reason=args.reason, until_day=args.until_day)
+                             reason=args.reason, until_day=args.until_day, retrain_dir=args.retrain_dir)
     if args.promote:
         from training.registry import evaluate_and_promote
         res["gate"] = evaluate_and_promote(res["version"])

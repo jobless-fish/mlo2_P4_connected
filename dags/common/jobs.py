@@ -37,8 +37,8 @@ from common import api, checks  # noqa: E402
 from common import settings as cfg  # noqa: E402
 from common.notify import notify  # noqa: E402
 from common.opsdb import (ALERT_TIMING, Bucket, alert_timings, buckets, day_activity, drift_checked_at,  # noqa: E402
-                          drift_row, iso, latest_version, log_alert_timing, opened, parse_ts, prune_before,
-                          rows_after, utcnow, window_rows)
+                          drift_judged, drift_row, iso, latest_version, log_alert_timing, opened, parse_ts,
+                          prune_before, rows_after, utcnow, window_rows)
 
 log = logging.getLogger("hdfs.jobs")
 
@@ -275,19 +275,21 @@ def pick_day(conf: dict | None = None, now: datetime | None = None) -> dict | No
 
 
 def run_drift(target: dict) -> dict:
-    """④ run_drift(day, current_path) 를 부르고 drift 표에서 비율을 읽어 온다."""
+    """④ run_drift(day, current_path) 를 부르고 drift 표의 비율과 drift_items 의 항목별 결과(있으면)를 읽어 온다."""
     day = target["day"]
     detected = bool(project("monitoring.drift").run_drift(int(day) if day.isdigit() else day, target["path"]))
     with opened(cfg.S.ops_db) as con:
         row = drift_row(con, day) or {}
+        judged = drift_judged(con, day, row.get("ts"))
     if not row:
         log.warning("run_drift 뒤 drift 표에 %s 기록이 없습니다 (④ 확인 필요)", day)
     return {**target, "detected": detected, "drift_share": row.get("drift_share"),
-            "report_path": row.get("report_path")}
+            "report_path": row.get("report_path"), "judged": [[name, over] for name, over in judged]}
 
 
 def notify_drift(result: dict, tag: str | None = None) -> dict:
-    return notify("drift", checks.drift_message(result["day"], result.get("drift_share"), cfg.S.drift_threshold),
+    judged = [(str(name), bool(over)) for name, over in result.get("judged") or []]   # XCom 을 지나면 목록의 목록
+    return notify("drift", checks.drift_message(result["day"], result.get("drift_share"), judged),
                   tag=tag or f"검사 {result['day']}")
 
 

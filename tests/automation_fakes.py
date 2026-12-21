@@ -81,17 +81,17 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 def _stamp(con):
-    # ④ 처럼 UTC 'YYYY-MM-DD HH:MM:SS'. 시험 데이터는 미래 시각(12-17)이라, 실제처럼 "판정이 다 들어온 뒤에 잰" 시각으로 맞춘다
-    now = datetime.now(timezone.utc)
+    # ④ 처럼 UTC 'YYYY-MM-DD HH:MM:SS'. 시험은 고정 시각(T0)으로 판정을 넣으므로 실제 시계를 쓰면
+    # 그 날짜가 지난 뒤에 "잰 시각이 다음 바퀴 판정보다 늦다"가 되어 시험이 깨진다 → 마지막 판정 1초 뒤로 쓴다
     row = con.execute("SELECT ts FROM predictions ORDER BY rowid DESC LIMIT 1").fetchone()
     try:
         last = datetime.fromisoformat(str(row[0]).replace("Z", "+00:00")) if row else None
     except ValueError:
         last = None
-    if last is not None:
-        last = last if last.tzinfo else last.replace(tzinfo=timezone.utc)
-        now = max(now, last + timedelta(seconds=1))
-    return now.strftime("%Y-%m-%d %H:%M:%S")
+    if last is None:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    last = last if last.tzinfo else last.replace(tzinfo=timezone.utc)
+    return (last + timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S")
 
 def run_drift(day, current_path):
     d = json.loads(Path(os.environ["FAKE_STATE"]).read_text())
@@ -99,8 +99,15 @@ def run_drift(day, current_path):
     share = d.get("drift_share", {}).get(str(day), 0.1)
     detected = share >= 0.25
     con = sqlite3.connect(os.environ["OPS_DB"])
+    ts = _stamp(con)
     con.execute("INSERT INTO drift (ts, day, drift_share, detected, report_path) VALUES (?,?,?,?,?)",
-                (_stamp(con), str(day), share, int(detected), f"reports/drift_{day}.html"))
+                (ts, str(day), share, int(detected), f"reports/drift_{day}.html"))
+    items = d.get("drift_items", {}).get(str(day))   # [[이름, 1/0/None], ...] ④ drift_items 표 흉내
+    if items is not None:
+        con.execute("CREATE TABLE IF NOT EXISTS drift_items (ts TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL, "
+                    "name TEXT NOT NULL, ref_value REAL, cur_value REAL, distance REAL NOT NULL, threshold REAL, exceeded INTEGER)")
+        con.executemany("INSERT INTO drift_items (ts, day, kind, name, distance, threshold, exceeded) VALUES (?,?,?,?,?,?,?)",
+                        [(ts, str(day), "flow", n, 0.1, None if e is None else 0.05, e) for n, e in items])
     con.commit(); con.close()
     d.setdefault("log", []).append(["drift", str(day)])
     Path(os.environ["FAKE_STATE"]).write_text(json.dumps(d))

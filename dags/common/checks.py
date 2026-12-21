@@ -202,7 +202,15 @@ def next_drift_day(activity: list[tuple[str, datetime | None]], checked, data_di
     return None
 
 
-def drift_message(day: str, share, threshold: float) -> str:
-    """[드리프트] day_drift · 드리프트 열 비율 0.28 ≥ 0.25 → 재학습 시작"""
-    share_text = f"{float(share):.3f}" if isinstance(share, (int, float)) else "?"
-    return f"[드리프트] {day_label(day)}{SEP}드리프트 열 비율 {share_text} ≥ {threshold:g} → 재학습 시작"
+def drift_message(day: str, share, judged: list[tuple[str, bool]] | None = None) -> str:
+    """감지 여부는 ④ 가 정한다 (주요 묶음 4개 중 2개 이상). ③ 은 그 결과를 옮겨 적는다.
+
+    ④ 가 항목별 결과를 남겼으면: [드리프트] 5일차 · 주요 항목 2/4 넘음 (쓰기 멈춤, 삭제 오류) → 재학습 시작
+    없으면 drift_share 만:          [드리프트] day_drift · 넘은 항목 비율 0.50 → 재학습 시작
+    """
+    if judged:
+        over = [name for name, exceeded in judged if exceeded]
+        names = f" ({', '.join(over)})" if over else ""
+        return f"[드리프트] {day_label(day)}{SEP}주요 항목 {len(over)}/{len(judged)} 넘음{names} → 재학습 시작"
+    share_text = f"{float(share):.2f}" if isinstance(share, (int, float)) else "?"
+    return f"[드리프트] {day_label(day)}{SEP}넘은 항목 비율 {share_text} → 재학습 시작"

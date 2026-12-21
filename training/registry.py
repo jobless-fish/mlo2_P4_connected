@@ -30,7 +30,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 from training import config as C
-from training.dataset import load_training_data
+from training.dataset import load_retrain, load_training_data
 from training.features import time_split, to_xy
 
 log = logging.getLogger(__name__)
@@ -97,16 +97,39 @@ def _drop_alias_if(client, alias: str, version: str) -> None:
 # ---------------------------------------------------------------------------
 # 검증 게이트
 # ---------------------------------------------------------------------------
+def _valid_blocks(mv_tags: dict, train_path):
+    """challenger 를 심사할 블록. 재학습 모델은 그 폴더의 val.csv, 아니면 학습 데이터의 시간순 뒤 20%.
+
+    학습한 뒤 폴더가 다시 만들어졌으면 심사 블록이 학습에 섞였을 수 있어 ValueError 로 멈춘다.
+    """
+    folder = mv_tags.get(C.TAG_RETRAIN_DIR)
+    if folder and folder != "none":
+        data = load_retrain(folder)
+        if data.data_version != mv_tags.get(C.TAG_DATA_VERSION):
+            raise ValueError(f"재학습 데이터가 학습 뒤에 바뀌었습니다: {folder} "
+                             f"(학습 때 {mv_tags.get(C.TAG_DATA_VERSION)}, 지금 {data.data_version}). 다시 학습하세요")
+        return data.val
+    _, va = time_split(load_training_data(mv_tags.get(C.TAG_TRAIN_UNTIL_DAY), train_path))
+    return va
+
+
 def gate_detail(version: str, train_path=C.TRAIN_FILE) -> dict:
     """같은 검증 구간에서 challenger 와 champion 을 다시 채점해 비교한다 (별칭은 안 바꿈).
     검증 구간 = challenger 학습 데이터(태그 train_until_day 범위)의 시간순 뒤 20%.
+    드리프트 재학습 모델(태그 retrain_dir)은 그 폴더의 val.csv 로 비교한다 (_valid_blocks).
 
+    태그 pipeline=stream 인 버전은 training.stream_train.gate_stream_detail 로 보낸다 (로그 단위 게이트).
     통과 조건 (둘 다): 1) F1 >= champion F1 - 허용오차 (champion 없으면 생략)
-                       2) alerts_per_1k <= GATE_MAX_ALERTS_PER_1K
+                       2) 정상 블록 1,000개당 오경보 <= GATE_MAX_FALSE_ALERTS_PER_1K_NORMAL
+                          (맞힌 경보는 세지 않는다. 이상이 많은 구간에서 정확한 모델이 떨어지지 않게)
     판정 근거는 버전 태그 gate_reason 에 기록한다.
     """
     version = str(version)
     mv_tags = get_client().get_model_version(C.MODEL_NAME, version).tags or {}
+    if mv_tags.get(C.TAG_PIPELINE) == "stream":
+        # 로그 단위 모델 (training.stream_train): 검증 24,000블록 로그 단위 재생으로 비교
+        from training.stream_train import gate_stream_detail
+        return gate_stream_detail(version)
     model_type = mv_tags.get(C.TAG_MODEL_TYPE)
     if model_type and model_type not in C.SERVING_MODEL_TYPES:
         # ② API·Airflow 이미지가 못 불러오는 모델 → 채점 없이 거부 (비교 실험 전용)
@@ -114,10 +137,8 @@ def gate_detail(version: str, train_path=C.TRAIN_FILE) -> dict:
         _tag(get_client(), version, **{C.TAG_GATE_REASON: reason})
         return {"version": version, "decision": C.GATE_REJECT, "passed": False, "reason": reason,
                 "challenger": None, "champion": None, "champion_version": _ver(get_version_by_alias(C.ALIAS_CHAMPION))}
-    # challenger 를 학습한 것과 같은 데이터 범위의 검증 구간(뒤 20%)에서 둘 다 채점한다
-    until_day = mv_tags.get(C.TAG_TRAIN_UNTIL_DAY)
-    _, va = time_split(load_training_data(until_day, train_path))
-    X_va, y_va = to_xy(va)
+    # challenger 가 학습하지 않은 같은 블록에서 둘 다 채점한다
+    X_va, y_va = to_xy(_valid_blocks(mv_tags, train_path))
 
     new = score_version(version, X_va, y_va)
     champ_mv = get_version_by_alias(C.ALIAS_CHAMPION)
@@ -127,8 +148,9 @@ def gate_detail(version: str, train_path=C.TRAIN_FILE) -> dict:
     reasons = []
     if champ and new["f1"] < champ["f1"] - C.GATE_F1_TOLERANCE:
         reasons.append(f"F1 {new['f1']:.4f} < champion v{champ_ver} {champ['f1']:.4f}")
-    if new["alerts_per_1k"] > C.GATE_MAX_ALERTS_PER_1K:
-        reasons.append(f"alerts_per_1k {new['alerts_per_1k']:.1f} > {C.GATE_MAX_ALERTS_PER_1K:.0f}")
+    if not new["false_alerts_per_1k_normal"] <= C.GATE_MAX_FALSE_ALERTS_PER_1K_NORMAL:   # NaN(정상 블록 없음)도 거부
+        reasons.append(f"정상 1,000개당 오경보 {new['false_alerts_per_1k_normal']:.1f} > "
+                       f"{C.GATE_MAX_FALSE_ALERTS_PER_1K_NORMAL:.0f}")
     passed = not reasons
     if passed:
         reason = "첫 모델" if champ is None else f"F1 {new['f1']:.4f} >= champion v{champ_ver} {champ['f1']:.4f}"
@@ -245,7 +267,8 @@ def make_bad_model_detail(mode: str = C.BAD_MODEL_MODE, threshold: float = C.BAD
     why = f"시연용 나쁜 모델 ({reason.removeprefix('시연용: ')}, champion v{champ_ver} 기반)"
     _tag(client, version, **{C.TAG_BAD_MODEL: "true", C.TAG_COPIED_FROM: champ_ver,
                              C.TAG_VERSION_REASON: why, C.TAG_TRIGGER: "demo",
-                             C.TAG_BASE_CHAMPION: champ_ver})
+                             C.TAG_BASE_CHAMPION: champ_ver,
+                             C.TAG_RETRAIN_DIR: "none"})   # 복사된 재학습 태그를 지워, 폴더가 바뀌어도 시연이 멈추지 않게
     if mode == "threshold":   # 복사본이라 설명이 비어 있음
         client.update_model_version(C.MODEL_NAME, version, description=f"왜 만들었나: {why}")
     would = gate_detail(version)
