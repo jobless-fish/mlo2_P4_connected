@@ -19,7 +19,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
@@ -27,9 +26,10 @@ from pathlib import Path
 import pandas as pd
 
 from monitoring import settings as S
+from monitoring.common import require_columns, write_json
 
-ANSWER_COLUMNS = ["Label", "Type"]      # 배치 파일에 넣지 않는 열 (정답과 이상 종류)
-TRUTH_COLUMNS = ["BlockId", "Label"]
+ANSWER_COLUMNS = [S.RAW_LABEL, S.RAW_TYPE]   # 배치 파일에 넣지 않는 열 (정답과 이상 종류)
+TRUTH_COLUMNS = [S.RAW_BLOCK, S.RAW_LABEL]
 SUMMARY_FILE = "batches.json"
 _NUMBERED = re.compile(r"batch_\d+(_truth)?\.csv")
 
@@ -74,25 +74,22 @@ def ranges(total: int, size: int | None = None) -> list[tuple[int, int]]:
 def labels(frame: pd.DataFrame, source: str = "") -> pd.Series:
     """BlockId·Label 열 → BlockId 별 정답(0 정상, 1 이상). 빈 값이나 모르는 값을 정상으로 바꾸지 않는다."""
     head = f"{source}: " if source else ""
-    known = frame["Label"].isin([S.LABEL_NORMAL, S.LABEL_ANOMALY])
+    ids, answer = frame[S.RAW_BLOCK], frame[S.RAW_LABEL]
+    known = answer.isin([S.LABEL_NORMAL, S.LABEL_ANOMALY])
     if not known.all():
         raise ValueError(f"{head}Label 이 {S.LABEL_NORMAL}·{S.LABEL_ANOMALY} 이 아닌 블록이 {int((~known).sum())}개 "
-                         f"있습니다 (예: {frame.loc[~known, 'BlockId'].iloc[0]})")
-    twice = frame["BlockId"].duplicated()
+                         f"있습니다 (예: {ids[~known].iloc[0]})")
+    twice = ids.duplicated()
     if twice.any():
         raise ValueError(f"{head}BlockId 가 겹치는 블록이 {int(twice.sum())}개 있습니다 "
-                         f"(예: {frame.loc[twice, 'BlockId'].iloc[0]})")
-    return pd.Series((frame["Label"] == S.LABEL_ANOMALY).astype(int).to_numpy(), index=frame["BlockId"].to_numpy(),
-                     name="label")
+                         f"(예: {ids[twice].iloc[0]})")
+    return pd.Series((answer == S.LABEL_ANOMALY).astype(int).to_numpy(), index=ids.to_numpy(), name=S.COL_LABEL)
 
 
 def read_truth(path: Path | str) -> pd.Series:
     """정답 파일(또는 Label 열이 있는 train 파일) → BlockId 별 정답(0/1)."""
     path = Path(path)
-    columns = pd.read_csv(path, nrows=0).columns
-    missing = [c for c in TRUTH_COLUMNS if c not in columns]
-    if missing:
-        raise ValueError(f"{path.name}: {', '.join(missing)} 열이 없습니다")
+    require_columns(pd.read_csv(path, nrows=0).columns, TRUTH_COLUMNS, path.name)
     return labels(pd.read_csv(path, usecols=TRUTH_COLUMNS, dtype=str, keep_default_na=False), path.name)
 
 
@@ -102,9 +99,8 @@ def split_test(test_path: Path | str | None = None, out_dir: Path | str | None =
     path, out = Path(test_path or S.traces_test_file()), Path(out_dir or S.batches_dir())
     size = S.BATCH_BLOCKS if size is None else size
     frame = pd.read_csv(path, dtype=str, keep_default_na=False)
-    missing = [c for c in ("BlockId", "Label", "Features") if c not in frame.columns]
-    if missing:
-        raise ValueError(f"{path.name}: {', '.join(missing)} 열이 없습니다. Event_traces 형태의 파일이 필요합니다")
+    require_columns(frame.columns, (S.RAW_BLOCK, S.RAW_LABEL, S.RAW_TRACE), path.name,
+                    "Event_traces 형태의 파일이 필요합니다")
     labels(frame, path.name)
     parts = [{"batch": n, "blocks": stop - start, "row_range": [start, stop - 1],
               "file": batch_file(n, out).name, "truth_file": truth_file(n, out).name}
@@ -122,7 +118,7 @@ def split_test(test_path: Path | str | None = None, out_dir: Path | str | None =
         part[TRUTH_COLUMNS].to_csv(out / p["truth_file"], index=False, encoding="utf-8")
     summary = {"source": path.name, "total_blocks": len(frame), "batch_blocks": size, "columns": kept,
                "batches": parts}
-    (out / SUMMARY_FILE).write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json(out / SUMMARY_FILE, summary)
     return summary
 
 

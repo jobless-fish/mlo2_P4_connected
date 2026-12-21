@@ -31,10 +31,11 @@ import pandas as pd
 from monitoring import batches, retrain_data
 from monitoring import settings as S
 from monitoring.blocks import read_traces
+from monitoring.common import mlflow_client
 
 LABELS_FILE = "labels.csv.gz"
-SPLIT, LEARN, VAL = "split", "learn", "val"
-COLUMNS = [retrain_data.ID, retrain_data.BATCH, SPLIT, retrain_data.LABEL, retrain_data.SOURCE]
+SPLIT, LEARN, VAL = S.COL_SPLIT, S.SPLIT_LEARN, S.SPLIT_VAL
+COLUMNS = [S.COL_ID, S.COL_BATCH, SPLIT, S.COL_LABEL, S.COL_SOURCE]
 NO_BATCH = "none"
 
 
@@ -47,14 +48,14 @@ def label_table(data: retrain_data.RetrainData) -> pd.DataFrame:
 def initial_table(train_path: Path | str | None = None, reference_blocks: int = S.REFERENCE_BLOCKS) -> pd.DataFrame:
     """최초 학습의 라벨표. train 의 앞 reference_blocks 개가 learn, 나머지가 val 이고 라벨은 원래 정답이다."""
     path = Path(train_path or S.traces_train_file())
-    ids = read_traces(path)["BlockId"]
+    ids = read_traces(path)[S.RAW_BLOCK]
     if len(ids) <= reference_blocks:
         raise ValueError(f"{path.name}: 블록이 {len(ids):,}개라 learn {reference_blocks:,}개와 val 로 나눌 수 없습니다")
     truth = batches.read_truth(path)
     split = [LEARN] * reference_blocks + [VAL] * (len(ids) - reference_blocks)
-    return pd.DataFrame({retrain_data.ID: ids.to_numpy(), retrain_data.BATCH: 0, SPLIT: split,
-                         retrain_data.LABEL: truth.reindex(ids.to_numpy()).to_numpy(),
-                         retrain_data.SOURCE: S.SOURCE_TRUTH})[COLUMNS]
+    return pd.DataFrame({S.COL_ID: ids.to_numpy(), S.COL_BATCH: 0, SPLIT: split,
+                         S.COL_LABEL: truth.reindex(ids.to_numpy()).to_numpy(),
+                         S.COL_SOURCE: S.SOURCE_TRUTH})[COLUMNS]
 
 
 def write(table: pd.DataFrame, folder: Path | str) -> Path:
@@ -69,11 +70,7 @@ def write(table: pd.DataFrame, folder: Path | str) -> Path:
 
 
 def _client():
-    uri = S.mlflow_uri()
-    if not uri:
-        raise LookupError("학습 데이터 기록을 남길 곳이 없습니다. MLFLOW_TRACKING_URI 를 설정하세요")
-    from mlflow.tracking import MlflowClient
-    return MlflowClient(tracking_uri=uri)
+    return mlflow_client("학습 데이터 기록을 남길 곳이 없습니다. MLFLOW_TRACKING_URI 를 설정하세요")
 
 
 def _log(version, table: pd.DataFrame, val_range: str, detected_batch: str, client=None) -> None:

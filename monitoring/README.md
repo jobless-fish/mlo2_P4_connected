@@ -160,7 +160,8 @@ python -m monitoring.baseline --model-version 4 --out 폴더 --retrain data/retr
 | `record.py` | 모델 버전에 라벨표와 val 범위·감지 배치 태그 남기기 (재학습, 최초 모델) |
 | `concept.py` | predictions ⨝ labels 로 recall·pred_rate·true_rate 계산 |
 | `opsdb.py` | drift·drift_items 표 정의와 쓰기, 표가 있는지 확인 |
-| `settings.py` | 경로, 항목 목록, 블록 수, 배치 크기와 재학습에서 나누는 비율 |
+| `settings.py` | 경로, 항목 목록, 블록 수, 배치 크기와 재학습에서 나누는 비율, 열 이름, 묶음 규칙에 쓰는 이벤트 |
+| `common.py` | 여러 파일이 함께 쓰는 도우미: 열·파일 확인, JSON 쓰기·읽기, MLflow 접속 |
 
 ## 알려진 한계
 - 한 묶음만 크게 늘면 감지하지 않습니다. 예를 들어 쓰기 멈춤만 20% 로 늘어도 변화 없음입니다. 이 경우는 drift_items 의 `exceeded` 로 확인합니다.
