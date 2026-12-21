@@ -25,6 +25,7 @@ import email.policy
 import io
 import json
 import os
+import sqlite3
 import ssl
 import sys
 import unittest
@@ -694,12 +695,44 @@ class DriftTests(Base):
         r = jobs.drift_once({"day": "drift"}, now=T0)
         self.assertTrue(r["detected"])
         self.assertEqual(r["drift_share"], 0.276)
-        msg = self.w.alerts("drift")[0]["message"]
-        self.assertTrue(msg.startswith("[드리프트] day_drift · 드리프트 열 비율 0.276 ≥ 0.25 → 재학습 시작"), msg)
+        msg = self.w.alerts("drift")[0]["message"]           # ④ 가 drift_items 를 안 남기면 비율만
+        self.assertTrue(msg.startswith("[드리프트] day_drift · 넘은 항목 비율 0.28 → 재학습 시작"), msg)
+        self.assertEqual(r["judged"], [])
         self.assertEqual(self.w.read()["champion"], "4")  # 재학습 → 게이트 통과 → 승격
         self.assertEqual(len(self.w.alerts("model")), 1)
         train = [x for x in self.w.read()["log"] if x[0] == "train"]
         self.assertEqual(train[-1][3], 5)                  # 변형 배치 앞 숫자 일차(5)까지 누적 재학습
+
+    def test_drift_items_named_in_alert(self):
+        """④ 가 drift_items 에 항목별 결과를 남기면 알림에 '주요 항목 n/4 넘음 (이름)' 으로 적는다.
+        임계값 없이 거리만 기록한 항목(exceeded NULL)은 판정 항목이 아니라 세지 않는다."""
+        self.w.write_day_file("5")
+        items = [["쓰기 멈춤", 1], ["복제·여분 삭제", 0], ["삭제 오류", 1], ["삭제 뒤 저장", 0], ["흐름 전체", None]]
+        self.w.patch(drift_share={"5": 0.5}, drift_items={"5": items})
+        r = jobs.drift_once({"day": "5"}, now=T0)
+        self.assertTrue(r["detected"])
+        self.assertEqual(r["judged"], [["쓰기 멈춤", True], ["복제·여분 삭제", False], ["삭제 오류", True],
+                                       ["삭제 뒤 저장", False]])
+        msg = self.w.alerts("drift")[0]["message"]
+        self.assertTrue(msg.startswith("[드리프트] 5일차 · 주요 항목 2/4 넘음 (쓰기 멈춤, 삭제 오류) → 재학습 시작"), msg)
+
+    def test_drift_items_of_older_check_not_mixed(self):
+        """같은 일차를 다시 재면 가장 최근 검사(같은 ts)의 항목만 읽는다."""
+        self.w.write_day_file("5")
+        con = sqlite3.connect(self.w.db)
+        con.execute("INSERT INTO drift (ts, day, drift_share, detected, report_path) VALUES "
+                    "('2026-12-17 01:00:00', '5', 0.25, 0, 'r.html')")
+        con.commit()
+        con.close()
+        with opsdb.opened(self.w.db) as con:
+            self.assertEqual(opsdb.drift_judged(con, "5", "2026-12-17 01:00:00"), [])   # drift_items 표 없음
+        self.w.patch(drift_share={"5": 0.75}, drift_items={"5": [["쓰기 멈춤", 1], ["삭제 오류", 1], ["삭제 뒤 저장", 1],
+                                                                ["복제·여분 삭제", 0]]})
+        r = jobs.drift_once({"day": "5"}, now=T0)
+        self.assertEqual(sum(over for _, over in r["judged"]), 3)
+        with opsdb.opened(self.w.db) as con:
+            self.assertEqual(opsdb.drift_judged(con, "5", "2026-12-17 01:00:00"), [])   # 예전 검사 ts 에는 항목 없음
+            self.assertEqual(opsdb.drift_judged(con, "5", None), [])
 
     def test_numeric_day_drift_trains_until_that_day(self):
         self.w.write_day_file("7")

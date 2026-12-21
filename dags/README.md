@@ -105,7 +105,7 @@ ALERT_EMAIL_FROM=              # 비우면 SMTP_USER (Gmail·네이버는 로그
 | pipeline | #pipeline + 메일 | `[실패] monitor_dag.check_api_health · 3회 재시도 후 실패 · ApiError: … · 로그 http://… · 실행 monitor_dag/…` |
 | rollback | #alerts + #pipeline + 메일 | `[롤백] 경보 비율 100.0% 이상 2주기 연속 → champion v4 → v3` |
 | model | #pipeline | `[승격] v3 → v4 champion · F1 0.912` / `[거부] v6 · 사유` / `[강제 투입] v7 champion · 시연용 나쁜 모델` |
-| drift | #alerts | `[드리프트] day_drift · 드리프트 열 비율 0.276 ≥ 0.25 → 재학습 시작` |
+| drift | #alerts | `[드리프트] 5일차 · 주요 항목 2/4 넘음 (쓰기 멈춤, 삭제 오류) → 재학습 시작` (④ 가 항목별 결과를 남기지 않았으면 `넘은 항목 비율 0.50`) |
 
 ### 알림 시각 기록과 탐지 지연 (평가 2-4 · 3-1)
 
@@ -245,7 +245,7 @@ python -m unittest discover -s tests -p "test_automation*.py" -v
 | 3 준실시간 운영 | 송신 시작 32초 뒤 `[이상] 최근 30초 416건 중 24건(5.8%) · 모델 v1` → #alerts·메일 |
 | 6 나쁜 모델과 롤백 | `[강제 투입] v2` 뒤 **50초** 만에 `[롤백] … champion v2 → v1`, ② `/model` 이 v1 로 돌아옴 (WBS 3.5: 약 2분 안) |
 | 4 실패와 재시도 | API 중지 **28초** 뒤 `[실패] … 1회 재시도 후 실패` 1건 → 75초 멈춰 있어도 1건 (WBS 3.4: 1분 안 1건) |
-| 5 드리프트와 재학습 | `--file data/day_drift.csv` (day 없음 600건) → `drift` 일차로 검사 → `[드리프트] … 0.276 ≥ 0.25` → 재학습 → `[승격] v1 → v3` → ② `/model` v3 |
+| 5 드리프트와 재학습 | `--file data/day_drift.csv` (day 없음 600건) → `drift` 일차로 검사 → `[드리프트] … 주요 항목 n/4 넘음` → 재학습 → `[승격] v1 → v3` → ② `/model` v3 |
 
 - `predictions.ts`(시간대 없는 UTC)·`model_version`·`/reload`·`/health` 503 모두 ③ 과 맞았다.
 - mlflow 3.18.1·scikit-learn 1.9.1·pandas 를 Airflow 2.10.5(Python 3.11)에 넣어도 Airflow 핵심 패키지(SQLAlchemy 1.4 등)는 그대로이고, 위 시험 42개가 그대로 통과했다.
