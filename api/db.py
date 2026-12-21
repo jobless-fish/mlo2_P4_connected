@@ -96,6 +96,22 @@ def save_label(block_id: str, day: int | None, label: int, path: str | None = No
         )
 
 
+def save_labels(rows: list[tuple], path: str | None = None) -> None:
+    """rows: [(block_id, day, label), ...] 를 한 번에 넣는다 (배치 송신용). arrived_ts 는 넣는 시각(UTC)."""
+    ts = now_utc()
+    with connect(path) as conn:
+        conn.executemany("INSERT INTO labels (block_id, day, label, arrived_ts) VALUES (?, ?, ?, ?)",
+                         [(b, d, int(lab), ts) for b, d, lab in rows])
+
+
+def present_ids(table: str, day: int, path: str | None = None) -> set[str]:
+    """predictions·labels·quarantine 표에서 그 일차(배치 번호)에 기록된 block_id 집합."""
+    if table not in ("predictions", "labels", "quarantine"):
+        raise ValueError(f"모르는 표: {table}")
+    with connect(path) as conn:
+        return {r[0] for r in conn.execute(f"SELECT DISTINCT block_id FROM {table} WHERE day = ?", (day,))}
+
+
 def save_quarantine(rows: list[tuple], path: str | None = None) -> None:
     """rows: [(block_id, day, reason, detail_json, model_version), ...]  reason: unknown_template | invalid_input"""
     ts = now_utc()

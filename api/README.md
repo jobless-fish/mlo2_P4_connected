@@ -31,7 +31,7 @@ champion 모델로 HDFS 블록을 판정하는 FastAPI 서버와, 일차 파일�
 | `api/db.py` | `db/ops.db`의 `predictions`, `labels` 표 (명세서 8-1과 같은 열). WAL + busy_timeout. 경로는 `OPS_DB` → `DB_PATH` → `db/ops.db` 순 |
 | `api/features.py` | E1~E29 순서. API 이미지는 `api/`만 담으므로 여기에 두고, ①의 목록과 같은지는 시험으로 확인한다 |
 | `api/Dockerfile`, `api/requirements.txt` | API 이미지 |
-| `streamer/send.py` | 일차 파일 → `/predict` 1건씩, 정답은 `labels` 표에 따로 |
+| `streamer/send.py` | 일차 파일 → `/predict` 1건씩, 또는 배치 파일 → `/predict/batch`(save=true) 1,000건씩 (`--batch`). 정답은 `labels` 표에 따로 |
 | `streamer/export_csv.py` | `ops.db` → 대시보드 등록용 CSV (`predictions`, `labels`, 시각은 ISO UTC `Z`) |
 | `dev/make_dev_data.py` | [임시] ①의 split.py 전까지 쓸 분할 파일 (기획서 3-2와 같은 규칙) |
 | `dev/make_dummy_model.py` | [임시] ①의 모델 전까지 쓸 모델을 MLflow에 등록하고 champion 지정 |
@@ -142,3 +142,18 @@ python streamer/measure.py --mode single   # 송신기처럼 1건씩 (응답시�
 - precision 전체 0.999, f1 0.980, 230,025건 실패 0
 - 알림 기준 4%: 5일차만 울림 (1일차 3.87%는 아슬아슬하게 안 울림) · 정상 모델이 롤백 기준 15%에 걸리는 날 없음
 - 7·8일차 recall이 0.77로 떨어짐 → 뒤로 갈수록 놓치는 이상이 늘어남 (④ 성능 관측·재학습 근거)
+
+
+## 배치 송신 (블록 단위 운영, 12/21)
+④ `python -m monitoring.batches` 가 만든 `data/batches/batch_NN.csv`(BlockId, Features)와 `batch_NN_truth.csv`(BlockId, Label)를 보냅니다.
+```bash
+python streamer/send.py --batch 1                    # 배치 1 전체 (day = 배치 번호)
+python streamer/send.py --batch 1 --only-missing     # 이미 보낸 배치에서 판정·정답이 빠진 블록만 다시
+```
+- 이벤트 순서(Features)를 ④ `monitoring.blocks` 의 `parse_events`·`event_counts` 로 E1~E29 횟수로 바꿉니다. E1~E29 밖의 이벤트가 있으면 오류로 멈춥니다.
+- `/predict/batch` 에 1,000건씩 `save=true` 로 보내고(재시도 3번), 그 묶음의 판정을 보낸 뒤 정답을 `labels` 에 넣습니다 (Success=0, Fail=1).
+- 묶음이 422 로 거절되면 그 묶음만 한 건씩 `/predict` 로 다시 보내 깨진 블록만 격리됩니다.
+- 다 보낸 뒤 DB 를 다시 읽어 판정·정답이 빠진 블록을 최대 3번(`--refill`) 다시 보냅니다. 다시 보낼 때는 정답을 중복으로 넣지 않습니다.
+- 끝에 `완료: predictions·labels 에 모든 블록이 있습니다` 가 나오면 종료 코드 0, 빠진 블록이 남으면 1 입니다.
+- 실측 (12/21, 데모 모델 기준값 0.4, 노트북 아닌 작업 환경): 배치 1 120,000블록 약 13초, predictions·labels 각 120,000블록, ④ `monitoring.retrain_data --batch 1` 로 학습 192,000 / val 48,000 생성 확인.
+- 보류(미지 템플릿, 202)된 블록은 판정이 없어 재학습 데이터가 만들어지지 않습니다. 처리 방법은 ④ 와 정하는 중입니다. 실제 배치 1~4 에는 E1~E29 밖의 이벤트가 없어 보류가 생기지 않습니다.

@@ -79,3 +79,69 @@ def test_make_unknown_samples(tmp_path):
     assert len(df) == 100 and (df["E30"] > 0).sum() == 10 and df["broken"].sum() == 5
     assert ((df["E30"] > 0) & (df["broken"] == 1)).sum() == 0  # 둘이 겹치지 않음
     assert list(df["seq"]) == list(range(100))
+
+
+# ---------------------------------------------------------------------------
+# 배치 송신 (블록 단위 운영, 12/21)
+# ---------------------------------------------------------------------------
+def _write_batch(folder: Path, n=5):
+    ids = [f"blk_{i}" for i in range(n)]
+    feats = ["[E5,E22,E5,E11,E9,E26]" if i % 2 else "[E5,E5,E22,E20,E3]" for i in range(n)]
+    pd.DataFrame({"BlockId": ids, "Features": feats}).to_csv(folder / "batch_01.csv", index=False)
+    pd.DataFrame({"BlockId": ids, "Label": ["Fail" if i == 0 else "Success" for i in range(n)]}).to_csv(
+        folder / "batch_01_truth.csv", index=False)
+
+
+def test_load_batch_counts_and_labels(tmp_path):
+    _write_batch(tmp_path)
+    df = send.load_batch(1, tmp_path)
+    assert list(df.columns) == ["block_id", *FEATURES, "label"]
+    assert df.loc[0, "E5"] == 2 and df.loc[0, "E20"] == 1 and df.loc[1, "E9"] == 1
+    assert df["label"].tolist() == [1, 0, 0, 0, 0]
+
+
+class _FakeApi:
+    """/predict/batch 를 흉내 낸다. down 이 참이면 연결 실패."""
+
+    def __init__(self, db_path):
+        self.down, self.db_path = False, db_path
+
+    def post(self, url, json, timeout):
+        import requests
+        if self.down:
+            raise requests.ConnectionError("down")
+        from api import db
+        items = json["items"]
+        db.save_predictions([(it["block_id"], it["day"], 0.1, 0, "t") for it in items], self.db_path)
+
+        class R:
+            status_code, text = 200, ""
+
+            @staticmethod
+            def json():
+                return {"results": [{"status": "ok", "is_anomaly": 0} for _ in items]}
+        return R()
+
+
+def test_run_batch_refills_missing(tmp_path, monkeypatch):
+    from api import db
+    _write_batch(tmp_path, n=7)
+    path = str(tmp_path / "ops.db")
+    monkeypatch.setenv("DB_PATH", path)
+    monkeypatch.setattr(send, "RETRY_WAITS", ())
+    fake = _FakeApi(path)
+    monkeypatch.setattr(send.requests, "Session", lambda: fake)
+    real = send.send_blocks
+    calls = []
+
+    def flaky(*a, **k):   # 첫 전송은 API 가 죽어 있어 전부 실패, 다시 보내기 때는 살아 있음
+        fake.down = not calls
+        calls.append(len(a[2]))
+        return real(*a, **k)
+    monkeypatch.setattr(send, "send_blocks", flaky)
+    args = type("A", (), dict(batch=1, batches_dir=tmp_path, limit=None, api="http://x", chunk=3, rate=0.0,
+                              timeout=1.0, refill=3, only_missing=False))()
+    assert send.run_batch(args) == 0
+    assert calls == [7, 7]
+    assert db.present_ids("predictions", 1, path) == {f"blk_{i}" for i in range(7)}
+    assert db.present_ids("labels", 1, path) == {f"blk_{i}" for i in range(7)}
