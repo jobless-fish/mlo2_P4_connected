@@ -24,6 +24,7 @@ import importlib
 import logging
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -69,15 +70,18 @@ def aggregate(start: datetime, end: datetime, version_hint: str | None = None) -
     width = end - start if end > start else s.monitor_every
     n = max(s.rollback_cycles, 1)
     edges = [(end - width * (i + 1), end - width * i) for i in reversed(range(n))]  # 오래된 것 → 지금
+    window = (end - s.alert_window, end)   # [이상] 판정 창 (감시 주기와 따로, ALERT_WINDOW_SEC)
     with opened(s.ops_db) as con:
-        bs = buckets(con, edges)
+        bs = buckets(con, edges + ([window] if window != edges[-1] else []))
         champion = version_hint or api.served_version() or latest_version(con)
+    alert = bs.pop() if len(bs) > len(edges) else bs[-1]
     cur = bs[-1]
     return {
         "start": iso(start), "end": iso(end), "champion": champion,
         "total": cur.total, "anomalies": cur.anomalies, "rate": cur.rate,
         "days": sorted(cur.days), "examples": cur.examples(3),
         "buckets": [_dump(b) for b in bs],
+        "alert": _dump(alert),
     }
 
 
@@ -93,22 +97,59 @@ def _load(d: dict) -> Bucket:
     return b
 
 
+def _alert_bucket(summary: dict) -> Bucket:
+    """[이상] 판정 창 (옛 요약에는 없으니 이번 주기 구간)."""
+    return _load(summary.get("alert") or summary["buckets"][-1])
+
+
 def decide_alert(summary: dict) -> bool:
-    return checks.decide_alert(_load(summary["buckets"][-1]))
+    return checks.decide_alert(_alert_bucket(summary))
 
 
 def send_alert(summary: dict) -> dict:
-    """Slack #alerts + 메일. 같은 구간은 한 번만, 시연 모드는 쿨다운 동안 한 번만.
-    보냈든 건너뛰었든 판정 창·발송 시각을 alert_timing 에 남긴다 (평가 2-4 탐지 지연, 3-1 반복 억제)."""
-    b = _load(summary["buckets"][-1])
+    """Slack #alerts + 메일. 같은 구간은 한 번만, 같은 제목은 쿨다운 동안 한 번만.
+    묶음 알림(ALERT_GROUP_GAP_SEC)이 켜져 있으면 같은 장애가 이어지는 동안은 새로 알리지 않고
+    ALERT_REMIND_SEC 마다 '[이상 지속]' 만 보낸다 (피드백 1, checks.incident).
+    보냈든 건너뛰었든 판정 창·발송 시각을 alert_timing 에 남긴다 (평가 2-4 탐지 지연, 3-1 반복 억제).
+    묶음 판단도 이 기록(앞서 조건을 채운 감시들)으로 한다."""
+    s = cfg.S
+    b = _alert_bucket(summary)
     version = summary.get("champion") or b.main_version()
     decided = utcnow()
-    out = notify("anomaly", checks.alert_message(b, version),
-                 tag=checks.kst_range(b.start, b.end),
-                 cooldown=cfg.S.alert_cooldown, cooldown_key="[이상]")
+    inc = checks.incident(_earlier_checks(b.end), b.end, s)
+    tag = checks.kst_range(b.start, b.end)
+    if inc["state"] == "ongoing":
+        out = {"kind": "anomaly", "message": checks.alert_message(b, version, s), "sent_to": "",
+               "skipped": f"묶음 ({checks.kst_range(inc['since'], b.end)} 같은 장애)", "ts": iso(decided)}
+    elif inc["state"] == "remind":
+        out = notify("anomaly", checks.remind_message(b, version, inc, s), tag=tag)
+    else:
+        out = notify("anomaly", checks.alert_message(b, version, s), tag=tag,
+                     cooldown=s.alert_cooldown, cooldown_key="[이상]")
+    out["incident"] = {"state": inc["state"], "since": iso(inc["since"]), "checks": inc["checks"]}
     timing = record_timing(b, version, decided, out)
     if timing is not None:
         out["timing"] = timing
+    return out
+
+
+def _earlier_checks(end: datetime) -> list[tuple[datetime, datetime | None]]:
+    """앞서 [이상] 조건을 채운 감시들 (창 끝, 보냈으면 그 창 끝) — alert_timing 에서. 묶음이 꺼져 있으면 읽지 않는다.
+    간격은 판정 창 끝끼리 잰다 (스케줄러가 늦게 돌거나 다시 돌려도 같은 판단)."""
+    s = cfg.S
+    if not s.alert_group_gap:
+        return []
+    try:
+        with opened(s.ops_db) as con:
+            rows = alert_timings(con, limit=5000)
+    except sqlite3.Error as error:
+        log.warning("alert_timing 을 읽지 못해 새 장애로 봅니다: %s", error)
+        return []
+    out = []
+    for r in rows:
+        at = parse_ts(r.get("window_end"))
+        if r.get("kind") == "anomaly" and at is not None and at < end:
+            out.append((at, None if r.get("skipped") or not r.get("sent_at") else at))   # 보낸 감시의 창 끝
     return out
 
 

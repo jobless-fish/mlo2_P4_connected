@@ -10,7 +10,8 @@
 | check_spike | 지금 champion 의 경보 비율 ≥ 15% 가 2주기 연속이면 rollback |
 | rollback | ① rollback() → ② POST /reload → "[롤백] … champion v4 → v3" |
 
-기준값은 `.env` 로 바꾼다 (ALERT_RATE, ALERT_MIN_ANOMALIES, ROLLBACK_RATE, ROLLBACK_CYCLES).
+기준값은 `.env` 로 바꾼다 (ALERT_RATE, ALERT_MIN_ANOMALIES, ALERT_WINDOW_SEC, ALERT_GROUP_GAP_SEC, ALERT_REMIND_SEC,
+ROLLBACK_RATE, ROLLBACK_CYCLES). 24시간 모드는 최근 50분 창 · 같은 장애 묶음 · 4시간마다 [이상 지속] 이다.
 DEMO_MODE=1 이면 30초마다 돌고 재시도는 10초 뒤 1번이다.
 """
 from __future__ import annotations

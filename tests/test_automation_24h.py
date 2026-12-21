@@ -36,7 +36,8 @@ ENV_KEYS = ("ALWAYS_ON", "DEMO_MODE", "CF_ACCOUNT_ID", "D1_DATABASE_ID", "CF_API
             "D1_EXPORT_EVERY_SEC", "REPLAY_ITEMS", "REPLAY_SLOT_SEC", "REPLAY_RATE", "REPLAY_FILL", "KEEP_DAYS",
             "AIRFLOW_LOG_KEEP_DAYS", "AIRFLOW_LOG_DIR", "AIRFLOW_DB_CLEAN", "DRIFT_RECHECK_MIN_ROWS",
             "FAKE_SEND_EXIT", "SLACK_WEBHOOK_URL", "HUB_URL", "HUB_DASH_KEY", "HUB_PUSH_EVERY_SEC",
-            "KEEP_BATCHES", "REVIEW_WAIT_SEC", "REVIEW_TIMEOUT_SEC")
+            "KEEP_BATCHES", "REVIEW_WAIT_SEC", "REVIEW_TIMEOUT_SEC", "ALERT_WINDOW_SEC", "ALERT_GROUP_GAP_SEC",
+            "ALERT_REMIND_SEC")
 
 
 class Base(unittest.TestCase):
@@ -76,8 +77,16 @@ class AlwaysOnSettingsTests(Base):
         self.assertEqual(s.replay_items, tuple(str(i) for i in range(1, 11)) + ("drift",))
         self.assertIsNone(s.export_every)                                 # D1 설정이 없으면 돌지 않는다
         self.assertIn("모드=24시간", s.summary())
-        # 1분 감시 × 12건/분 은 알림 기준(이상 10건)에 못 미친다 → 보통 날은 조용하다
-        self.assertLess(60 * 0.2, s.alert_min + 3)
+        # 1분 창 × 12건/분 은 알림 기준(이상 10건)을 거의 못 채운다 → [이상] 은 최근 50분(600블록)을 센다 (피드백 1)
+        self.assertEqual(s.alert_window, timedelta(minutes=50))
+        self.assertEqual(round(s.alert_window.total_seconds() * s.replay_rate), 600)   # ① 운영 평가의 판정 창
+        self.assertEqual((s.alert_group_gap, s.alert_remind), (timedelta(minutes=30), timedelta(hours=4)))
+        self.assertIn("묶음 1800초 안에 다시 채우면 같은 장애·14400초마다 지속 알림", s.summary())
+        s = self.setenv(ALWAYS_ON=1, ALERT_GROUP_GAP_SEC=0, ALERT_WINDOW_SEC=600)
+        self.assertEqual((s.alert_group_gap, s.alert_window), (timedelta(0), timedelta(minutes=10)))
+        self.assertIn("같은 알림 1800초에 한 번", s.summary())
+        with self.assertRaises(ValueError):
+            self.setenv(ALERT_WINDOW_SEC=30)                              # 감시 주기(60초)보다 짧은 창
 
     def test_normal_and_demo_have_no_daily_cleanup(self):
         self.assertIsNone(self.setenv(ALWAYS_ON=0).cleanup_schedule)

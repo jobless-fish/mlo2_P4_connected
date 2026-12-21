@@ -49,6 +49,51 @@ def alert_message(b: Bucket, version: str | None, s: cfg.Settings | None = None)
     return SEP.join(parts)
 
 
+def incident(prev: list[tuple[datetime, datetime | None]], now: datetime, s: cfg.Settings | None = None) -> dict:
+    """묶음 알림 판단 (피드백 1: 같은 장애가 이어지는 동안 알림을 쏟지 않기).
+
+    prev 는 앞서 [이상] 조건을 채운 감시들의 (판정 창 끝, 보냈으면 그 창 끝 아니면 None), now 는 이번 창 끝.
+    조건이 ALERT_GROUP_GAP_SEC 안에서 다시 채워지면 같은 장애로 본다.
+
+    state  new      새 장애 → [이상] 을 보낸다 (묶음이 꺼져 있으면 늘 new, 쿨다운만 적용)
+           remind   같은 장애가 ALERT_REMIND_SEC 넘게 이어짐 → [이상 지속] 을 보낸다
+           ongoing  같은 장애 → 보내지 않고 alert_timing 에 '묶음' 으로만 남긴다
+    since  이 장애에서 처음 조건을 채운 창 끝, checks 그 뒤 조건을 채운 감시 횟수(이번 포함)
+    """
+    s = s or cfg.S
+    gap, remind = s.alert_group_gap, s.alert_remind
+    earlier = sorted((p for p in prev if p[0] < now), key=lambda p: p[0])
+    if not gap or not earlier or now - earlier[-1][0] > gap:
+        return {"state": "new", "since": now, "checks": 1, "last_sent": None}
+    chain = [earlier[-1]]
+    for p in reversed(earlier[:-1]):
+        if chain[-1][0] - p[0] > gap:
+            break
+        chain.append(p)
+    sent = [p[1] for p in chain if p[1] is not None]
+    last_sent = max(sent) if sent else None
+    since = chain[-1][0]
+    if last_sent is None:   # 장애 첫 알림이 아직 안 나감 (쿨다운 등) → 계속 새 장애로 보내 본다
+        return {"state": "new", "since": since, "checks": len(chain) + 1, "last_sent": None}
+    state = "remind" if remind and now - last_sent >= remind else "ongoing"
+    return {"state": state, "since": since, "checks": len(chain) + 1, "last_sent": last_sent}
+
+
+def duration(t: timedelta) -> str:
+    """3시간 5분 / 50분 / 0분"""
+    m = max(int(t.total_seconds()) // 60, 0)
+    return f"{m // 60}시간 {m % 60}분" if m >= 60 and m % 60 else f"{m // 60}시간" if m >= 60 else f"{m}분"
+
+
+def remind_message(b: Bucket, version: str | None, inc: dict, s: cfg.Settings | None = None) -> str:
+    """[이상 지속] 12-21 09:00 KST 부터 4시간 계속 · 조건 충족 240번 · 최근 50분 600건 중 31건(5.2%) · 모델 v3 · …"""
+    s = s or cfg.S
+    since = inc["since"].astimezone(cfg.KST).strftime("%m-%d %H:%M")
+    head = (f"[이상 지속] {since} KST 부터 {duration(b.end - inc['since'])} 계속{SEP}조건 충족 {inc['checks']}번"
+            f"{SEP}다음 지속 알림 {span_text(s.alert_remind)} 뒤")
+    return head + SEP + alert_message(b, version, s).removeprefix("[이상] ")
+
+
 def window_timing(rows, s: cfg.Settings | None = None) -> dict:
     """판정 창 안의 시각 두 개 (평가 2-4 탐지 지연). rows 는 시각 순서의 (시각, 블록, 이상 여부, 버전).
 

@@ -148,6 +148,8 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 |---|---|---|---|
 | 감시 주기 | 5분 (`*/5 * * * *`) | 30초 | MONITOR_EVERY_SEC |
 | 알림 | 이상 비율 ≥ 4% 그리고 이상 ≥ 10건 | 같음 | ALERT_RATE, ALERT_MIN_ANOMALIES |
+| 알림 판정 창 | 감시 주기와 같음 (5분) · `ALWAYS_ON=1` 은 최근 50분 | 30초 | ALERT_WINDOW_SEC |
+| 묶음 알림 | 끔 · `ALWAYS_ON=1` 은 30분 안에 다시 채우면 같은 장애, 4시간마다 `[이상 지속]` | 끔 | ALERT_GROUP_GAP_SEC, ALERT_REMIND_SEC |
 | 롤백 | 지금 champion 의 경보 비율 ≥ 15% 가 2주기 연속 | 같음 | ROLLBACK_RATE, ROLLBACK_CYCLES |
 | 재시도 | 3회, 30 → 60 → 120초 | 1회, 10초 | TASK_RETRIES, TASK_RETRY_DELAY_SEC |
 | 태스크 시간 제한 | 감시 300초, 나머지 1800초 | 감시 60초 | MONITOR_TIMEOUT_SEC, TASK_TIMEOUT_SEC (`0` 이면 없음) |
@@ -159,6 +161,7 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 - 알림 기준은 **4%·10건으로 확정**했다 (합의 #9, 12/11 · 허브 결정 #13). 기획서 처음 값은 5% 였다. 근거는 ② Day 4 실측(`api/README.md`): 일차 전체 판정 이상 비율이 4% 를 넘는 날은 5일차(5.31%)뿐이고 1일차(3.87%)는 넘지 않는다. 5% 로 하면 시연 3단계(5일차 2,000건, 초당 20건)의 30초 창에서 첫 창 알림 확률이 66% 로 떨어진다 (4% 는 94%).
 - 시연의 '조용한 날' 예시는 3·7·8일차(1.5% 이하)를 쓴다. 1·2일차(3.6~3.9%)는 창마다 가끔 4% 를 넘는다. 시연 전에 5일차 앞 2,000건의 이상 비율을 확인하고, 4% 미만이면 기준값이 아니라 송신 `--limit` 을 늘린다. 모델을 다시 학습해 판정 비율이 달라지면 ② `streamer/measure.py` 로 다시 재고 `.env` 만 고친다.
 - 집계 구간은 실행 구간(5분)에 고정한다. 같은 실행을 다시 돌려도 결과와 알림이 같다 (멱등성).
+- **24시간 모드의 알림 창과 묶음 (피드백 1).** 0.2건/초에서 1분 창은 12블록뿐이라 이상 10건·4% 를 거의 채울 수 없다. 그래서 `ALWAYS_ON=1` 은 1분마다 감시하되 [이상] 은 **최근 50분(600블록, ① 운영 평가의 판정 창)** 을 센다. 장애가 몰린 5일차처럼 조건이 계속 채워지면 같은 장애로 묶어 첫 알림 1건 + 4시간마다 `[이상 지속]` 만 보낸다. 묶은 감시는 `alert_timing.skipped='묶음 (…)'` 으로 남는다. 5일차: 50분 창마다 알리면 24시간 27.8건 → 묶음 6.0건(예산 12건), 첫 알림은 장애 시작 0.5분 뒤. 계산: `python dags/common/alertsim.py data/day_05.csv --markdown` (같은 판단 코드), 결과 [docs/evidence/part3_alert_budget.md](../docs/evidence/part3_alert_budget.md).
 - 롤백 판단은 **지금 champion 버전의 판정만** 센다. 롤백하면 champion 이 바뀌므로 앞 주기에 남은 나쁜 판정으로 또 롤백하지 않는다.
 - 시연 모드에서 API 를 멈추면: 다음 주기까지 ≤30초 + 응답 대기 + 재시도 10초 → 1분 안에 실패 알림 1건, 그 뒤 3분 동안 같은 알림은 다시 보내지 않는다.
 - ② 송신기는 `--file data/day_drift.csv` 로 보낸 변형 배치를 `day` 없이(NULL) 저장한다. ③ 은 day 없는 판정이 100건 이상 모이면 그 묶음을 `drift` 일차로 보고 `data/batches/batch_drift.csv` 를 검사한다.
