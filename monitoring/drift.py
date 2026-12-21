@@ -1,6 +1,7 @@
 """데이터 드리프트 검사. ③ drift_dag 가 부르는 진입점: run_drift(day, current_path) -> bool.
 
-- 입력: Event_traces 형태의 CSV (monitoring.blocks). 확정 패턴이 있는 블록은 뺀다
+- 입력: Event_traces 형태의 CSV (monitoring.blocks). 확정 패턴이 있는 블록은 뺀다.
+  파일을 주지 않으면 그 일차(= 배치 번호)의 배치 파일을 읽는다 (monitoring.batches)
 - 기준: champion 이 학습한 블록 (monitoring.baseline)
 - 항목: 이벤트별 횟수 분포와 이벤트 묶음 분포. 항목마다 Jensen-Shannon 거리를 잰다 (monitoring.distance)
 - 판정: 주요 이벤트 묶음 4개 가운데 2개 이상의 거리가 임계값을 넘으면 드리프트 (settings.JUDGED_ITEMS, MIN_EXCEEDED)
@@ -11,7 +12,7 @@
 정답(Label·Type)은 판정에 쓰지 않는다. drift 표의 recall·pred_rate·true_rate 는 따로 계산해 참고로 남긴다.
 
 명령줄:
-    python -m monitoring.drift --day 5                 # data/day_05.csv
+    python -m monitoring.drift --day 2                 # data/batches/batch_02.csv
     python -m monitoring.drift --day 3 --file 경로.csv
 """
 from __future__ import annotations
@@ -24,6 +25,7 @@ from pathlib import Path
 import pandas as pd
 
 from monitoring import baseline as B
+from monitoring import batches
 from monitoring import settings as S
 from monitoring.blocks import block_table, exclude_confirmed, parse_events, read_traces
 from monitoring.concept import concept_metrics
@@ -44,9 +46,9 @@ def day_label(day) -> str:
 
 
 def default_path(day) -> Path:
+    """일차의 배치 파일. 2 → data/batches/batch_02.csv, drift → data/batches/batch_drift.csv."""
     d = day_label(day)
-    name = "day_drift.csv" if d == S.DRIFT_DAY else f"day_{int(d):02d}.csv"
-    return S.data_dir() / name
+    return batches.drift_file() if d == S.DRIFT_DAY else batches.batch_file(int(d))
 
 
 def _value(table: pd.DataFrame, name: str) -> float | None:
@@ -69,10 +71,10 @@ def judge(reference: pd.DataFrame, current: pd.DataFrame, distance: dict[str, fl
     return items
 
 
-def measure(day, current_path, base: B.Baseline | None = None, save_report: bool = True) -> dict:
+def measure(day, current_path=None, base: B.Baseline | None = None, save_report: bool = True) -> dict:
     """DB 에 쓰지 않고 재기만 한다: {'day', 'drift_share', 'detected', 'report_path', 'rows', 'drifted_cols', 'items', …}."""
     d = day_label(day)
-    events = exclude_confirmed(parse_events(read_traces(current_path)))
+    events = exclude_confirmed(parse_events(read_traces(current_path or default_path(d))))
     base = base or B.load_current()
     current = block_table(events, base.known)
     report = S.reports_dir() / f"drift_{d}.html" if save_report else None
@@ -86,8 +88,8 @@ def measure(day, current_path, base: B.Baseline | None = None, save_report: bool
             "items": items, "model_version": base.model_version}
 
 
-def run_drift(day, current_path) -> bool:
-    """③ 계약: 검사 → 리포트 저장 → drift·drift_items 표 기록 → 감지 여부(bool)."""
+def run_drift(day, current_path=None) -> bool:
+    """③ 계약: 검사 → 리포트 저장 → drift·drift_items 표 기록 → 감지 여부(bool). current_path 가 None 이면 배치 파일."""
     r = measure(day, current_path)
     con = connect(S.ops_db())
     try:
@@ -103,7 +105,7 @@ def run_drift(day, current_path) -> bool:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="④ 데이터 드리프트 검사 (drift·drift_items 표에 기록)")
     ap.add_argument("--day", required=True, help="1~99 또는 drift")
-    ap.add_argument("--file", help="검사할 CSV (기본 data/day_NN.csv · data/day_drift.csv)")
+    ap.add_argument("--file", help="검사할 CSV (기본 data/batches/batch_NN.csv · batch_drift.csv)")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     path = Path(a.file) if a.file else default_path(a.day)

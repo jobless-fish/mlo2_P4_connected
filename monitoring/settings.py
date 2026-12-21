@@ -5,6 +5,7 @@
   MLFLOW_TRACKING_URI, MODEL_NAME   MLflow 주소와 모델 이름 (① training.config 와 같은 이름)
   PROJECT_DIR, DATA_DIR, REPORTS_DIR, OPS_DB(→ DB_PATH)   경로
 임계값은 비교 기준을 만들 때 함께 저장된다 (monitoring.baseline). MIN_THRESHOLD 를 바꾸면 기준도 다시 만들어야 한다.
+배치·재학습 값(BATCH_BLOCKS, RETRAIN_*)은 재학습 기획안(2026-12-18)의 구상이고 팀 확인 전이다.
 """
 from __future__ import annotations
 
@@ -36,6 +37,16 @@ CHAMPION_ALIAS = "champion"             # ① training.config 와 같은 별칭
 BASELINE_ARTIFACT = "drift_baseline"    # MLflow 실행에 붙이는 폴더 이름
 MIN_THRESHOLD = 0.01                    # 임계값의 최솟값. 기준과 val 의 거리가 이보다 작은 항목에 쓴다
 DISTANCE_TOLERANCE = 1e-9               # 이보다 작은 거리 차이는 소수점 계산 오차로 보고 같다고 본다
+BATCH_BLOCKS = 120_000                  # test 를 나누는 배치 크기. 남는 블록은 마지막 배치가 된다
+RETRAIN_BATCHES = 3                     # 재학습에 쓰는 최근 배치 수. train 을 배치 0 으로 센다
+RETRAIN_LEARN_TENTHS = {2: 6, 3: 4}     # 쓰는 배치 수 → 가장 최근 배치에서 학습에 넣는 앞부분(10분의 몇). 나머지가 val
+LABEL_NORMAL, LABEL_ANOMALY = "Success", "Fail"   # 원본 정답 열(Label)의 값 (① training.config.RAW_ANOMALY_VALUE)
+SOURCE_TRUTH = "truth"                  # 라벨 출처: 원래 정답 (배치 0 = train)
+SOURCE_CHAMPION = "champion"            # 라벨 출처: champion 판정 (재학습의 학습 부분)
+SOURCE_REVIEW = "review"                # 라벨 출처: 검수 정답 (val)
+RETRAIN_ARTIFACT = "retrain_data"       # MLflow 실행에 붙이는 폴더 이름 (버전별 학습 데이터 기록)
+TAG_VAL_RANGE = "val_range"             # 모델 버전 태그: val 범위. 학습 범위(train_range)는 ① 이 붙인다
+TAG_DETECTED_BATCH = "detected_batch"   # 모델 버전 태그: 드리프트가 감지된 배치 번호. 최초 학습은 "none"
 
 
 def _text(name: str, default: str = "") -> str:
@@ -53,6 +64,21 @@ def data_dir() -> Path:
 def traces_train_file() -> Path:
     """비교 기준을 만드는 학습 파일 (Event_traces 형태, 시간순)."""
     return data_dir() / "traces_split" / "train.csv"
+
+
+def traces_test_file() -> Path:
+    """배치로 나눌 파일 (Event_traces 형태, 시간순)."""
+    return data_dir() / "traces_split" / "test.csv"
+
+
+def batches_dir() -> Path:
+    """배치 파일을 두는 폴더 (monitoring.batches)."""
+    return data_dir() / "batches"
+
+
+def retrain_dir() -> Path:
+    """재학습 데이터를 두는 폴더 (monitoring.retrain_data). 배치마다 하위 폴더 하나."""
+    return data_dir() / "retrain"
 
 
 def baseline_dir() -> Path | None:

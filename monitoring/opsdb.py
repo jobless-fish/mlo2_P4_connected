@@ -3,6 +3,8 @@
 - drift          쓰기. 정의는 명세서 8-1 과 같다 (IF NOT EXISTS 라 ⑤ 표 생성과 겹쳐도 됨)
 - drift_items    쓰기. ④ 가 더한 표(명세서에 아직 없음, ③·⑤ 와 합의 전). 검사 한 번에 항목마다 1행이고
                  같은 검사의 drift 행과 ts·day 가 같다. 두 표는 함께 기록되거나 함께 기록되지 않는다
+- predictions    읽기. ② 가 쓴 판정. 재학습의 학습 라벨로 쓴다 (monitoring.retrain_data)
+- labels         읽기. ② 가 쓴 정답. 재학습의 val 검수 정답으로 쓴다 (monitoring.retrain_data)
 
 drift_items 열
   ts, day               검사 시각(UTC)과 일차
@@ -33,6 +35,10 @@ def connect(path: Path | str) -> sqlite3.Connection:
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA busy_timeout=5000")
     return con
+
+
+def has_table(con: sqlite3.Connection, table: str) -> bool:
+    return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is not None
 
 
 def now_ts() -> str:
