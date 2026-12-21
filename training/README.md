@@ -143,7 +143,8 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 | 버전 태그 `retrain_dir` | `none` | `retrain/batch_NN` (`DATA_DIR` 기준) |
 
 - `folder` 는 ④ `monitoring.retrain_data.save()` 가 돌려준 폴더입니다. 만드는 법은 [monitoring](../monitoring/README.md)에 있습니다.
-- `"auto"` 는 지금 champion 과 같은 종류로 학습하라는 뜻입니다. champion 이 없으면 random_forest 입니다.
+- `"auto"` 는 logreg 와 random_forest 를 `learn.csv` 로 학습하고 `val.csv` 로 비교해, 최초 모델과 같은 기준(비용)으로 더 좋은 쪽을 등록합니다. 비교표는 그 실행의 `evaluation/model_candidates.csv` 에 남습니다.
+- 재학습 때 다시 비교하는 이유: 최초 데이터에서 1등인 모델이 새 데이터에서도 1등은 아닙니다. 배치 1 재학습(심사 48,000블록)에서 logreg 는 F1 0.812(오경보 620), random_forest 는 0.993(오경보 18)이었습니다.
 - 재학습해도 심사를 통과해 `promote` 하기 전에는 champion 이 바뀌지 않습니다.
 - 학습한 뒤 `learn.csv` 나 `val.csv` 가 바뀌면 `gate` 가 `ValueError` 로 멈춥니다. 다시 학습해야 합니다.
 - 통과 기준은 최초 학습과 같습니다 (F1 ≥ champion, 정상 블록 1,000개당 오경보 40 이하). 임계값도 0.4 그대로입니다.
