@@ -1,28 +1,31 @@
 """
-### train_dag — 재학습 (③ 자동화, 기획서 5-4)
+### train_dag — 재학습 (③ 자동화, 기획서 5-4 · 블록 단위 운영)
 
-손으로 실행하거나(Trigger DAG) drift_dag 가 드리프트를 감지하면 실행한다.
+손으로 실행하거나(Trigger DAG) drift_dag 가 드리프트를 감지하면 실행한다. 순서는 monitoring/README.md "train_dag 에서 부르는 순서".
 
 | 태스크 | 하는 일 |
 |---|---|
-| train | ① training.train.run(model_type, until_day) → 새 버전 번호 (별칭 challenger). until_day = 학습에 넣을 마지막 일차 |
-| gate | ① gate(새 버전) 결과로 promote 또는 reject 로 갈라진다 |
+| wait_review | ④ retrain_data.build → save 로 재학습 폴더(data/retrain/batch_NN). 검수 정답이 덜 왔으면(ReviewNotReady) 실패가 아니라 REVIEW_WAIT_SEC 마다 다시 확인 (센서, 기다리는 동안 작업 칸을 잡지 않음). REVIEW_TIMEOUT_SEC 넘으면 이번 재학습은 건너뜀 |
+| train | ① training.train.run(model_type, retrain_dir=폴더) → 새 버전 번호 (별칭 challenger). 재학습할 배치가 없으면 run(model_type) |
+| record | ④ record.log_retrain_data(버전, 폴더) · baseline.save_to_mlflow(baseline.build_retrain(버전, 폴더)) — 새 버전의 드리프트 기준 |
+| gate | ① gate(새 버전) 결과로 promote 또는 reject 로 갈라진다 (폴더의 val.csv 로 champion 과 비교) |
 | promote → reload_api | champion 교체 후 POST /reload, "[승격] v3 → v4 champion · F1" (#pipeline) |
 | reject | champion 유지, "[거부] v6 · 사유" (#pipeline) |
 
-설정(conf): `{"model_type": "random_forest", "day": "5"}`
+설정(conf): `{"model_type": "random_forest", "day": "1"}`
 - model_type: logistic_regression 등 ① 이 받는 이름.
-- day: train.csv 에 이어 붙일 마지막 일차 (16장 #16 누적 재학습). drift_dag 는 검사한 일차를 넘긴다.
-  비었거나 "drift"(변형 배치)면 송신이 끝난 마지막 숫자 일차, 그런 일차가 없으면 train.csv 만.
+- day: 재학습할 배치 번호 (일차 = ④ 배치). drift_dag 는 검사한 배치를 넘긴다.
+  비었거나 "drift"(변형 배치)면 송신이 끝난 마지막 숫자 배치, 그런 배치가 없으면 재학습 폴더 없이 run(model_type).
 """
 from __future__ import annotations
 
 import pendulum
 
 try:  # Airflow 3
-    from airflow.sdk import dag, task
+    from airflow.sdk import PokeReturnValue, dag, task
 except ImportError:  # Airflow 2
     from airflow.decorators import dag, task
+    from airflow.sensors.base import PokeReturnValue
 
 from common import jobs
 from common import settings as cfg
@@ -53,10 +56,21 @@ DEFAULT_ARGS = {
     doc_md=__doc__,
 )
 def train_dag():
-    @task
-    def train(dag_run=None) -> str:
+    @task.sensor(poke_interval=S.review_wait.total_seconds(), timeout=S.review_timeout.total_seconds(),
+                 mode="reschedule", soft_fail=True)
+    def wait_review(dag_run=None, run_id=None) -> PokeReturnValue:
         conf = getattr(dag_run, "conf", None) or {}
-        return jobs.train(conf.get("model_type") or "random_forest", conf.get("day"))
+        plan = jobs.wait_review(conf.get("day"), tag=f"정답 대기 train_dag/{run_id}")
+        return PokeReturnValue(is_done=plan is not None, xcom_value=plan)
+
+    @task
+    def train(plan: dict, dag_run=None) -> str:
+        conf = getattr(dag_run, "conf", None) or {}
+        return jobs.train(conf.get("model_type") or "random_forest", plan)
+
+    @task
+    def record(ver: str, plan: dict) -> str:
+        return jobs.record(ver, plan)
 
     @task.branch
     def gate(ver: str) -> str:
@@ -74,7 +88,8 @@ def train_dag():
     def reject(ver: str, run_id=None) -> dict:
         return jobs.reject(ver, tag=f"실행 train_dag/{run_id}")
 
-    ver = train()
+    plan = wait_review()
+    ver = record(train(plan), plan)
     promoted = promote(ver)
     gate(ver) >> [promoted, reject(ver)]
     reload_api(promoted)

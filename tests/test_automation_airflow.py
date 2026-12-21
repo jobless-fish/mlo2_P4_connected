@@ -46,6 +46,7 @@ class AirflowDagTests(unittest.TestCase):
         cls.w = World(demo=False)
         os.environ.update({"TASK_RETRIES": "1", "TASK_RETRY_DELAY_SEC": "1", "TASK_RETRY_MAX_DELAY_SEC": "1",
                            "TASK_TIMEOUT_SEC": "5",   # 멈춘 학습 시험용 (monitor_dag 는 평소 기본 300초)
+                           "REVIEW_WAIT_SEC": "10",   # 정답 기다리기 시험용 (평소 600초)
                            "AIRFLOW_DB_CLEAN": "0", "AIRFLOW_LOG_DIR": str(cls.w.dir / "airflow-logs")})
         cfg.reload()
         logging.getLogger("airflow").setLevel(logging.WARNING)
@@ -59,7 +60,7 @@ class AirflowDagTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.w.close()
-        for k in ("TASK_RETRIES", "TASK_RETRY_DELAY_SEC", "TASK_RETRY_MAX_DELAY_SEC", "TASK_TIMEOUT_SEC",
+        for k in ("REVIEW_WAIT_SEC", "TASK_RETRIES", "TASK_RETRY_DELAY_SEC", "TASK_RETRY_MAX_DELAY_SEC", "TASK_TIMEOUT_SEC",
                   "AIRFLOW_DB_CLEAN", "AIRFLOW_LOG_DIR"):
             os.environ.pop(k, None)
 
@@ -182,10 +183,41 @@ class AirflowDagTests(unittest.TestCase):
         kinds = [r["message"][:4] for r in self.w.alerts("model")]
         self.assertEqual(kinds, ["[승격]", "[거부]"])
 
+    def test_train_waits_for_review_then_retrains(self):
+        """③ 정답 기다리기: ④ ReviewNotReady 면 wait_review 센서가 실패 대신 다시 해 보고, 정답이 오면 재학습한다."""
+        import threading
+
+        dag = self.bag.get_dag("train_dag")
+        sensor = dag.get_task("wait_review")
+        self.assertEqual((sensor.mode, sensor.soft_fail), ("reschedule", True))
+        self.w.patch(review_missing=["5"])
+
+        def arrive():   # 첫 확인 뒤 정답이 들어온다
+            import time
+            for _ in range(200):
+                if any(x[0] == "retrain_build" for x in self.w.read()["log"]):
+                    break
+                time.sleep(0.05)
+            self.w.patch(review_missing=[])
+
+        threading.Thread(target=arrive, daemon=True).start()
+        dr = dag.test(run_conf={"day": "5", "model_type": "random_forest"})
+        st = self.states(dr)
+        self.assertEqual((st["wait_review"], st["train"], st["record"], st["promote"]),
+                         ("success", "success", "success", "success"), st)
+        builds = [x for x in self.w.read()["log"] if x[0] == "retrain_build"]
+        self.assertGreaterEqual(len(builds), 2)                                     # 한 번은 기다림
+        folder = str(self.w.dir / "data" / "retrain" / "batch_05")
+        self.assertEqual(self.w.train_log()[-1][3:], ["-", folder])
+        self.assertIn(["record", "4", folder], self.w.read()["log"])
+        waits = [r["message"] for r in self.w.alerts("pipeline")]
+        self.assertEqual(len(waits), 1, waits)
+        self.assertTrue(waits[0].startswith("[재학습 대기] 배치 5"), waits[0])
+
     def test_drift_detected_triggers_train_dag(self):
         from airflow.models import DagRun
 
-        self.w.write_day_file("drift")
+        self.w.write_batch_file("drift")
         self.w.patch(drift_share={"drift": 0.276})
         dr = self.bag.get_dag("drift_dag").test(run_conf={"day": "drift"})
         st = self.states(dr)
@@ -203,8 +235,8 @@ class AirflowDagTests(unittest.TestCase):
         import pendulum
 
         t0 = pendulum.datetime(*T0_ARGS, tz="UTC").add(days=20)
-        self.w.add_predictions(t0 - timedelta(days=10), 30, 0, "3", ts_format="naive")
-        self.w.add_predictions(t0 - timedelta(days=1), 5, 0, "3", ts_format="naive")
+        self.w.add_predictions(t0 - timedelta(days=10), 30, 0, "3", day=1, ts_format="naive")
+        self.w.add_predictions(t0 - timedelta(days=1), 5, 0, "3", day=6, ts_format="naive")   # 최근 배치(3~6)만 남김
         dr = self.bag.get_dag("cleanup_dag").test(execution_date=t0)
         st = self.states(dr)
         self.assertEqual(set(st.values()), {"success"}, st)

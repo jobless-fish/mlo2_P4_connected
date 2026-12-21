@@ -305,18 +305,24 @@ def rows_after(con: sqlite3.Connection, day: str, since: datetime | None, need: 
     return ts is not None and ts > since
 
 
-def prune_before(con: sqlite3.Connection, table: str, cutoff: datetime, chunk: int = 5000) -> int:
+def prune_before(con: sqlite3.Connection, table: str, cutoff: datetime, chunk: int = 5000,
+                 keep_days: tuple[str, ...] = ()) -> int:
     """cutoff 보다 오래된 줄을 앞에서부터 지운다 (24시간 운영의 보관 기간). 지운 줄 수.
 
     표는 넣은 순서가 시간 순서라 앞에서부터 읽다가 처음으로 새 줄(또는 시각을 못 읽는 줄)을 만나면 멈춘다.
     시각 형식이 섞여 있어도(② 'YYYY-MM-DD HH:MM:SS', ISO) 파이썬에서 읽어 비교한다. 다른 서비스가 오래 기다리지 않게 조금씩 지운다.
+    keep_days 의 일차(= 배치) 줄은 오래돼도 남긴다 (④ 재학습이 최근 배치의 판정·정답을 읽는다).
     """
     col = PRUNE_COLUMNS[table]               # 정해진 표만 (이름을 밖에서 받지 않는다)
     if not has_table(con, table):
         return 0
+    keep = tuple(str(d) for d in keep_days)
+    spare = f" AND (day IS NULL OR CAST(day AS TEXT) NOT IN ({', '.join('?' * len(keep))}))" if keep else ""
     deleted = 0
+    after = 0                                # 남긴 줄을 다시 읽지 않도록 여기서부터 읽는다
     while True:
-        rows = con.execute(f"SELECT rowid, {col} FROM {table} ORDER BY rowid LIMIT ?", (chunk,)).fetchall()
+        rows = con.execute(f"SELECT rowid, {col} FROM {table} WHERE rowid > ? ORDER BY rowid LIMIT ?",
+                           (after, chunk)).fetchall()
         last_old = None
         stopped = False
         for r in rows:
@@ -326,10 +332,24 @@ def prune_before(con: sqlite3.Connection, table: str, cutoff: datetime, chunk: i
                 break
             last_old = r[0]
         if last_old is not None:
-            deleted += con.execute(f"DELETE FROM {table} WHERE rowid <= ?", (last_old,)).rowcount
+            deleted += con.execute(f"DELETE FROM {table} WHERE rowid > ? AND rowid <= ?{spare}",
+                                   (after, last_old, *keep)).rowcount
             con.commit()
+            after = last_old
         if stopped or last_old is None or len(rows) < chunk:
             return deleted
+
+
+def recent_batches(con: sqlite3.Connection, count: int) -> tuple[str, ...]:
+    """판정이 들어온 숫자 일차(= 배치) 가운데 가장 큰 것부터 count 개. 지금 보내는 배치가 다음 재학습의 감지 배치가 된다."""
+    if count <= 0 or not has_table(con, "predictions"):
+        return ()
+    row = con.execute("SELECT MAX(CAST(day AS INTEGER)) FROM predictions "
+                      "WHERE day IS NOT NULL AND CAST(day AS TEXT) GLOB '[0-9]*'").fetchone()
+    if not row or row[0] is None:
+        return ()
+    top = int(row[0])
+    return tuple(str(d) for d in range(max(top - count + 1, 1), top + 1))
 
 
 def drift_row(con: sqlite3.Connection, day: str) -> dict | None:

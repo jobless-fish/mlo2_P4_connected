@@ -293,7 +293,8 @@ class CheckTests(Base):
         self.assertEqual(checks.until_day(None, activity, T0 + timedelta(minutes=10), q), 5)   # 5일차도 끝남
         self.assertIsNone(checks.until_day(None, [("drift", T0 - timedelta(hours=1))], T0, q))  # 숫자 일차 없음
         self.assertIsNone(checks.until_day(None, [], T0, q))
-        self.assertEqual((checks.until_text(5), checks.until_text(None)), ("train.csv + day_01~05", "train.csv 만"))
+        self.assertEqual(checks.until_text(None), "재학습 폴더 없음 (최초 학습과 같은 데이터)")
+        self.assertEqual(checks.until_text(5, "data/retrain/batch_05"), "배치 5 재학습 폴더 data/retrain/batch_05")
 
     def test_gate_choice(self):
         self.assertEqual(checks.gate_choice("promote"), "promote")
@@ -302,12 +303,15 @@ class CheckTests(Base):
         with self.assertRaises(ValueError):
             checks.gate_choice("maybe")
 
-    def test_day_files_and_next_drift_day(self):
+    def test_batch_files_and_next_drift_day(self):
+        """드리프트 검사는 ④ 배치 파일 data/batches/batch_NN.csv 를 본다 (블록 단위 운영)."""
         data = self.w.dir / "data"
-        self.assertEqual(checks.day_file(data, "5").name, "day_05.csv")
-        self.assertEqual(checks.day_file(data, "drift").name, "day_drift.csv")
-        self.w.write_day_file("5")
-        self.w.write_day_file("drift")
+        self.assertEqual(checks.batch_file(data, "5"), data / "batches" / "batch_05.csv")
+        self.assertEqual(checks.batch_file(data, "drift"), data / "batches" / "batch_drift.csv")
+        self.assertEqual(checks.day_file(data, "5").name, "day_05.csv")    # ② 24시간 재생용은 그대로
+        self.w.write_day_file("4")                                          # 옛 일차 파일만 있으면 검사하지 않는다
+        self.w.write_batch_file("5")
+        self.w.write_batch_file("drift")
         quiet = timedelta(seconds=20)
         act = [("4", T0), ("5", T0), ("drift", T0 + timedelta(seconds=50))]
         now = T0 + timedelta(minutes=1)
@@ -644,28 +648,59 @@ class TrainTests(Base):
         self.assertTrue(self.w.alerts("model")[0]["message"].startswith("[거부] v4 · "))
 
     def train_log(self):
-        return [x for x in self.w.read()["log"] if x[0] == "train"]
+        return self.w.train_log()
+
+    def retrain_dir(self, batch: int) -> str:
+        return str(self.w.dir / "data" / "retrain" / f"batch_{batch:02d}")
 
     def test_until_day_given(self):
+        """② 재학습 순서: ④ build → save 로 폴더 → ① run(retrain_dir=폴더) → ④ 기록·기준 → ① gate → promote."""
         jobs.train_flow(day="6")
-        self.assertEqual(self.train_log()[-1][2:], ["random_forest", 6])   # ① 에 정수로 넘긴다
+        folder = self.retrain_dir(6)
+        self.assertEqual(self.train_log()[-1][2:], ["random_forest", "-", folder])   # until_day 는 같이 넘기지 않는다
+        steps = [x[0] for x in self.w.read()["log"] if x[0] in ("retrain_build", "retrain_save", "train", "record",
+                                                                  "baseline", "promote")]
+        self.assertEqual(steps, ["retrain_build", "retrain_save", "train", "record", "baseline", "promote"])   # 심사 전에 기록
+        log = self.w.read()["log"]
+        self.assertIn(["record", "4", folder], log)
+        self.assertIn(["baseline", "4", folder], log)
+        self.assertEqual(self.w.read()["champion"], "4")
 
     def test_until_day_from_finished_days(self):
         self.w.add_predictions(T0 - timedelta(hours=1), 100, 3, "3", day=4, ts_format="naive")
         self.w.add_predictions(T0 - timedelta(minutes=30), 100, 3, "3", day=5, ts_format="naive")
         self.w.add_predictions(T0, 100, 3, "3", day=6, span=timedelta(minutes=1), ts_format="naive")   # 송신 중
         jobs.train_flow(now=T0 + timedelta(minutes=2))
-        self.assertEqual(self.train_log()[-1][3], 5)                       # 아직 보내는 6일차는 넣지 않는다
+        self.assertEqual(self.train_log()[-1][4], self.retrain_dir(5))     # 아직 보내는 6배치는 넣지 않는다
 
     def test_until_day_none_calls_like_v1(self):
         jobs.train_flow()                                                   # 판정이 하나도 없으면
-        self.assertEqual(self.train_log()[-1][3], "-")                      # run(model_type) 그대로 (train.csv 만)
+        self.assertEqual(self.train_log()[-1][3:], ["-", None])            # run(model_type) 그대로 (최초 학습 데이터)
+        self.assertNotIn("record", [x[0] for x in self.w.read()["log"]])    # 재학습 폴더가 없으면 ④ 기록도 없음
 
     def test_train_cli_day(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             jobs.main(["train", "--model-type", "logistic_regression", "--day", "3"])
-        self.assertEqual(self.train_log()[-1][2:], ["logistic_regression", 3])
+        self.assertEqual(self.train_log()[-1][2:], ["logistic_regression", "-", self.retrain_dir(3)])
+
+    def test_review_not_ready_waits_then_retries(self):
+        """③ 정답 기다리기: ④ ReviewNotReady 면 실패가 아니라 대기 → 정답이 오면 다시 해서 재학습."""
+        self.w.patch(review_missing=["5"])
+        r = jobs.train_flow(day="5", tag="t1")
+        self.assertEqual(r["waiting"], 5)
+        self.assertEqual(self.train_log(), [])                               # 학습하지 않음
+        msgs = [a["message"] for a in self.w.alerts("pipeline")]
+        self.assertEqual(len(msgs), 1)
+        self.assertTrue(msgs[0].startswith("[재학습 대기] 배치 5 · 검수 정답이 덜 옴"), msgs[0])
+        self.assertIsNone(jobs.wait_review("5", tag="정답 대기 t1"))          # 아직이면 알림은 다시 안 보냄
+        self.assertEqual(len(self.w.alerts("pipeline")), 1)
+        self.w.patch(review_missing=[])
+        plan = jobs.wait_review("5", tag="정답 대기 t1")
+        self.assertEqual(plan, {"batch": 5, "folder": self.retrain_dir(5)})
+        jobs.train_flow(day="5")
+        self.assertEqual(self.train_log()[-1][4], self.retrain_dir(5))
+        self.assertEqual(self.w.read()["champion"], "4")
 
     def test_reload_mismatch_is_error(self):
         self.w.patch(api_down=False)
@@ -678,7 +713,7 @@ class TrainTests(Base):
 
 class DriftTests(Base):
     def test_finished_day_checked_once(self):
-        self.w.write_day_file("5")
+        self.w.write_batch_file("5")
         self.w.add_predictions(T0, 100, 5, "3", day=5, span=timedelta(minutes=1))
         sending = T0 + timedelta(seconds=70)             # 마지막 판정 10초 뒤: 아직 송신 중으로 본다
         self.assertIsNone(jobs.drift_once(now=sending))
@@ -689,7 +724,7 @@ class DriftTests(Base):
         self.assertEqual([x for x in self.w.read()["log"] if x[0] == "train"], [])
 
     def test_drift_batch_triggers_retrain(self):
-        self.w.write_day_file("drift")
+        self.w.write_batch_file("drift")
         self.w.patch(drift_share={"drift": 0.276})
         self.w.add_predictions(T0 - timedelta(hours=1), 100, 3, "3", day=5, ts_format="naive")   # 앞서 보낸 5일차
         r = jobs.drift_once({"day": "drift"}, now=T0)
@@ -700,13 +735,13 @@ class DriftTests(Base):
         self.assertEqual(r["judged"], [])
         self.assertEqual(self.w.read()["champion"], "4")  # 재학습 → 게이트 통과 → 승격
         self.assertEqual(len(self.w.alerts("model")), 1)
-        train = [x for x in self.w.read()["log"] if x[0] == "train"]
-        self.assertEqual(train[-1][3], 5)                  # 변형 배치 앞 숫자 일차(5)까지 누적 재학습
+        train = self.w.train_log()
+        self.assertEqual(train[-1][4], str(self.w.dir / "data" / "retrain" / "batch_05"))   # 변형 배치 앞 숫자 배치(5)로 재학습 폴더
 
     def test_drift_items_named_in_alert(self):
         """④ 가 drift_items 에 항목별 결과를 남기면 알림에 '주요 항목 n/4 넘음 (이름)' 으로 적는다.
         임계값 없이 거리만 기록한 항목(exceeded NULL)은 판정 항목이 아니라 세지 않는다."""
-        self.w.write_day_file("5")
+        self.w.write_batch_file("5")
         items = [["쓰기 멈춤", 1], ["복제·여분 삭제", 0], ["삭제 오류", 1], ["삭제 뒤 저장", 0], ["흐름 전체", None]]
         self.w.patch(drift_share={"5": 0.5}, drift_items={"5": items})
         r = jobs.drift_once({"day": "5"}, now=T0)
@@ -718,7 +753,7 @@ class DriftTests(Base):
 
     def test_drift_items_of_older_check_not_mixed(self):
         """같은 일차를 다시 재면 가장 최근 검사(같은 ts)의 항목만 읽는다."""
-        self.w.write_day_file("5")
+        self.w.write_batch_file("5")
         con = sqlite3.connect(self.w.db)
         con.execute("INSERT INTO drift (ts, day, drift_share, detected, report_path) VALUES "
                     "('2026-12-17 01:00:00', '5', 0.25, 0, 'r.html')")
@@ -735,11 +770,11 @@ class DriftTests(Base):
             self.assertEqual(opsdb.drift_judged(con, "5", None), [])
 
     def test_numeric_day_drift_trains_until_that_day(self):
-        self.w.write_day_file("7")
+        self.w.write_batch_file("7")
         self.w.patch(drift_share={"7": 0.31})
         jobs.drift_once({"day": "7"})
-        train = [x for x in self.w.read()["log"] if x[0] == "train"]
-        self.assertEqual(train[-1][3], 7)                  # drift_dag 가 검사한 일차 그대로
+        train = self.w.train_log()
+        self.assertEqual(train[-1][4], str(self.w.dir / "data" / "retrain" / "batch_07"))   # drift_dag 가 검사한 배치 그대로
 
     def test_manual_missing_file(self):
         with self.assertRaises(FileNotFoundError):
@@ -748,8 +783,8 @@ class DriftTests(Base):
     def test_noday_batch_is_drift_batch(self):
         """② 송신기 --file data/day_drift.csv 는 day 없이(NULL) 저장한다 (part2-api 1차 구현).
         시각도 ② 형식("YYYY-MM-DD HH:MM:SS", UTC) 그대로 넣는다."""
-        self.w.write_day_file("drift")
-        self.w.write_day_file("5")
+        self.w.write_batch_file("drift")
+        self.w.write_batch_file("5")
         self.w.patch(drift_share={"drift": 0.276})
         self.w.add_predictions(T0 - timedelta(minutes=30), 200, 9, "3", day=5, ts_format="naive")
         self.w.add_predictions(T0, 150, 0, "3", day=None, span=timedelta(minutes=1), ts_format="naive")
@@ -758,13 +793,13 @@ class DriftTests(Base):
         self.assertEqual((first["day"], first["detected"]), ("5", False))
         r = jobs.drift_once(now=done)                     # day 없는 150건 → "drift" 일차로 검사
         self.assertEqual((r["day"], r["detected"]), ("drift", True))
-        self.assertTrue(r["path"].endswith("day_drift.csv"), r["path"])
+        self.assertTrue(r["path"].endswith("batch_drift.csv"), r["path"])
         self.assertEqual(self.w.read()["champion"], "4")  # 재학습 → 승격
         self.assertIsNone(jobs.drift_once(now=done))      # 한 번만
 
     def test_few_noday_rows_ignored(self):
         """Swagger 로 몇 건 시험한 판정(day 없음)은 변형 배치로 보지 않는다."""
-        self.w.write_day_file("drift")
+        self.w.write_batch_file("drift")
         self.w.add_predictions(T0, 3, 0, "3", day=None, ts_format="naive")
         self.assertIsNone(jobs.drift_once(now=T0 + timedelta(minutes=10)))
 

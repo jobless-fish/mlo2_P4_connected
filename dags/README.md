@@ -54,7 +54,7 @@ python dags/common/jobs.py loop          # 감시 주기마다 감시, 드리프
 python dags/common/jobs.py monitor       # 감시 한 번
 python dags/common/jobs.py drift --day drift
 python dags/common/jobs.py train         # 송신이 끝난 마지막 일차까지 누적 재학습
-python dags/common/jobs.py train --day 5 # train.csv + day_01~05 로 재학습
+python dags/common/jobs.py train --day 5 # ④ 배치 5 재학습 폴더(data/retrain/batch_05) → ① run(retrain_dir=…)
 ```
 
 ## 2. 알림 시험 (WBS 3.2)
@@ -161,7 +161,8 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 - 집계 구간은 실행 구간(5분)에 고정한다. 같은 실행을 다시 돌려도 결과와 알림이 같다 (멱등성).
 - 롤백 판단은 **지금 champion 버전의 판정만** 센다. 롤백하면 champion 이 바뀌므로 앞 주기에 남은 나쁜 판정으로 또 롤백하지 않는다.
 - 시연 모드에서 API 를 멈추면: 다음 주기까지 ≤30초 + 응답 대기 + 재시도 10초 → 1분 안에 실패 알림 1건, 그 뒤 3분 동안 같은 알림은 다시 보내지 않는다.
-- ② 송신기는 `--file data/day_drift.csv` 로 보낸 변형 배치를 `day` 없이(NULL) 저장한다. ③ 은 day 없는 판정이 100건 이상 모이면 그 묶음을 `drift` 일차로 보고 `data/day_drift.csv` 를 검사한다. Swagger 로 몇 건 시험한 판정은 100건에 못 미쳐 검사 대상이 아니다.
+- ② 송신기는 `--file data/day_drift.csv` 로 보낸 변형 배치를 `day` 없이(NULL) 저장한다. ③ 은 day 없는 판정이 100건 이상 모이면 그 묶음을 `drift` 일차로 보고 `data/batches/batch_drift.csv` 를 검사한다.
+- 드리프트 검사 파일은 ④ 배치 파일이다 (블록 단위 운영): 배치 5 → `data/batches/batch_05.csv`. 송신이 끝났어도 배치 파일이 없는 일차는 검사하지 않는다. `data/day_NN.csv` 는 ② 24시간 재생(replay)에서만 쓴다. Swagger 로 몇 건 시험한 판정은 100건에 못 미쳐 검사 대상이 아니다.
 
 ## 4. 시연 단계별 확인 (기획서 8-2, 7-6 체크리스트)
 
@@ -169,7 +170,7 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 |---|---|---|
 | 3 준실시간 운영 | `python streamer/send.py --day 5 --rate 20 --limit 2000` | 다음 감시 주기에 Slack #alerts·MailHog 에 `[이상]` 알림 |
 | 4 실패와 재시도 | `docker compose stop api` → 재시작 | Airflow 에서 check_api_health 노란색(재시도) → 빨간색, `[실패]` 알림 1건 → 재시작 뒤 다음 주기 정상 |
-| 5 드리프트와 재학습 | 변형 배치 송신 (`python streamer/send.py --file data/day_drift.csv --rate 20`), 또는 drift_dag 를 conf `{"day": "drift"}` 로 실행 | `[드리프트]` 알림 → train_dag 자동 실행 (로그 `재학습 데이터: train.csv + day_01~NN`) → `[승격]` 또는 `[거부]` |
+| 5 드리프트와 재학습 | 변형 배치 송신 (`python streamer/send.py --file data/day_drift.csv --rate 20`), 또는 drift_dag 를 conf `{"day": "drift"}` 로 실행 | `[드리프트]` 알림 → train_dag 자동 실행 (로그 `재학습 데이터: 배치 N 재학습 폴더 …`) → `[승격]` 또는 `[거부]`. 검수 정답이 덜 왔으면 `[재학습 대기]` 뒤 다시 확인 |
 | 6 나쁜 모델과 롤백 | `python dags/common/jobs.py bad-model` (① make_bad_model + /reload) 뒤 송신 계속 | 2주기 안에 `[롤백] … champion v7 → v6`, API 가 이전 버전으로 판정 |
 
 ## 5. 다른 파트와 맞출 것 (계약 확인)
@@ -177,7 +178,7 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 ③ 은 아래 모양을 기대한다. 시험(`tests/automation_fakes.py`)의 가짜가 이 모양을 그대로 흉내 낸다.
 
 - **① training**
-  - `train.run(model_type, until_day)` 은 새 버전 번호를 돌려준다 (training_funcs v2). `until_day` 는 ③ 이 정한다 — 아래 "재학습 일차". `registry.gate(ver)` 는 `"promote"` 또는 `"reject"` 를 돌려주고 사유는 버전 태그 `gate_reason` 에 남긴다 (③ 이 읽어 `[거부]` 알림에 넣는다). `rollback()` 은 되돌린 버전을 돌려준다.
+  - `train.run(model_type, retrain_dir=폴더)` 는 새 버전 번호를 돌려준다. 폴더는 ④ 가 만든다 — 아래 "재학습 순서". ③ 은 `until_day` 를 넘기지 않는다 (같이 쓰면 ① 이 오류). `registry.gate(ver)` 는 `"promote"` 또는 `"reject"` 를 돌려주고 사유는 버전 태그 `gate_reason` 에 남긴다 (③ 이 읽어 `[거부]` 알림에 넣는다). `rollback()` 은 되돌린 버전을 돌려준다.
   - `make_bad_model()` 은 나쁜 버전을 champion 으로 지정하기 **전에 지금 champion 을 previous 로 옮긴다** (이슈 #1 요청 → 팀 공통 명세서 5-6 에 반영). 그래야 롤백하면 원래 champion(v6)으로 돌아간다.
   - 승격 알림의 F1 은 학습 run 지표 `f1` 을 읽는다 (명세서 5-3. ① 이 지금 쓰는 `valid_f1` 은 `f1` 으로 바꾸기로 함).
 - **② API** (part2-api 1차 구현 06e9cc9 과 맞춰 봄)
@@ -187,7 +188,9 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
   - `day` 는 일차 번호(int, 1 이상)이고 `--file` 로 보낸 변형 배치는 비어 있다 → 위 3절대로 ③ 이 `drift` 일차로 본다.
   - 운영 API 파드는 **1개**다 (명세서 2-2: `k8s/` 는 ⑤ 운영본, ② kind 시연은 `k8s/kind/`). `/reload` 는 요청을 받은 파드 하나만 모델을 바꾸므로, 파드가 여러 개면 나머지 파드는 옛 모델로 계속 판정하고 ③ 의 버전 확인도 어느 파드가 답하느냐에 따라 달라진다. ③ 은 `/reload` 방식을 그대로 쓴다. kind 시연에서 파드 2개를 보여 줄 때는 모델 교체를 `kubectl rollout restart` 로 한다.
 - **④ monitoring**
-  - `drift.run_drift(day, current_path)` 는 감지 여부(bool)를 돌려주고 `drift` 표에 같은 `day` 값으로 한 줄 남긴다. ③ 은 그 줄의 `drift_share` 를 알림에 쓴다. 일차는 숫자면 int(5), 변형 배치는 `"drift"` 로 넘긴다.
+  - `drift.run_drift(day, current_path)` 는 감지 여부(bool)를 돌려주고 `drift` 표에 같은 `day` 값으로 한 줄 남긴다. ③ 은 그 줄의 `drift_share` 와 `drift_items` 를 알림에 쓴다. 배치는 숫자면 int(5), 변형 배치는 `"drift"` 로 넘기고 파일은 `data/batches/batch_NN.csv`.
+  - `retrain_data.build(배치, champion_decisions(con), review_labels(con))` → `save()` 가 재학습 폴더를 만든다. 검수 정답이 덜 왔으면 `ReviewNotReady` → ③ 은 실패로 끝내지 않고 기다린다.
+  - `record.log_retrain_data(버전, 폴더)`, `baseline.save_to_mlflow(baseline.build_retrain(버전, 폴더))` 로 새 버전에 재학습 데이터와 드리프트 기준을 붙인다 (심사 전에).
 - **⑤ 통합·대시보드**
   - ⑤ 통합 `compose.yml` 이 `compose.airflow.yml` 의 서비스를 `extends` 로 그대로 가져다 쓴다 (`--profile automation`, PR #8). 저장소는 컨테이너의 `/opt/project` 로 마운트하고 `AIRFLOW__CORE__DAGS_FOLDER=/opt/project/dags`, `PYTHONPATH=/opt/project`.
   - `alerts` 표 열: `ts, kind, message, sent_to` (③ 은 표가 없으면 같은 열로 만든다).
@@ -196,19 +199,27 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
   - 재생 상태 `reports/replay/state.json` 의 `label, status, slot_start, slot_end, rows, next_drift_at` 을 ⑤ 가 읽는다. 시각은 시간대가 붙은 ISO(UTC)로 쓴다.
   - 파일 등록은 보조로 남아 있다. 파일로 올릴 때는 `python dags/common/export.py --out reports/automation` → `alerts.csv`·`dag_runs.csv` (대시보드의 '알림 이력'·'DAG 실행 상태' 형식).
 
-### 재학습 일차 (16장 #16 → training_funcs v2)
+### 재학습 순서 (블록 단위 운영, monitoring/README.md "train_dag에서 부르는 순서")
 
-① 은 송신이 어디까지 끝났는지 모르므로 ③ 이 학습에 넣을 마지막 일차(`until_day`)를 정해 `run(model_type, until_day)` 로 넘긴다.
-아직 보내지 않은 일차가 학습에 섞이면 미래 데이터 누수가 되기 때문이다. ① 은 `train.csv + day_01~NN` 을 이어 학습하고,
-게이트는 같은 범위의 마지막 20% 로 잰다 (버전 태그 `train_until_day`).
-
-| 들어온 일차 (drift_dag 검사 일차 · train_dag conf `day` · `jobs.py train --day`) | 넘기는 until_day |
+| train_dag 태스크 | 하는 일 |
 |---|---|
-| 숫자 (`5`, `"05"`) | 그 일차 그대로 |
-| `"drift"`(변형 배치) 또는 비었음 | ops.db 에서 송신이 끝난(마지막 판정 뒤 `DRIFT_QUIET_SEC` 만큼 조용한) 숫자 일차 중 가장 최근에 끝난 것 — 변형 배치 직전 일차 |
-| 끝난 숫자 일차가 없음 | 넘기지 않는다 → `run(model_type)` (train.csv 만, v1 과 같음) |
+| wait_review | 재학습할 배치를 정하고 ④ `retrain_data.build → save` 로 재학습 폴더(`data/retrain/batch_NN`)를 만든다. 검수 정답이 덜 왔으면(`ReviewNotReady`) 실패 대신 `REVIEW_WAIT_SEC`(기본 10분, 시연 30초)마다 다시 확인한다 (센서 reschedule — 기다리는 동안 워커를 잡지 않는다). 처음 기다릴 때 #pipeline 에 `[재학습 대기]` 한 번. `REVIEW_TIMEOUT_SEC`(24시간)를 넘으면 이번 재학습은 건너뛴다(skipped, champion 유지) |
+| train | ① `run(model_type, retrain_dir=폴더)`. 재학습할 배치가 없으면 `run(model_type)` (최초 학습과 같은 데이터) |
+| record | ④ `record.log_retrain_data(버전, 폴더)` · `baseline.save_to_mlflow(baseline.build_retrain(버전, 폴더))` |
+| gate → promote / reject | ① 심사(폴더의 val.csv) → 교체 또는 유지 (지금과 같음) |
 
-train 태스크 로그에 `재학습 데이터: train.csv + day_01~05 (요청 일차 'drift')` 처럼 남는다.
+재학습할 배치는 이렇게 정한다 (드리프트가 감지된 배치까지 ④ 가 최근 3배치로 데이터를 만든다):
+
+| 들어온 배치 (drift_dag 검사 배치 · train_dag conf `day` · `jobs.py train --day`) | 재학습 배치 |
+|---|---|
+| 숫자 (`1`, `"05"`) | 그 배치 그대로 |
+| `"drift"`(변형 배치) 또는 비었음 | ops.db 에서 송신이 끝난(마지막 판정 뒤 `DRIFT_QUIET_SEC` 만큼 조용한) 숫자 배치 중 가장 최근 것 |
+| 끝난 숫자 배치가 없음 | 폴더 없이 `run(model_type)` |
+
+train 로그에 `재학습 데이터: 배치 1 재학습 폴더 …/data/retrain/batch_01 (요청 일차 '1')` 처럼 남는다.
+순수 Python 스케줄러(`jobs.py loop`)도 같다: 정답을 기다리는 재학습은 드리프트 주기마다 다시 해 보고, 24시간이 지나면 `[재학습 건너뜀]` 을 알린다.
+
+보관 기간: cleanup_dag 은 판정·정답을 `KEEP_DAYS`(7일)만 남기지만, **최근 `KEEP_BATCHES`(3)배치와 지금 보내는 배치의 줄은 날짜와 상관없이 남긴다** — 배치 간격이 길어도 ④ 재학습이 최근 3배치의 판정을 읽을 수 있다.
 
 ### 팀 공통 명세서 v1.0 과 맞춤 (12.10)
 
