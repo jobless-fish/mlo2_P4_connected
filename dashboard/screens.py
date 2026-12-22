@@ -83,6 +83,9 @@ VIEWPORT_JS = """
     let changed = false;
     const vh = read('dash_vh');
     if (vh === null || Math.abs(vh - h) > 40) { write('dash_vh', h); changed = true; }
+    // 창 너비: 좁으면 카드를 두 줄로 놓는다 (기준 NARROW 를 넘나들 때만 다시 읽는다)
+    const w = win.innerWidth, vw = read('dash_vw');
+    if (vw === null || (vw < __NARROW__) !== (w < __NARROW__)) { write('dash_vw', w); changed = true; }
     if (top !== null && top > 40 && top < 400) {
       const old = read('dash_top');
       if (old === null || Math.abs(old - top) > 12) { write('dash_top', top); changed = true; }
@@ -106,18 +109,24 @@ TOP = 132        # 제목 줄 + 탭 줄 + 여백 (브라우저가 잰 값이 없
 BOTTOM = 32      # 창 아래 여유 (마지막 패널 테두리가 창 끝에 붙지 않게)
 GAP = 14
 KPI = 108
+NARROW = 1200    # 창 너비가 이보다 좁으면 카드를 두 줄로 (글자가 '정답 연결 …' 처럼 잘리지 않게)
+MIN_MAIN = 260   # 그래프 줄 최소 높이: 창이 낮아도 그래프가 납작해지지 않게 (그만큼은 아래로 내려 봄)
+MIN_SUB = 210
 _inner = [300]
 
 
 class Layout:
-    """창 높이(px)에서 KPI 줄 · 큰 그래프 줄 · 보조 줄 높이를 나눈다."""
-    def __init__(self, viewport, top=None):
+    """창 높이(px)에서 KPI 줄 · 큰 그래프 줄 · 보조 줄 높이를 나눈다. 좁은 창이면 KPI 카드는 두 줄."""
+    def __init__(self, viewport, top=None, width=None):
         viewport = max(640, min(int(viewport), 2400))
         top = TOP if not top else max(90, min(int(top) + 8, 400))   # 탭 내용 시작 + 탭 패널 안쪽 여백
-        rest = viewport - top - BOTTOM - KPI - 2 * GAP
+        self.narrow = bool(width) and int(width) < NARROW
+        self.kpi_rows = 2 if self.narrow else 1
+        self.kpi_total = KPI * self.kpi_rows + GAP * (self.kpi_rows - 1)
+        rest = viewport - top - BOTTOM - self.kpi_total - 2 * GAP
         self.viewport, self.kpi, self.top = viewport, KPI, top
-        self.main = int(rest * .56)
-        self.sub = rest - self.main
+        self.main = max(MIN_MAIN, int(rest * .56))
+        self.sub = max(MIN_SUB, rest - int(rest * .56))
         self.full = viewport - top - BOTTOM
 
 
@@ -129,14 +138,26 @@ def _cookie(name):
 
 
 def layout():
-    return Layout(_cookie('dash_vh') or 960, _cookie('dash_top') or None)
+    return Layout(_cookie('dash_vh') or 960, _cookie('dash_top') or None, _cookie('dash_vw') or None)
+
+
+def kpi_columns(L, spec):
+    """KPI 카드 칸. 좁은 창이면 두 줄로 나누고, 둘째 줄도 첫째 줄과 같은 칸 너비를 쓴다."""
+    spec = [1] * spec if isinstance(spec, int) else list(spec)
+    if not L.narrow or len(spec) < 4:
+        return st.columns(spec)
+    half = (len(spec) + 1) // 2
+    first, second = spec[:half], spec[half:]
+    cols = list(st.columns(first))
+    cols += list(st.columns(second + [1] * (len(first) - len(second))))[:len(second)]
+    return cols
 
 
 # ---------- 공통 조각 ----------
 
 def css():
     st.markdown(CSS, unsafe_allow_html=True)
-    st.html(VIEWPORT_JS, unsafe_allow_javascript=True, width=1)
+    st.html(VIEWPORT_JS.replace('__NARROW__', str(NARROW)), unsafe_allow_javascript=True, width=1)
 
 
 def panel(key, title, note=None, height=300):
@@ -240,7 +261,7 @@ def cumulative_tab():
             + (' (새 판정 다시 집계 중)' if running else '')) if computed else ''
     t, conf, labels = data['totals'], data['confusion'], data['labels']
     with st.container(key='kpi-cum'):
-        cols = st.columns(6)
+        cols = kpi_columns(L, 6)
         series = pd.DataFrame(data['by_date'])
         cols[0].metric('누적 판정', num(t['total']), border=True, height=L.kpi,
                        help=f"블록 {num(t['blocks'])}개 · {kst(t['first_ts'])} ~ {kst(t['last_ts'])} KST")
@@ -393,7 +414,7 @@ def model_tab(health=None):
     options = {str(row['model_version']): row for row in regular}
     default = str(champion.get('model_version') or regular[0]['model_version'])
     with st.container(key='kpi-model'):
-        cols = st.columns([1.5, 1, 1, 1, 1] + ([1] if health is not None else []))
+        cols = kpi_columns(L, [1.5, 1, 1, 1, 1] + ([1] if health is not None else []))
         with cols[0]:
             version = st.selectbox('볼 버전', list(options), index=list(options).index(default) if default in options else 0,
                                    format_func=lambda key: version_label(options[key], champion), key='model_version_pick')
@@ -478,7 +499,7 @@ def automation_tab():
     frame = pd.DataFrame(runs)
     with st.container(key='kpi-auto'):
         dags = live.dag_ids()
-        cols = st.columns(len(dags))
+        cols = kpi_columns(L, len(dags))
         for col, dag in zip(cols, dags):
             latest = frame[frame['dag_id'] == dag].head(1) if not frame.empty else frame
             state = latest.iloc[0]['state'] if not latest.empty else None
@@ -793,7 +814,7 @@ def drift_tab():
     checks = drift_checks(rows, patterns, retrains)
     last = checks[-1] if checks else None
     with st.container(key='kpi-drift'):
-        cols = st.columns(5)
+        cols = kpi_columns(L, 5)
         verdict = None if last is None or last['detected'] is None else ('● 드리프트' if last['detected'] else '● 정상')
         cols[0].metric('마지막 판정', verdict or '—', border=True, height=L.kpi,
                        delta=f"{unit} {last['batch']} · {kst(last['ts'])}" if last else None, delta_color='off', delta_arrow='off')

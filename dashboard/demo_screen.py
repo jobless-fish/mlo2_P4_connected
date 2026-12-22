@@ -191,7 +191,7 @@ def demo_tab():
     # 위 카드 줄(KPI)을 없애고 버튼 줄 오른쪽에 작은 카드 2개(지금 모델·드리프트 감지)만 둔다 (12/22 요청).
     # 남는 높이는 아래 패널들에 나눠 준다.
     top_h = 70
-    spare = L.main + L.sub + L.kpi - top_h
+    spare = L.main + L.sub + L.kpi_total - top_h
     L.main = int(spare * .52)
     L.sub = spare - L.main
     st.markdown(CSS, unsafe_allow_html=True)
