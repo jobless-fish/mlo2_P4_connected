@@ -9,7 +9,7 @@ import pandas as pd
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dashboard import hub_auth
+from dashboard import demo_screen, hub_auth
 from dashboard.catalog import FIELD_ALIASES, FIELD_LABELS, KINDS, PARTS
 from dashboard.storage import BOOLEAN, MAX_BYTES, Registry, normalize, parse_table, validate_mapping
 from dashboard.live import read_replay_state, display_time
@@ -162,7 +162,7 @@ def render_dataset(metadata, records):
 
 
 STREAM_TABS = ['실시간', '블록', '누적', '모델', '자동화', '드리프트', '등록 파일']
-TABS = ['실시간', '누적', '모델', '자동화', '드리프트', '등록 파일']
+TABS = ['실시간', '누적', '모델', '자동화', '드리프트', '시연', '등록 파일']
 
 
 def registered_files():
@@ -251,6 +251,9 @@ def main():
             screens.drift_tab()
     with tabs[5]:
         if tabs[5].open:
+            st.fragment(run_every='3s' if every else None)(demo_screen.demo_tab)()
+    with tabs[6]:
+        if tabs[6].open:
             with st.container(key='full-files'):
                 registered_files()
 
