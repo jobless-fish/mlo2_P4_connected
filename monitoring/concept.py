@@ -25,9 +25,9 @@ def concept_metrics(con: sqlite3.Connection, day) -> dict:
     else:
         cond_p, cond_l, args = "day = ?", "day = ?", (int(day), int(day))
     q = f"""
-    WITH p AS (SELECT block_id, is_anomaly FROM predictions
+    WITH p AS MATERIALIZED (SELECT block_id, is_anomaly FROM predictions
                WHERE rowid IN (SELECT MAX(rowid) FROM predictions WHERE {cond_p} GROUP BY block_id)),
-         l AS (SELECT block_id, label FROM labels
+         l AS MATERIALIZED (SELECT block_id, label FROM labels
                WHERE rowid IN (SELECT MAX(rowid) FROM labels WHERE {cond_l} GROUP BY block_id))
     SELECT COUNT(*) AS n,
            SUM(CASE WHEN p.is_anomaly=1 THEN 1 ELSE 0 END) AS pred_pos,
