@@ -331,6 +331,43 @@ def step_rollback(args, af: Airflow, watch: VersionWatch, log: Log) -> dict:
     return {"good": good, "bad": bad, "alert": alert, "api_back": bool(back), "started": iso(started)}
 
 
+ROLLBACK_FROM = "나쁜 모델이 API(/model)에 처음 보인 시각"
+ROLLBACK_TO = "API(/model)가 직전 버전으로 돌아온 것이 처음 보인 시각"
+
+
+def rollback_time(versions: list[dict], good: str | None, bad: str | None) -> dict | None:
+    """롤백 소요 시간 (피드백 2차 2). 시작과 끝은 늘 ROLLBACK_FROM → ROLLBACK_TO 다.
+    알림 시각이나 화면에 찍힌 초끼리 빼지 않고 api_versions.jsonl 의 밀리초 시각으로 잰다. 못 재면 None."""
+    if good is None or bad is None:
+        return None
+    start = None
+    for row in versions:
+        if start is None and row["version"] == str(bad):
+            start = row["at"]
+        elif start is not None and row["version"] == str(good):
+            sec = (datetime.fromisoformat(row["at"]) - datetime.fromisoformat(start)).total_seconds()
+            return {"from": ROLLBACK_FROM, "to": ROLLBACK_TO, "bad": str(bad), "back": str(good),
+                    "start": start, "end": row["at"], "seconds": round(sec, 1), "poll_sec": 2}
+    return None
+
+
+def receive_table(deliveries: list[dict]) -> list[str]:
+    """채널마다 받는 곳·보낸 수·도착 수·응답까지 걸린 시간 (피드백 2차 1). 받는 곳은 notify 가 detail 끝에 적는다."""
+    places = ("실제 Slack", "실제 메일 서버", "로컬 수신기", "시험 메일함", "Slack 이 아닌 주소")
+    rows: dict = {}
+    for d in deliveries:
+        last = str(d.get("detail") or "").split(" · ")[-1]
+        place = "설정 없음" if d.get("status") == "not_configured" else last if last in places else "모름"
+        rows.setdefault((d.get("channel"), place), []).append(d)
+    out = ["| 채널 | 받는 곳 | 보냄 | 도착 | 보낸 때 → 응답 (평균 · 최대) |", "|---|---|---|---|---|"]
+    for (channel, place), ds in rows.items():
+        took = [d["elapsed_ms"] for d in ds if d.get("status") == "delivered" and d.get("elapsed_ms") is not None]
+        span = f"{sum(took) / len(took):.0f} ms · {max(took)} ms" if took else "-"
+        out.append(f"| {channel} | {place} | {sum(d.get('status') != 'not_configured' for d in ds)} | "
+                   f"{sum(d.get('status') == 'delivered' for d in ds)} | {span} |")
+    return out
+
+
 def collect(args, af: Airflow, watch: VersionWatch, log: Log, since: datetime, out: Path, summary: dict) -> None:
     runs = {}
     for dag in DAGS:
@@ -421,6 +458,14 @@ def write_report(out: Path, summary: dict, runs: dict, t: dict, received: list, 
         L += ["", "## 받는 쪽에 도착한 기록", "", "| 받은 시각(KST) | 채널 | 내용 |", "|---|---|---|"]
         L += [f"| {kst(r.get('received_at'))} | {r.get('channel')} | {str(r.get('subject') or r.get('text', ''))[:110]} |"
               for r in sorted(received, key=lambda r: str(r.get("received_at")))]
+    if t["alert_delivery"]:
+        L += ["", "## 알림을 받은 환경", "", f"- {summary.get('settings', '')}", ""] + receive_table(t["alert_delivery"])
+    took = summary.get("rollback_time")
+    if took:
+        L += ["", "## 롤백 소요 시간", "",
+              f"**{took['seconds']}초** (v{took['bad']} → v{took['back']})", "",
+              f"- 시작: {took['from']} — {took['start']}", f"- 끝: {took['to']} — {took['end']}",
+              f"- /model 을 {took['poll_sec']}초마다 읽어 그만큼 오차가 있다"]
     L += ["", "## API 모델 버전 변화 (2초마다 /model)", "", "| 시각(KST) | 버전 |", "|---|---|"]
     L += [f"| {kst(v['at'])} | {v['version']} |" for v in versions]
     L += ["", "## 결과", ""] + [f"- {k}: {json.dumps(v, ensure_ascii=False)[:400]}" for k, v in summary["result"].items()]
@@ -489,6 +534,8 @@ def main(argv=None) -> int:
         time.sleep(4)
         watch.stop.set()
         summary["ended"] = iso(now())
+        done = summary["result"].get("rollback") or {}
+        summary["rollback_time"] = rollback_time(watch.rows, done.get("good"), done.get("bad"))
         for dag, was in before.items():   # 실행 전 켜짐·꺼짐 그대로
             try:
                 af.pause(dag, was)
