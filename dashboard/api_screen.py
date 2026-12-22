@@ -47,6 +47,14 @@ def _has(con, name):
     return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
+def _batch_col(con, table):
+    """배치 칸 이름. 12/22 이전 옛 일차 DB 는 같은 자리에 다른 이름을 써서, 읽기만 그 이름으로 한다 (다른 탭과 같은 처리)."""
+    cols = [r[1] for r in con.execute(f'PRAGMA table_info({table})')]
+    if 'batch' in cols:
+        return 'batch'
+    return 'day' if 'day' in cols else 'NULL'  # day-ok: 옛 일차 DB 를 읽기만 함
+
+
 def read_ops(path):
     """화면에 쓸 값을 한 번에 모은다. 표가 없으면 그 값만 None."""
     out = {'requests': None, 'kinds': None, 'p95': None, 'batches': [], 'quarantine': None, 'retrains': [], 'rollbacks': []}
@@ -62,11 +70,14 @@ def read_ops(path):
                               "COUNT(*), MIN(ts), MAX(ts) FROM api_requests").fetchone()
             out['kinds'] = [int(agg[0] or 0), int(agg[1] or 0), int(agg[2] or 0), int(agg[3] or 0)]
             out['req_count'], out['req_span'] = agg[4], (agg[5], agg[6])
-        for row in con.execute("SELECT batch, COUNT(DISTINCT block_id) n, SUM(is_anomaly) a, MIN(ts) t0, MAX(ts) t1 "
-                               "FROM predictions WHERE batch IS NOT NULL GROUP BY batch"):
-            out['batches'].append(dict(row))
+        col = _batch_col(con, 'predictions')
+        for row in con.execute(f"SELECT {col} AS batch, COUNT(DISTINCT block_id) n, SUM(is_anomaly) a, MIN(ts) t0, MAX(ts) t1 "
+                               f"FROM predictions WHERE {col} IS NOT NULL GROUP BY {col}"):
+            if str(row['batch']).isdigit():      # 옛 DB 의 숫자가 아닌 값(예: 'drift')은 배치가 아니라 뺀다
+                out['batches'].append({**dict(row), 'batch': int(row['batch'])})
         if _has(con, 'labels'):
-            labels = dict(con.execute("SELECT batch, COUNT(DISTINCT block_id) FROM labels WHERE batch IS NOT NULL GROUP BY batch").fetchall())
+            col = _batch_col(con, 'labels')
+            labels = dict(con.execute(f"SELECT {col}, COUNT(DISTINCT block_id) FROM labels WHERE {col} IS NOT NULL GROUP BY {col}").fetchall())
             for b in out['batches']:
                 b['labels'] = labels.get(b['batch'], 0)
         if out['requests'] is not None:
@@ -77,7 +88,8 @@ def read_ops(path):
                 b['path'] = con.execute("SELECT path FROM api_requests WHERE ts BETWEEN ? AND ? GROUP BY path "
                                         "ORDER BY COUNT(*) DESC LIMIT 1", (b['t0'], b['t1'])).fetchone()
         if _has(con, 'quarantine'):
-            out['quarantine'] = pd.read_sql("SELECT ts, block_id, batch, reason, detail, model_version FROM quarantine "
+            col = _batch_col(con, 'quarantine')
+            out['quarantine'] = pd.read_sql(f"SELECT ts, block_id, {col} AS batch, reason, detail, model_version FROM quarantine "
                                             "ORDER BY rowid DESC LIMIT 200", con)
         if _has(con, 'retrain_runs'):
             out['retrains'] = [dict(r) for r in con.execute("SELECT * FROM retrain_runs ORDER BY checked_at DESC LIMIT 20")]
@@ -229,7 +241,7 @@ def api_tab():
                 if q is None or q.empty:
                     S.empty('격리된 요청이 없습니다.')
                 else:
-                    view = pd.DataFrame({'시각': q.ts.map(S.kst), '블록': q.block_id.fillna('—'), '배치': q.batch.map(lambda v: '—' if pd.isna(v) else int(v)),
+                    view = pd.DataFrame({'시각': q.ts.map(S.kst), '블록': q.block_id.fillna('—'), '배치': q.batch.map(lambda v: '—' if pd.isna(v) else (int(v) if str(v).isdigit() else str(v))),
                                          '사유': q.reason.map({'unknown_template': '보류 · 처음 보는 템플릿', 'invalid_input': '거절 · 깨진 입력'}).fillna(q.reason),
                                          '내용': q.detail.map(detail_text), '모델': q.model_version.map(S.version)})
                     S.table(view, 'api_quarantine')
