@@ -9,3 +9,4 @@ pandas==2.3.3
 numpy==2.4.6       # 2.5부터는 Python 3.12 이상 (①과 같은 값)
 joblib==1.5.2
 requests==2.32.5
+xgboost-cpu==3.2.0  # ① 재학습 4종 비교에서 XGBoost 가 champion 이 될 수 있음 (Airflow 보다 먼저 넣기, 허브 #77)

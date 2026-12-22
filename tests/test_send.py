@@ -3,7 +3,6 @@
     python -m pytest tests/test_send.py -q
 """
 
-import importlib.util
 from pathlib import Path
 
 import pandas as pd
@@ -25,13 +24,10 @@ def _frame(n=50):
     return df
 
 
-def test_extra_columns_and_counts():
-    df = _frame(3).assign(E30=[0, 2, 0], E31=[0, 1, 0], broken=[0, 0, 1])
-    extra = send.extra_template_columns(df)
-    assert extra == ["E30", "E31"]  # broken·label·seq·batch 는 템플릿이 아님
-    recs = df.to_dict("records")
-    assert "E30" not in send.make_counts(recs[0], extra)          # 0 이면 안 보냄
-    assert send.make_counts(recs[1], extra)["E30"] == 2 and send.make_counts(recs[1], extra)["E31"] == 1
+def test_make_counts_only_known_templates():
+    rec = _frame(1).assign(E30=[2]).to_dict("records")[0]
+    counts = send.make_counts(rec)
+    assert list(counts) == list(FEATURES) and "E30" not in counts   # E1~E29 만 보낸다
 
 
 class _Resp:
@@ -70,19 +66,6 @@ def test_post_with_retry_gives_up(monkeypatch):
     assert send.post_with_retry(sess, "http://x", {}, 1.0) == (None, None, "failed")
 
 
-def test_make_unknown_samples():
-    spec = importlib.util.spec_from_file_location("mus", ROOT / "dev" / "make_unknown_samples.py")
-    mus = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mus)
-    df = mus.make(_frame(200), rows=100, unknown=0.1, broken=0.05, seed=1)
-    assert len(df) == 100 and (df["E30"] > 0).sum() == 10 and df["broken"].sum() == 5
-    assert ((df["E30"] > 0) & (df["broken"] == 1)).sum() == 0  # 둘이 겹치지 않음
-    assert list(df["seq"]) == list(range(100))
-
-
-# ---------------------------------------------------------------------------
-# 배치 송신 (블록 단위 운영, 12/21)
-# ---------------------------------------------------------------------------
 def _write_batch(folder: Path, n=5):
     ids = [f"blk_{i}" for i in range(n)]
     feats = ["[E5,E22,E5,E11,E9,E26]" if i % 2 else "[E5,E5,E22,E20,E3]" for i in range(n)]

@@ -18,7 +18,6 @@
      - 실패: API 가 응답하지 않음(재시도 후에도) → ③ 이 [실패] 알림
 
 --file 입력 열: block_id(또는 BlockId), E1~E29, label(0/1 또는 Success/Fail), seq(선택)
-  E1~E29 밖의 E 열(E30 등)이 있으면 0이 아닌 값만 같이 보낸다 (미지 템플릿 시연, dev/make_unknown_samples.py)
 """
 
 import argparse
@@ -58,18 +57,9 @@ def load_rows(path: Path, limit: int | None) -> pd.DataFrame:
     return df.head(limit) if limit else df
 
 
-def extra_template_columns(df: pd.DataFrame) -> list[str]:
-    """E1~E29 밖의 템플릿 열 (E30 등). 미지 템플릿 시연 파일에만 있다."""
-    known = set(FEATURES)
-    return [c for c in df.columns if re.fullmatch(r"E[1-9][0-9]*", str(c)) and c not in known]
-
-
-def make_counts(rec: dict, extra: list[str]) -> dict:
-    counts = {f: int(rec[f]) for f in FEATURES}
-    for c in extra:  # 미지 템플릿은 0이 아닐 때만 보낸다
-        if pd.notna(rec[c]) and int(rec[c]) != 0:
-            counts[c] = int(rec[c])
-    return counts
+def make_counts(rec: dict) -> dict:
+    """E1~E29 횟수만 보낸다 (팀 결정 12/22: 시연용 가짜 템플릿 E30·E31 은 쓰지 않음)."""
+    return {f: int(rec[f]) for f in FEATURES}
 
 
 def post_with_retry(session: requests.Session, url: str, payload: dict, timeout: float):
@@ -280,9 +270,6 @@ def main() -> None:
     session = requests.Session()
     interval = 1.0 / args.rate if args.rate > 0 else 0.0
     pending = collections.deque()  # (기록할 시각, block_id, label)
-    extra = extra_template_columns(df)
-    if extra:
-        log.info("미지 템플릿 열 %s 도 같이 보냅니다 (API 가 202 보류 예정)", extra)
     sent = anomalies = failed = held = rejected = 0
     latencies: list[float] = []
     failed_ids: list[str] = []
@@ -291,9 +278,7 @@ def main() -> None:
 
     for row in df.itertuples(index=False):
         rec = row._asdict()
-        payload = {"block_id": str(rec["block_id"]), "batch": batch, "counts": make_counts(rec, extra)}
-        if int(rec.get("broken") or 0):  # 깨진 입력 시연 열: 음수 값을 넣어 보낸다
-            payload["counts"]["E1"] = -1
+        payload = {"block_id": str(rec["block_id"]), "batch": batch, "counts": make_counts(rec)}
         res, ms, outcome = post_with_retry(session, url, payload, args.timeout)
         if outcome == "failed":
             failed += 1
