@@ -31,7 +31,7 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 | `training/dataset.py` | 드리프트 재학습 폴더(`retrain_dir`) 읽기, 데이터 지문 |
 | `training/compare.py` | 최초 모델 고르기: 4종 비교 → `reports/part1/model_comparison.csv|png`. `--promote` 를 붙이면 고른 모델을 등록·심사·승격 |
 | `training/models.py` | IsolationForest 를 0~1 점수로 바꾸는 래퍼 (비교 전용) |
-| `training/requirements-extra.txt` | xgboost (비교 실험 때만 설치, 팀 이미지에는 없음) |
+| `training/requirements-extra.txt` | xgboost (4종 비교에 필요. ② API·Airflow 이미지도 같은 버전) |
 | `training/demo.py` | 전체 시나리오 확인 |
 | `data_prep/hdfs/split.py` | 원본 → `data/occurrence_split/train.csv`, `test.csv`, `split_summary.json` |
 | `training/log_parser.py` | 원본 로그 한 줄 → 시각·블록 ID·EventId (템플릿 29개, 없으면 `E_UNK`). train 블록 줄 파싱·검증 → `data/parsed/train_events.parquet` |
@@ -119,7 +119,7 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 `python -m training.compare --promote` 가 4종을 `train.csv` 앞 96,000블록으로 학습하고 뒤 24,000블록으로 채점해 champion 을 정합니다.
 
 - 기준은 비용(놓친 이상 × 10 + 오경보)이 가장 낮은 모델입니다. 비용이 같으면 F1, 그다음 PR-AUC 를 봅니다.
-- ② API 가 불러올 수 있는 logreg·random_forest 중에서만 고릅니다. xgboost·isolation_forest 는 비교표에만 남습니다.
+- logreg·random_forest·xgboost 중에서 고릅니다. isolation_forest 는 비교표에만 남습니다. 비용이 가장 높고, ② API 에 ① 코드가 따로 있어야 불러올 수 있습니다.
 - 비교표는 MLflow 의 `model-comparison` 실행에, 고른 이유는 새 버전의 `version_reason` 태그에 남습니다.
 
 2026-12-21 결과 (임계값 0.4):
@@ -141,8 +141,8 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 | 버전 태그 `retrain_dir` | `none` | `retrain/batch_NN` (`DATA_DIR` 기준) |
 
 - `folder` 는 ④ `monitoring.retrain_data.save()` 가 돌려준 폴더입니다. 만드는 법은 [monitoring](../monitoring/README.md)에 있습니다.
-- `"auto"` 는 logreg 와 random_forest 를 `learn.csv` 로 학습하고 `val.csv` 로 비교해, 최초 모델과 같은 기준(비용)으로 더 좋은 쪽을 등록합니다. 비교표는 그 실행의 `evaluation/model_candidates.csv` 에 남습니다.
-- 재학습 때 다시 비교하는 이유: 최초 데이터에서 1등인 모델이 새 데이터에서도 1등은 아닙니다. 배치 1 재학습(심사 48,000블록)에서 logreg 는 F1 0.812(오경보 620), random_forest 는 0.993(오경보 18)이었습니다.
+- `"auto"` 는 4종을 `learn.csv` 로 학습하고 `val.csv` 로 비교해, 최초 모델과 같은 기준(비용)으로 가장 좋은 쪽을 등록합니다. xgboost 가 설치되지 않은 곳에서는 빼고 비교하며, 뺐다는 것을 `version_reason` 태그에 적습니다. 비교표는 그 실행의 `evaluation/model_candidates.csv` 에 남습니다.
+- 재학습 때 다시 비교하는 이유: 최초 데이터에서 1등인 모델이 새 데이터에서도 1등은 아닙니다. 배치 1 재학습(심사 48,000블록)에서 logreg 는 F1 0.812(오경보 620), random_forest 와 xgboost 는 0.993(오경보 18)이었습니다. 배치 3 재학습(심사 72,000블록)에서는 xgboost 0.974, logreg 0.863, random_forest 0.861 이었습니다 (12/22, 임계값 0.4).
 - 재학습해도 심사를 통과해 `promote` 하기 전에는 champion 이 바뀌지 않습니다.
 - 학습한 뒤 `learn.csv` 나 `val.csv` 가 바뀌면 `gate` 가 `ValueError` 로 멈춥니다. 다시 학습해야 합니다.
 - 통과 기준은 최초 학습과 같습니다 (F1 ≥ champion, 정상 블록 1,000개당 오경보 40 이하). 임계값도 0.4 그대로입니다.
@@ -232,15 +232,15 @@ MLflow 2.9 부터 Registry 의 단계(stage)는 권장되지 않고 **별칭(ali
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | **로지스틱 회귀** | 기준선 (가장 단순) | 0.941 | 1.000 | 0.970 | 0.982 | 0.969 | 77 / 0 | **77** | 가능 |
 | 랜덤 포레스트 | 이벤트 조합을 잡는 후보 | 0.937 | 1.000 | 0.968 | 0.950 | 0.966 | 83 / 0 | 83 | 가능 |
-| XGBoost | 부스팅이 RF 보다 나은지 | 0.936 | 0.995 | 0.965 | 0.993 | 0.963 | 84 / 6 | 144 | 비교 전용 |
+| XGBoost | 부스팅이 RF 보다 나은지 | 0.936 | 0.995 | 0.965 | 0.993 | 0.963 | 84 / 6 | 144 | 가능 |
 | IsolationForest | 정답 없이(비지도) 찾으면? | 0.380 | 0.968 | 0.545 | 0.839 | 0.577 | 1,958 / 40 | 2,358 | 비교 전용 |
 
 - **LR 을 최초 champion 으로 둔 이유**: 비용(놓친 이상 × 10 + 오경보)이 가장 낮습니다. 배치 1 로 재학습할 때는 같은 비교에서 RF(비용 18)가 LR(620)을 이겨 champion 이 RF 로 바뀌었습니다.
-  XGBoost 는 ② API·Airflow 이미지에 없는 라이브러리라 넣으려면 팀 합의가 필요.
+  XGBoost 도 뽑힐 수 있습니다. ② API·Airflow 이미지에 `xgboost-cpu==3.2.0`(약 19MB, 쓰는 법은 `xgboost` 와 같음)이 설치되어 있어야 합니다. API 에 먼저 넣습니다. API 에 없으면 뽑힌 모델을 불러오지 못하고, Airflow 에 없으면 빼고 비교합니다.
 - **지도학습을 택한 이유**: IsolationForest 는 F1 0.55 — 정답 라벨 없이는 오경보가 25배 많음.
 - **MCC**: 정상·이상 네 칸(TP·FP·FN·TN)을 모두 쓰는 한 숫자(-1~1). 이상이 3% 뿐이라 정확도는 무의미하고, F1 은
   TN 을 안 보므로 보조 지표로 추가. 게이트 기준은 그대로 F1.
-- 비교 전용 모델(`xgboost`, `isolation_forest`)도 `train --model` 로 등록은 되지만 게이트가 채점 없이 거부하고
+- 비교 전용 모델(`isolation_forest`)도 `train --model` 로 등록은 되지만 게이트가 채점 없이 거부하고
   `promote()` 는 `ValueError` 로 막습니다 (② API 가 못 불러오는 모델이 champion 이 되지 않게).
 
 ## 버전 번호가 나뉘는 기준

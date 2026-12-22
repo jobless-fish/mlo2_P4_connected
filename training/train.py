@@ -7,7 +7,7 @@
 실행 예 (저장소 루트):
     python -m training.train --model logreg
     python -m training.train --model random_forest --promote   # 게이트 → 승격/거부까지
-    python -m training.train --model xgboost --reason "부스팅 비교"   # 비교 전용 (게이트가 자동 거부)
+    python -m training.train --model isolation_forest --reason "비지도 비교"   # 비교 전용 (게이트가 자동 거부)
 
 최초 모델 고르기(같은 구간에서 4종 비교 → 등록·승격): python -m training.compare --promote
 """
@@ -86,7 +86,7 @@ def build_model(model_type: str, params: dict | None = None):
     elif model_type == "xgboost":
         try:
             from xgboost import XGBClassifier
-        except ImportError as e:   # 팀 공용 이미지에는 없음 (training/requirements-extra.txt)
+        except ImportError as e:
             raise ImportError("xgboost 가 없습니다: pip install -r training/requirements-extra.txt") from e
         est = Pipeline([("clf", XGBClassifier(random_state=C.RANDOM_STATE, **p))])
     else:
@@ -115,14 +115,25 @@ def pick(table: pd.DataFrame) -> tuple[str, str]:
         f"(미탐 {best['fn']:.0f} × {C.COST_FN_WEIGHT} + 오경보 {best['fp']:.0f}), F1 {best['f1']:.4f} [비용: {scores}]")
 
 
-def compare_serving(X_tr, y_tr, X_va, y_va, threshold: float = C.DEFAULT_THRESHOLD) -> pd.DataFrame:
-    """② 가 불러올 수 있는 종류(C.SERVING_MODEL_TYPES)를 같은 데이터로 학습·채점한 비교표 (model_type="auto" 가 쓴다)."""
-    rows = []
-    for name in C.SERVING_MODEL_TYPES:
-        proba = build_model(name)[0].fit(X_tr, y_tr).predict_proba(X_va)[:, 1]
+def compare_candidates(X_tr, y_tr, X_va, y_va, threshold: float = C.DEFAULT_THRESHOLD) -> pd.DataFrame:
+    """모델 4종(C.MODEL_TYPES)을 같은 데이터로 학습·채점한 비교표 (model_type="auto" 가 쓴다).
+
+    설치되지 않은 종류는 빼고 비교한다. 재학습이 멈추지 않게 하되, 뺀 것은 attrs["skipped"] 로 알린다.
+    """
+    rows, skipped = [], []
+    for name in C.MODEL_TYPES:
+        try:
+            model = build_model(name)[0]
+        except ImportError as e:
+            log.warning("비교에서 뺌 %s: %s", name, e)
+            skipped.append(name)
+            continue
+        proba = model.fit(X_tr, y_tr).predict_proba(X_va)[:, 1]
         rows.append({"model_type": name, **with_cost(evaluate(y_va, proba, threshold), y_va, proba, threshold),
-                     "serving": True})
-    return pd.DataFrame(rows)
+                     "serving": name in C.SERVING_MODEL_TYPES})
+    table = pd.DataFrame(rows)
+    table.attrs["skipped"] = skipped
+    return table
 
 
 def evaluate(y_true, proba, threshold: float = C.DEFAULT_THRESHOLD) -> dict:
@@ -243,7 +254,7 @@ def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict |
 
     반환: {"run_id", "version"(str), "model_type", "threshold", "metrics", "version_reason"}
     shuffle_labels=True 는 게이트 시험용 '나쁜 모델'(정답을 섞어 학습)이다.
-    model_type="auto" 는 서빙할 수 있는 종류를 같은 학습·검증 데이터로 비교해 비용이 가장 낮은 종류를 쓴다.
+    model_type="auto" 는 모델 4종을 같은 학습·검증 데이터로 비교해, 서빙할 수 있는 것 중 비용이 가장 낮은 종류를 쓴다.
     reason 은 사람이 남기는 메모 (예: "배치 1 드리프트 후 재학습"). 자동 사유 앞에 붙는다.
     retrain_dir 를 주면 ④ 가 만든 폴더의 learn.csv 로 학습하고 val.csv 로 평가한다.
     없으면 최초 학습과 같다 (train.csv 를 시간순 8:2).
@@ -277,8 +288,10 @@ def train_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, params: dict |
         base, base_tags = None, {}
     candidates = None
     if model_type == C.MODEL_TYPE_AUTO:
-        candidates = compare_serving(X_tr, y_tr, X_va, y_va, threshold)
+        candidates = compare_candidates(X_tr, y_tr, X_va, y_va, threshold)
         model_type, picked = pick(candidates)
+        if candidates.attrs.get("skipped"):
+            picked += f" (설치되지 않아 비교하지 못함: {', '.join(candidates.attrs['skipped'])})"
         reason = f"{reason} — {picked}" if reason else picked
         log.info(picked)
     why = _version_reason(model_type, shuffle_labels, data_ver, base, base_tags, reason, data_desc)
@@ -347,7 +360,7 @@ def _tag_new_version(client, version, why, *, threshold, model_type, data_ver, b
 def run(model_type: str = C.DEFAULT_MODEL_TYPE, retrain_dir=None) -> str:
     """[계약 v3] 학습·기록·등록 후 challenger 지정. 새 버전 번호(str)를 돌려준다. 실패 시 예외.
 
-    model_type: C.MODEL_TYPES 중 하나 또는 "auto"(서빙할 수 있는 종류를 비교해 더 좋은 쪽, 재학습용).
+    model_type: C.MODEL_TYPES 중 하나 또는 "auto"(4종을 비교해 서빙할 수 있는 것 중 가장 좋은 쪽, 재학습용).
     기본은 train.csv 만 쓴다 (최초 학습). 파일이 없으면 FileNotFoundError.
     retrain_dir: 드리프트 재학습에서만 준다. ④ retrain_data.save() 가 돌려준 폴더 (또는 DATA_DIR 기준 "retrain/batch_03").
     learn.csv 로 학습하고, gate(버전)가 같은 폴더의 val.csv 로 champion 과 비교한다.
