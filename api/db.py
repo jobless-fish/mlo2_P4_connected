@@ -47,6 +47,17 @@ CREATE TABLE IF NOT EXISTS quarantine (
     model_version TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_quarantine_ts ON quarantine(ts);
+CREATE TABLE IF NOT EXISTS api_requests (
+    ts            TEXT    NOT NULL,
+    path          TEXT    NOT NULL,
+    status        INTEGER NOT NULL,
+    ms            REAL    NOT NULL,
+    items         INTEGER,
+    held          INTEGER,
+    model_version TEXT,
+    served_by     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_api_requests_ts ON api_requests(ts);
 """
 
 
@@ -121,6 +132,14 @@ def present_ids(table: str, batch: int, path: str | None = None) -> set[str]:
         raise ValueError(f"모르는 표: {table}")
     with connect(path) as conn:
         return {r[0] for r in conn.execute(f"SELECT DISTINCT block_id FROM {table} WHERE batch = ?", (batch,))}
+
+
+def save_request(row: tuple, path: str | None = None) -> None:
+    """판정 요청 한 번의 기록 (② 대시보드 API·송신 탭: 응답 종류별 건수·응답시간 p95).
+    row: (path, status, ms, items, held, model_version, served_by). items = 요청에 든 블록 수 (/predict 는 1)."""
+    with connect(path) as conn:
+        conn.execute("INSERT INTO api_requests (ts, path, status, ms, items, held, model_version, served_by) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (now_utc(), *row))
 
 
 def save_quarantine(rows: list[tuple], path: str | None = None) -> None:
