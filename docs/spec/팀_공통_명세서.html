@@ -397,10 +397,12 @@ CREATE TABLE IF NOT EXISTS alert_timing (     -- ③ 씀(처음 쓸 때 생성) 
         <tr><td><code>rule_met_ts</code></td><td>창 처음부터 세어 알림 조건(이상 ≥ <code>ALERT_MIN_ANOMALIES</code> · 비율 ≥ <code>ALERT_RATE</code>)을 처음 채운 판정 시각</td></tr>
         <tr><td><code>decided_at</code></td><td>알림을 보내기로 정한 시각</td></tr>
         <tr><td><code>sent_at</code></td><td>보내기를 마친 시각 = 그 알림의 <code>alerts.ts</code>. 건너뛰었으면 NULL</td></tr>
-        <tr><td><code>sent_to</code>, <code>skipped</code></td><td><code>alerts.sent_to</code> 와 같음 · 건너뛴 이유 (<code>''</code> 보냄, <code>'같은 실행'</code>, <code>'쿨다운'</code>)</td></tr>
+        <tr><td><code>sent_to</code>, <code>skipped</code></td><td><code>alerts.sent_to</code> 와 같음 · 건너뛴 이유 (<code>''</code> 보냄, <code>'같은 실행'</code>, <code>'쿨다운'</code>, <code>'묶음 (구간 … 같은 장애)'</code> — 24시간 모드에서 같은 장애가 이어져 새로 알리지 않은 감시, 9-3)</td></tr>
         <tr><td><code>model_version</code></td><td>알림 문구의 모델 버전</td></tr>
       </table>
       시각은 UTC ISO (<code>2026-12-17T05:00:00+00:00</code>). 탐지 지연 = <code>sent_at − first_anomaly_ts</code> (또는 <code>sent_at − rule_met_ts</code>)</li>
+    <li><code>alert_delivery</code> (③ 만 씀, 12/21 추가): 알림 한 건의 채널별 결과. 열 <code>alert_ts</code>(= <code>alerts.ts</code>), <code>kind</code>, <code>title</code>, <code>channel</code>(<code>slack#alerts</code>·<code>slack#pipeline</code>·<code>email</code>), <code>status</code>(<code>delivered</code>·<code>failed</code>·<code>not_configured</code>), <code>at</code>(응답 받은 시각, 보낼 곳이 없으면 NULL), <code>elapsed_ms</code>, <code>detail</code>(<code>HTTP 200</code>·<code>웹훅 없음</code>·<code>SMTP_HOST 없음</code> 등, 비밀 없음). 발송처가 없어도 줄이 남는다.</li>
+    <li><code>retrain_runs</code> (③ 만 씀, 12/21 추가): 재학습 한 번 = 한 줄. 열 <code>run_id</code>(<code>train_dag/&lt;Run ID&gt;</code>), <code>drift_run_id</code>, <code>reason</code>, <code>batch</code>, <code>folder</code>, <code>candidate</code>, <code>decision</code>(<code>promote</code>·<code>reject</code>), <code>champion</code>, <code>api_version</code>, <code>api_ok</code>(0/1), <code>started_at</code>, <code>checked_at</code>. 드리프트 감지 → 정답 대기 → 후보 평가 → 승격/거부 → API 버전 확인을 Run ID 로 잇는다 (9-2).</li>
   </ul>
   <h3>8-2. 시각 형식 <span class="tag ok">확정</span></h3>
   <table>
@@ -419,31 +421,34 @@ CREATE TABLE IF NOT EXISTS alert_timing (     -- ③ 씀(처음 쓸 때 생성) 
   <h3>9-2. DAG <span class="tag ok">확정</span></h3>
   <table>
     <tr><th style="width:95px">DAG</th><th style="width:130px">주기</th><th>태스크 흐름</th></tr>
-    <tr><td><code>monitor_dag</code></td><td>5분(<code>*/5</code>), 시연 30초. catchup=False, max_active_runs=1</td><td>check_api_health → aggregate(실행 구간 고정, 멱등) → decide_alert → send_alert → check_spike → rollback(① rollback → ② /reload → [롤백] 알림)</td></tr>
-    <tr><td><code>train_dag</code></td><td>수동 / drift_dag 가 트리거</td><td>train → gate(분기) → promote → reload_api → [승격] 알림 | reject → [거부] 알림</td></tr>
-    <tr><td><code>drift_dag</code></td><td>10분, 시연 60초 (송신이 끝나 조용해진 일차 또는 conf <code>{"day": "drift"}</code>)</td><td>pick_day → run_drift(④) → 감지 시 알림 + <code>TriggerDagRunOperator(train_dag)</code></td></tr>
+    <tr><td><code>monitor_dag</code></td><td>5분(<code>*/5</code>), 시연 30초, 24시간(<code>ALWAYS_ON=1</code>) 1분. catchup=False, max_active_runs=1</td><td>check_api_health → aggregate(실행 구간 고정, 멱등) → decide_alert → send_alert → check_spike → rollback(① rollback → ② /reload → [롤백] 알림)</td></tr>
+    <tr><td><code>train_dag</code></td><td>수동 / drift_dag 가 트리거</td><td>wait_review(④ 검수 정답 대기, 정답이 덜 오면 다시 확인) → train(기본 <code>model_type="auto"</code>: ① 이 Logistic Regression·Random Forest 를 비교) → record → gate(분기) → promote → reload_api → [승격] 알림 | reject → [거부] 알림 → check_api(API <code>/model</code> 버전 = champion 확인, <code>retrain_runs</code> 한 줄)</td></tr>
+    <tr><td><code>drift_dag</code></td><td>10분, 시연 60초 (송신이 끝나 조용해진 일차 또는 conf <code>{"day": "drift"}</code>)</td><td>pick_day → run_drift(④) → 감지 시 알림 + <code>TriggerDagRunOperator(train_dag)</code>. 부른 train_dag 의 Run ID 는 <code>drift__&lt;drift_dag Run ID&gt;</code>, conf 에 <code>drift_run</code></td></tr>
   </table>
+  <p>Run ID 연결 (피드백 4, 12/21): <code>drift_dag scheduled__T</code> → <code>train_dag drift__scheduled__T</code> → <code>retrain_runs</code> 한 줄 → 롤백은 <code>[롤백] … 실행 monitor_dag/&lt;Run ID&gt;</code>. 실제 데이터로 끝까지 돈 기록: <code>docs/evidence/fullrun-local-20261221/</code>.</p>
   <h3>9-3. 기준값 (<code>.env</code>로 조정, 코드 수정 없이) </h3>
   <table>
     <tr><th style="width:200px">항목</th><th style="width:110px">평소</th><th style="width:100px">시연(DEMO_MODE=1)</th><th>비고</th></tr>
-    <tr><td>감시 주기 MONITOR_EVERY_SEC</td><td>300</td><td>30</td><td>30초 미만 금지</td></tr>
+    <tr><td>감시 주기 MONITOR_EVERY_SEC</td><td>300</td><td>30</td><td>30초 미만 금지. 24시간(<code>ALWAYS_ON=1</code>) 60</td></tr>
+    <tr><td>알림 판정 창 ALERT_WINDOW_SEC</td><td>감시 주기와 같음</td><td>같음 (30)</td><td>12/21 추가. 24시간 3000 (0.2건/초 × 50분 = 600블록, ① 운영 평가의 창). 감시 주기 이상이어야 함</td></tr>
+    <tr><td>묶음 알림 ALERT_GROUP_GAP_SEC / ALERT_REMIND_SEC</td><td>0 (끔) / 0</td><td>0 / 0</td><td>12/21 추가. 24시간 1800 / 14400: 조건이 30분 안에 다시 채워지면 같은 장애로 보고 새로 알리지 않음(<code>alert_timing.skipped='묶음 …'</code>), 4시간마다 <code>[이상 지속]</code>. 16장 #18</td></tr>
     <tr><td>알림 ALERT_RATE / ALERT_MIN_ANOMALIES</td><td>0.04 / 10건</td><td>같음</td><td><span class="tag ok">확정</span> 4%·10건 (② Day 4 실측, 16장 #9). 기획서 5% 는 쓰지 않음</td></tr>
     <tr><td>롤백 ROLLBACK_RATE / ROLLBACK_CYCLES</td><td>0.15 / 2주기</td><td>같음</td><td>현재 champion 기준 경보 비율. ROLLBACK_RATE &gt; ALERT_RATE 필수</td></tr>
     <tr><td>재시도 TASK_RETRIES / 대기</td><td>3회, 30→60→120초</td><td>1회, 10초</td><td>지수 백오프. 재시도를 다 쓴 뒤에만 실패 알림(실행당 1번)</td></tr>
-    <tr><td>같은 알림 쿨다운</td><td>0</td><td>180초</td><td>같은 종류·같은 제목(첫 " · " 앞)</td></tr>
+    <tr><td>같은 알림 쿨다운 ALERT_COOLDOWN_SEC</td><td>0</td><td>180초</td><td>같은 종류·같은 제목(첫 " · " 앞). 24시간 1800</td></tr>
     <tr><td>드리프트 주기 / 정지 판단</td><td>600초 / 300초</td><td>60초 / 20초</td><td>DRIFT_EVERY_SEC, DRIFT_QUIET_SEC</td></tr>
     <tr><td>DRIFT_SHARE_THRESHOLD</td><td>0.25</td><td>같음</td><td>③은 문구에만 사용, 판정은 ④. <span class="tag ask">합의 필요</span> 기획서 0.30</td></tr>
   </table>
   <h3>9-4. 알림 <span class="tag ok">확정</span></h3>
   <table>
     <tr><th style="width:80px">kind</th><th style="width:150px">채널</th><th>예시 문구</th></tr>
-    <tr><td>anomaly</td><td>Slack #alerts + 메일</td><td>[이상] 최근 5분 2,000건 중 112건(5.6%) · 모델 v3 · 예: blk_…</td></tr>
+    <tr><td>anomaly</td><td>Slack #alerts + 메일</td><td>[이상] 최근 5분 2,000건 중 112건(5.6%) · 모델 v3 · 감시 주기 5분 · 예: blk_…<br>24시간 묶음 중: [이상 지속] 12-21 09:00 KST 부터 4시간 계속 · 조건 충족 241번 · 다음 지속 알림 4시간 뒤 · 최근 50분 …</td></tr>
     <tr><td>pipeline</td><td>Slack #pipeline + 메일</td><td>[실패] monitor_dag.check_api_health · 3회 재시도 후 실패</td></tr>
-    <tr><td>rollback</td><td>#alerts + #pipeline + 메일</td><td>[롤백] 경보 비율 18% 2주기 연속 → champion v4 → v3</td></tr>
-    <tr><td>model</td><td>#pipeline</td><td>[승격] v3 → v4 champion · F1 0.973 / [거부] v5 · 사유 / [강제 투입] v6</td></tr>
+    <tr><td>rollback</td><td>#alerts + #pipeline + 메일</td><td>[롤백] 경보 비율 18% 2주기 연속 → champion v4 → v3 · API v3 확인 · 구간 … · 실행 monitor_dag/&lt;Run ID&gt;</td></tr>
+    <tr><td>model</td><td>#pipeline</td><td>[승격] v3 → v4 champion · F1 0.973 · API v4 확인 · 실행 train_dag/&lt;Run ID&gt; / [거부] v5 · 사유 / [강제 투입] v6</td></tr>
     <tr><td>drift</td><td>Slack #alerts</td><td>[드리프트] day_drift · 드리프트 열 비율 0.410 ≥ 0.25 → 재학습 시작</td></tr>
   </table>
-  <p>모든 알림은 <code>alerts</code> 표에 기록. 같은 DAG 실행·같은 태그의 알림은 1번만. Slack 웹훅이 비어 있으면 해당 채널은 꺼짐(오류 아님). 메일은 MailHog(<code>http://localhost:8025</code>)에서 확인.</p>
+  <p>모든 알림은 <code>alerts</code> 표에 기록하고, 채널별 결과·응답 시각은 <code>alert_delivery</code> 에 기록(8-1). 같은 DAG 실행·같은 태그의 알림은 1번만. Slack 웹훅이 비어 있으면 해당 채널은 꺼짐(오류 아님). 메일은 MailHog(<code>http://localhost:8025</code>)에서 확인.</p>
 
   <h2 style="margin-top:14px">10. 드리프트 규칙 (④) <span class="tag todo">④ 구현 예정</span></h2>
   <ul>
@@ -483,8 +488,9 @@ CREATE TABLE IF NOT EXISTS alert_timing (     -- ③ 씀(처음 쓸 때 생성) 
     <tr><td>RAW_MATRIX_PATH</td><td>①</td><td>–</td><td>원본 CSV 경로 (split.py 만 사용)</td></tr>
     <tr><td>DEMO_MODE</td><td>③</td><td>0</td><td>1 이면 시연 주기</td></tr>
     <tr><td>ALERT_RATE, ALERT_MIN_ANOMALIES, ROLLBACK_RATE, ROLLBACK_CYCLES, DRIFT_SHARE_THRESHOLD</td><td>③(④)</td><td>0.04, 10, 0.15, 2, 0.25</td><td>9-3</td></tr>
+    <tr><td>ALWAYS_ON, MONITOR_EVERY_SEC, ALERT_WINDOW_SEC, ALERT_GROUP_GAP_SEC, ALERT_REMIND_SEC, ALERT_COOLDOWN_SEC</td><td>③</td><td>비우면 모드 기본값</td><td>9-3 (12/21 판정 창·묶음 3개 추가)</td></tr>
     <tr><td>SLACK_WEBHOOK_ALERTS / _PIPELINE / _URL</td><td>③</td><td>(비밀)</td><td>하나만 쓰면 SLACK_WEBHOOK_URL</td></tr>
-    <tr><td>SMTP_HOST, SMTP_PORT, ALERT_EMAIL_TO, ALERT_EMAIL_FROM</td><td>③</td><td><code>mailhog</code>, 1025</td><td>team@hdfs-ops.local / airflow@hdfs-ops.local</td></tr>
+    <tr><td>SMTP_HOST, SMTP_PORT, ALERT_EMAIL_TO, ALERT_EMAIL_FROM</td><td>③</td><td><code>mailhog</code>, 1025</td><td>team@hdfs-ops.local / airflow@hdfs-ops.local. <code>SMTP_HOST=-</code> 이면 메일 끔 (<code>alert_delivery</code> 에 <code>not_configured</code>)</td></tr>
     <tr><td>LOCAL_MODEL_PATH</td><td>②</td><td>설정 금지</td><td>개발용 joblib</td></tr>
     <tr><td>DASHBOARD_PORT, DASHBOARD_BIND_ADDRESS, DASHBOARD_PASSWORD</td><td>⑤</td><td>8501, 127.0.0.1, (비밀)</td><td></td></tr>
     <tr><td>MLFLOW_DISABLE_AGENT_HINT</td><td>전원</td><td>1</td><td>MLflow 3.18 안내 로그 끄기</td></tr>
@@ -566,7 +572,7 @@ CREATE TABLE IF NOT EXISTS alert_timing (     -- ③ 씀(처음 쓸 때 생성) 
       <td>12/14 합의 (준범 #43, 어진 #45): 정답 출처 = day 파일 <code>label</code> (ops.db labels 는 7일 뒤 삭제돼 못 씀), 범위 = 전체 누적, 마지막 일차는 <b>③ 이 넘김</b> (① 혼자서는 송신이 끝난 일차를 몰라 미래 데이터 누수 위험). drift_dag conf 의 <code>day</code> 를 ③ <code>jobs.train</code> 이 전달, 비어 있으면 ops.db 의 송신 끝난 마지막 일차, <code>"drift"</code> 면 그 앞 숫자 일차.
       ① 반영: 6-1 <code>run(model_type, until_day=None)</code> (계약 <code>training_funcs</code> v2). ③ <code>jobs.train</code>·train_dag 전달도 반영 완료 (③ PR #25·#28, main 5d78bf5: 송신이 끝난 마지막 일차까지 누적 학습, conf <code>day</code> 또는 <code>jobs.py train --day 5</code>)</td><td>①③④</td></tr>
     <tr><td>17</td><td>판정 기준값 <span class="tag ok">반영</span></td><td>12/14 합의 (준범 #56): 0.5 → <b>0.4</b>. ① <code>DEFAULT_THRESHOLD</code> 0.4 로 변경 → 이후 학습(③ 재학습 포함)은 모두 태그 <code>threshold=0.4</code>. ① 실측(12/14, <code>training.ops_eval</code>): 검증 구간에서 0.4 가 비용 최소(미탐 64 → 17, 오탐 0, F1 0.9725 → 0.9928), 운영 10일치 확인에서도 하루 미탐 블록 21.8 → 3.7, 오탐 0.4 그대로, 알림 창 수 같음</td><td>제안: 기준값 0.4 (<code>train --threshold 0.4</code> 로 새 버전 → 게이트). 코드 기본값·API 변경 없음 (버전 태그로 전달). 근거 <code>docs/evidence/part1_ops_eval.md</code> 1-4</td><td>①②③</td></tr>
-    <tr><td>18</td><td>일일 알림 예산 <span class="tag ok">반영</span></td><td>판정 단위 = 블록, 장애 시작 = 창 안에서 알림 조건을 처음 채운 블록. 600블록(50분) 창 기준 알림 창 수: 24시간 환산 0~10.5건, 5일차만 27.8건. 24시간 쿨다운 30분 &lt; 창 50분이라 같은 장애 반복 알림을 못 줄임</td><td>12/14 합의 (준범 #56): <code>[이상]</code> 알림 24시간 12건 (운영자 건당 10분, 하루 2시간 가정). 같은 장애 진행 중 쿨다운 2시간 이상 또는 묶음 알림은 ③ 검토 중. 비용 가정: 미탐 블록 10, 오탐 블록 1</td><td>①③</td></tr>
+    <tr><td>18</td><td>일일 알림 예산 <span class="tag ok">반영</span></td><td>판정 단위 = 블록, 장애 시작 = 창 안에서 알림 조건을 처음 채운 블록. 600블록(50분) 창 기준 알림 창 수: 24시간 환산 0~10.5건, 5일차만 27.8건. 24시간 쿨다운 30분 &lt; 창 50분이라 같은 장애 반복 알림을 못 줄임</td><td>12/14 합의 (준범 #56): <code>[이상]</code> 알림 24시간 12건 (운영자 건당 10분, 하루 2시간 가정). 비용 가정: 미탐 블록 10, 오탐 블록 1.<br>③ 반영 (12/21, 피드백 1): 24시간 모드 판정 창 50분(600블록) + 묶음 알림(30분 안에 다시 채우면 같은 장애, 4시간마다 <code>[이상 지속]</code>). 5일차 27.8건 → <b>6.0건</b>(24시간), 첫 알림은 장애 시작 0.5분 뒤, 10일 모두 12건 안 (쿨다운 2시간은 12.0건). 이전 1분 창은 0.2건/초에서 12블록이라 10일 내내 0건이었음. 근거 <code>docs/evidence/part3_alert_budget.md</code></td><td>①③</td></tr>
   </table>
 
   <h2 style="margin-top:14px">부록 B. 파트별 연결 체크리스트</h2>
