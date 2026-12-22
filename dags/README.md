@@ -69,6 +69,29 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 MailHog 두 곳에 도착한 것이다. 빠진 곳이 있으면 `"hint"` 대로 `.env` 의
 `SLACK_WEBHOOK_PIPELINE`(또는 `SLACK_WEBHOOK_URL`)·`SMTP_HOST` 를 확인한다. 모든 알림은 `db/ops.db` 의 `alerts` 표에도 남는다.
 
+### 받은 알림에 적힌 수신 환경
+
+보내는 글 끝줄에 어떤 환경에서 나간 알림인지 적힌다. 받는 곳은 웹훅·메일 서버 주소로 가리고, 주소 자체는 적지 않는다.
+
+```
+(시연) [이상] 최근 30초 145건 중 145건(100.0%) · 모델 v3 · 감시 주기 30초 · …
+수신 환경: 시연 모드 · 감시 30초마다 · 판정 창 30초 · 받는 곳 실제 Slack · 보낸 시각 12-22 10:32:03 KST
+```
+
+| 모드 | 감시 주기 | 판정 창 |
+|---|---|---|
+| 시연 모드 (`DEMO_MODE=1`) | 30초 | 30초 |
+| 평소 운영 | 5분 | 5분 |
+| 24시간 운영 (`ALWAYS_ON=1`) | 1분 | 최근 50분 |
+
+- 받는 곳: `실제 Slack` · `로컬 수신기` · `실제 메일 서버` · `시험 메일함`(MailHog 등) · `Slack 이 아닌 주소`. `alert_delivery.detail` 끝에도 남는다 (예: `HTTP 200 · 실제 Slack`).
+- `alerts` 표의 문구는 바뀌지 않는다.
+- 지금까지 어떤 알림을 어디서 받았는지: [알림을 받은 환경](../docs/evidence/fullrun-local-20261222/README.md#알림을-받은-환경-피드백-2차-1)
+
+### 롤백 소요 시간의 기준
+
+**시작은 나쁜 모델이 API(`/model`)에 처음 보인 시각, 끝은 API 가 직전 버전으로 돌아온 것이 처음 보인 시각이다.** `fullrun.py` 가 이 기준으로 재서 `RUN.md` 와 `summary.json`(`rollback_time`)에 적는다. 알림 시각으로 재지 않는다.
+
 ### 실제 메일함으로 보내기
 
 기본은 MailHog(가짜 메일함, http://localhost:8025)라 로그인·암호화가 없다. 실제 메일함으로 받으려면 `.env` 에 메일 서버와 계정을 넣는다.
@@ -256,7 +279,7 @@ python -m unittest discover -s tests -p "test_automation*.py" -v
 |---|---|
 | 3 준실시간 운영 | 송신 시작 32초 뒤 `[이상] 최근 30초 416건 중 24건(5.8%) · 모델 v1` → #alerts·메일 |
 | 6 나쁜 모델과 롤백 | `[강제 투입] v2` 뒤 **50초** 만에 `[롤백] … champion v2 → v1`, ② `/model` 이 v1 로 돌아옴 (WBS 3.5: 약 2분 안) |
-| 4 실패와 재시도 | API 중지 **28초** 뒤 `[실패] … 1회 재시도 후 실패` 1건 → 75초 멈춰 있어도 1건 (WBS 3.4: 1분 안 1건) |
+| 4 실패와 재시도 | (시연 모드, 가짜 Slack·메일로 받음) API 중지 **28초** 뒤 `[실패] … 1회 재시도 후 실패` 1건 → 75초 멈춰 있어도 1건 (WBS 3.4: 1분 안 1건) |
 | 5 드리프트와 재학습 | 실제 배치 1 로 끝까지 돈 기록은 [docs/evidence/fullrun-local-20261221](../docs/evidence/fullrun-local-20261221/README.md) |
 
 - `predictions.ts`(시간대 없는 UTC)·`model_version`·`/reload`·`/health` 503 모두 ③ 과 맞았다.
@@ -369,5 +392,5 @@ bash dags/fullrun_server.sh
 
 로컬에서 실제 HDFS 데이터로 돌린 기록:
 
-- [docs/evidence/fullrun-local-20261222/](../docs/evidence/fullrun-local-20261222/README.md): 고치지 않은 main `d45b449`. 드리프트 검사(120,000블록) 약 17초, 롤백 뒤 API 복귀 49초
+- [docs/evidence/fullrun-local-20261222/](../docs/evidence/fullrun-local-20261222/README.md): 고치지 않은 main `d45b449`. 드리프트 검사(120,000블록) 약 17초, 롤백 소요 시간 48.2초
 - [docs/evidence/fullrun-local-20261221/](../docs/evidence/fullrun-local-20261221/README.md): 확정 라벨을 실제로 기다린 기록. ④ `monitoring/concept.py` SQL 을 로컬에서만 고친 상태였고, 그 수정은 #51·#52 로 main 에 들어갔다
