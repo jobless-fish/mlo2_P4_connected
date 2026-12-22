@@ -147,11 +147,13 @@ ARTIFACT_RULES = "rules.json"             # 즉시 경보 이벤트 목록
 
 DEFAULT_THRESHOLD = 0.4             # 12/14 0.5 → 0.4 (16장 #17, 검증 구간 비용 최소). 새 버전 태그 threshold 로 ② 에 전달
 DEFAULT_MODEL_TYPE = "random_forest"
-MODEL_TYPE_AUTO = "auto"            # SERVING_MODEL_TYPES 를 같은 데이터로 비교해 비용이 가장 낮은 종류로 학습 (재학습용)
+MODEL_TYPE_AUTO = "auto"            # MODEL_TYPES 를 같은 데이터로 비교해, 서빙할 수 있는 것 중 비용이 가장 낮은 종류로 학습 (재학습용)
 MODEL_TYPES = ("logreg", "random_forest", "xgboost", "isolation_forest")
 # ② API·Airflow 이미지가 불러올 수 있는 모델만 champion 이 될 수 있다.
-# xgboost(별도 라이브러리)·isolation_forest(① 래퍼)는 비교 실험 전용 → 게이트가 자동 거부
-SERVING_MODEL_TYPES = ("logreg", "random_forest")
+# xgboost 는 ② API·Airflow 이미지에 같은 버전(xgboost-cpu==3.2.0)이 설치되어 있어야 한다.
+# isolation_forest(① 래퍼)는 비교 전용 → 비교표에만 남고 게이트가 자동 거부
+SERVING_MODEL_TYPES = ("logreg", "random_forest", "xgboost")
+STREAM_MODEL_TYPES = ("logreg", "random_forest")   # 로그 단위 실험 (운영에는 쓰지 않음)
 
 GATE_F1_TOLERANCE = 0.0             # challenger F1 >= champion F1 - 허용오차
 GATE_PROMOTE = "promote"

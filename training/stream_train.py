@@ -75,8 +75,8 @@ def train_stream_and_register(model_type: str = C.DEFAULT_MODEL_TYPE, *, snapsho
     """반환: {"run_id", "version", "model_type", "threshold", "threshold_choice", "metrics"}. 경로 생략 시 config 값."""
     rules_path, events_path = rules_path or C.RULES_FILE, events_path or C.TRAIN_EVENTS_FILE
     train_path = train_path or C.TRAIN_FILE
-    if model_type not in C.SERVING_MODEL_TYPES:
-        raise ValueError(f"로그 단위 모델은 {C.SERVING_MODEL_TYPES} 만: {model_type}")
+    if model_type not in C.STREAM_MODEL_TYPES:
+        raise ValueError(f"로그 단위 모델은 {C.STREAM_MODEL_TYPES} 만: {model_type}")
     snapshot_path = Path(snapshot_path) if snapshot_path else latest_snapshot(C.SNAPSHOT_DIR)
     mlflow.set_tracking_uri(C.MLFLOW_TRACKING_URI)
     mlflow.set_experiment(C.EXPERIMENT_NAME)
@@ -234,7 +234,7 @@ def gate_stream_detail(version: str, replay: StreamReplay | None = None) -> dict
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--model", choices=C.SERVING_MODEL_TYPES, default=C.DEFAULT_MODEL_TYPE)
+    p.add_argument("--model", choices=C.STREAM_MODEL_TYPES, default=C.DEFAULT_MODEL_TYPE)
     p.add_argument("--threshold", type=float, default=None, help="생략하면 검증 재생으로 자동 선택")
     p.add_argument("--snapshot", default=None)
     p.add_argument("--reason")

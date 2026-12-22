@@ -1,7 +1,7 @@
 """최초 모델 고르기: 같은 학습·검증 구간에서 모델 4종을 비교하고, 가장 좋은 모델을 champion 으로 올린다.
 
 고르는 기준: ② API 가 불러올 수 있는 종류(C.SERVING_MODEL_TYPES) 중 검증 비용(미탐 × 10 + 오경보)이 가장 낮은 모델.
-비용이 같으면 F1, 그다음 PR-AUC 가 높은 쪽. xgboost·isolation_forest 는 비교표에는 남지만 고르지 않는다.
+비용이 같으면 F1, 그다음 PR-AUC 가 높은 쪽. isolation_forest 는 비교표에는 남지만 고르지 않는다.
 
     python -m training.compare                 # 비교만 (등록 없음). 설치된 모델 전부
     python -m training.compare --register      # 4종 비교 → 고른 모델 등록 (challenger)
