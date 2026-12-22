@@ -1,0 +1,172 @@
+[
+ {
+  "alert_ts": "2026-12-22T01:10:34+00:00",
+  "kind": "model",
+  "title": "[승격] v1 champion",
+  "channel": "slack#pipeline",
+  "status": "delivered",
+  "at": "2026-12-22T01:10:34.730+00:00",
+  "elapsed_ms": 1,
+  "detail": "HTTP 200"
+ },
+ {
+  "alert_ts": "2026-12-22T01:16:04+00:00",
+  "kind": "anomaly",
+  "title": "[이상] 최근 30초 3,451건 중 154건(4.5%)",
+  "channel": "slack#alerts",
+  "status": "delivered",
+  "at": "2026-12-22T01:16:04.233+00:00",
+  "elapsed_ms": 3,
+  "detail": "HTTP 200"
+ },
+ {
+  "alert_ts": "2026-12-22T01:16:04+00:00",
+  "kind": "anomaly",
+  "title": "[이상] 최근 30초 3,451건 중 154건(4.5%)",
+  "channel": "email",
+  "status": "delivered",
+  "at": "2026-12-22T01:16:04.240+00:00",
+  "elapsed_ms": 6,
+  "detail": "127.0.0.1:11025 수락"
+ },
+ {
+  "alert_ts": "2026-12-22T01:24:34+00:00",
+  "kind": "anomaly",
+  "title": "[이상] 최근 30초 2,656건 중 680건(25.6%)",
+  "channel": "slack#alerts",
+  "status": "delivered",
+  "at": "2026-12-22T01:24:34.697+00:00",
+  "elapsed_ms": 3,
+  "detail": "HTTP 200"
+ },
+ {
+  "alert_ts": "2026-12-22T01:24:34+00:00",
+  "kind": "anomaly",
+  "title": "[이상] 최근 30초 2,656건 중 680건(25.6%)",
+  "channel": "email",
+  "status": "delivered",
+  "at": "2026-12-22T01:24:34.703+00:00",
+  "elapsed_ms": 6,
+  "detail": "127.0.0.1:11025 수락"
+ },
+ {
+  "alert_ts": "2026-12-22T01:30:21+00:00",
+  "kind": "drift",
+  "title": "[드리프트] 1일차",
+  "channel": "slack#alerts",
+  "status": "delivered",
+  "at": "2026-12-22T01:30:21.648+00:00",
+  "elapsed_ms": 4,
+  "detail": "HTTP 200"
+ },
+ {
+  "alert_ts": "2026-12-22T01:31:39+00:00",
+  "kind": "model",
+  "title": "[승격] v1 → v2 champion",
+  "channel": "slack#pipeline",
+  "status": "delivered",
+  "at": "2026-12-22T01:31:39.324+00:00",
+  "elapsed_ms": 2,
+  "detail": "HTTP 200"
+ },
+ {
+  "alert_ts": "2026-12-22T01:31:48+00:00",
+  "kind": "model",
+  "title": "[강제 투입] v3 champion",
+  "channel": "slack#pipeline",
+  "status": "delivered",
+  "at": "2026-12-22T01:31:48.493+00:00",
+  "elapsed_ms": 1,
+  "detail": "HTTP 200"
+ },
+ {
+  "alert_ts": "2026-12-22T01:32:03+00:00",
+  "kind": "anomaly",
+  "title": "[이상] 최근 30초 145건 중 145건(100.0%)",
+  "channel": "slack#alerts",
+  "status": "delivered",
+  "at": "2026-12-22T01:32:03.880+00:00",
+  "elapsed_ms": 3,
+  "detail": "HTTP 200"
+ },
+ {
+  "alert_ts": "2026-12-22T01:32:03+00:00",
+  "kind": "anomaly",
+  "title": "[이상] 최근 30초 145건 중 145건(100.0%)",
+  "channel": "email",
+  "status": "delivered",
+  "at": "2026-12-22T01:32:03.887+00:00",
+  "elapsed_ms": 6,
+  "detail": "127.0.0.1:11025 수락"
+ },
+ {
+  "alert_ts": "2026-12-22T01:32:36+00:00",
+  "kind": "rollback",
+  "title": "[롤백] 경보 비율 100.0% 이상 2주기 연속 → champion v3 → v2",
+  "channel": "slack#alerts",
+  "status": "delivered",
+  "at": "2026-12-22T01:32:36.542+00:00",
+  "elapsed_ms": 1,
+  "detail": "HTTP 200"
+ },
+ {
+  "alert_ts": "2026-12-22T01:32:36+00:00",
+  "kind": "rollback",
+  "title": "[롤백] 경보 비율 100.0% 이상 2주기 연속 → champion v3 → v2",
+  "channel": "slack#pipeline",
+  "status": "delivered",
+  "at": "2026-12-22T01:32:36.543+00:00",
+  "elapsed_ms": 1,
+  "detail": "HTTP 200"
+ },
+ {
+  "alert_ts": "2026-12-22T01:32:36+00:00",
+  "kind": "rollback",
+  "title": "[롤백] 경보 비율 100.0% 이상 2주기 연속 → champion v3 → v2",
+  "channel": "email",
+  "status": "delivered",
+  "at": "2026-12-22T01:32:36.548+00:00",
+  "elapsed_ms": 4,
+  "detail": "127.0.0.1:11025 수락"
+ },
+ {
+  "alert_ts": "2026-12-22T01:36:04+00:00",
+  "kind": "anomaly",
+  "title": "[이상] 최근 30초 433건 중 23건(5.3%)",
+  "channel": "slack#alerts",
+  "status": "delivered",
+  "at": "2026-12-22T01:36:04.706+00:00",
+  "elapsed_ms": 2,
+  "detail": "HTTP 200"
+ },
+ {
+  "alert_ts": "2026-12-22T01:36:04+00:00",
+  "kind": "anomaly",
+  "title": "[이상] 최근 30초 433건 중 23건(5.3%)",
+  "channel": "email",
+  "status": "delivered",
+  "at": "2026-12-22T01:36:04.710+00:00",
+  "elapsed_ms": 4,
+  "detail": "127.0.0.1:11025 수락"
+ },
+ {
+  "alert_ts": "2026-12-22T01:42:04+00:00",
+  "kind": "anomaly",
+  "title": "[이상] 최근 30초 451건 중 20건(4.4%)",
+  "channel": "slack#alerts",
+  "status": "delivered",
+  "at": "2026-12-22T01:42:04.582+00:00",
+  "elapsed_ms": 3,
+  "detail": "HTTP 200"
+ },
+ {
+  "alert_ts": "2026-12-22T01:42:04+00:00",
+  "kind": "anomaly",
+  "title": "[이상] 최근 30초 451건 중 20건(4.4%)",
+  "channel": "email",
+  "status": "delivered",
+  "at": "2026-12-22T01:42:04.587+00:00",
+  "elapsed_ms": 5,
+  "detail": "127.0.0.1:11025 수락"
+ }
+]

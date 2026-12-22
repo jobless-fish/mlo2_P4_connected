@@ -48,13 +48,13 @@ def api(tmp_path, monkeypatch):
     importlib.reload(api.main)
     data = tmp_path / "data"
     data.mkdir()
-    for day in (1, 2):
+    for batch in (1, 2):
         Xd = pd.DataFrame(rng.integers(0, 5, size=(1500, 29)), columns=FEATURES)  # 1,000건 묶음 2번
-        Xd.insert(0, "seq", range(len(Xd)))
-        Xd.insert(0, "block_id", [f"blk_{day}_{i}" for i in range(len(Xd))])
-        Xd["label"] = (Xd["E20"] > 2).astype(int)
-        Xd["day"] = day
-        Xd.to_csv(data / f"day_{day:02d}.csv", index=False)
+        ids = [f"blk_{batch}_{i}" for i in range(len(Xd))]
+        trace = ["[" + ",".join(e for e in FEATURES for _ in range(row[e])) + "]" for row in Xd.to_dict("records")]
+        pd.DataFrame({"BlockId": ids, "Features": trace}).to_csv(data / f"batch_{batch:02d}.csv", index=False)
+        pd.DataFrame({"BlockId": ids, "Label": np.where(Xd["E20"] > 2, "Fail", "Success")}).to_csv(
+            data / f"batch_{batch:02d}_truth.csv", index=False)
     with TestClient(api.main.app) as c:
         yield c, tmp_path
 
@@ -70,13 +70,13 @@ def test_main_end_to_end(api, monkeypatch, mode):
     _wire(monkeypatch, client)
     out = tmp / "out"
     limit = ["--limit", "50"] if mode == "single" else []
-    results = measure.main(["--days", "1", "2", "--data-dir", str(tmp / "data"), "--api", "http://testserver",
+    results = measure.main(["--batches", "1", "2", "--batches-dir", str(tmp / "data"), "--api", "http://testserver",
                             "--mode", mode, "--out", str(out), *limit])
-    assert [r.day for r in results] == [1, 2]
+    assert [r.batch for r in results] == [1, 2]
     assert all(r.failed == 0 and r.model_version == "9" for r in results)
     assert all(r.recall > 0.8 for r in results)  # 정답 규칙을 배운 모델이라 잘 맞아야 한다
     assert results[0].rows == (50 if mode == "single" else 1500)
-    assert (out / "measure.csv").exists() and "② Day 4 실측 결과" in (out / "measure.md").read_text("utf-8")
+    assert (out / "measure.csv").exists() and "② 배치 실측 결과" in (out / "measure.md").read_text("utf-8")
     # batch 기본은 DB에 남기지 않는다. single 은 /predict 라서 API가 항상 기록한다.
     db = tmp / "ops.db"
     count = sqlite3.connect(db).execute("SELECT COUNT(*) FROM predictions").fetchone()[0] if db.exists() else 0
@@ -86,8 +86,8 @@ def test_main_end_to_end(api, monkeypatch, mode):
 def test_save_writes_predictions_and_labels(api, monkeypatch):
     client, tmp = api
     _wire(monkeypatch, client)
-    measure.main(["--days", "1", "--data-dir", str(tmp / "data"), "--api", "http://testserver",
+    measure.main(["--batches", "1", "--batches-dir", str(tmp / "data"), "--api", "http://testserver",
                   "--out", str(tmp / "out"), "--save"])
     con = sqlite3.connect(tmp / "ops.db")
-    assert con.execute("SELECT COUNT(*) FROM predictions WHERE day=1").fetchone()[0] == 1500
-    assert con.execute("SELECT COUNT(*) FROM labels WHERE day=1").fetchone()[0] == 1500
+    assert con.execute("SELECT COUNT(*) FROM predictions WHERE batch=1").fetchone()[0] == 1500
+    assert con.execute("SELECT COUNT(*) FROM labels WHERE batch=1").fetchone()[0] == 1500

@@ -3139,7 +3139,7 @@
    "state": "success",
    "tasks": [
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T08:53:21.954839+00:00",
      "end_date": "2026-12-21T08:53:22.086403+00:00",
@@ -3213,7 +3213,7 @@
      "try_number": 0
     },
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T08:54:01.236549+00:00",
      "end_date": "2026-12-21T08:54:01.411140+00:00",
@@ -3245,7 +3245,7 @@
    "state": "success",
    "tasks": [
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T08:55:00.660614+00:00",
      "end_date": "2026-12-21T08:55:00.864148+00:00",
@@ -3326,7 +3326,7 @@
      "try_number": 0
     },
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T08:56:01.002491+00:00",
      "end_date": "2026-12-21T08:56:01.183275+00:00",
@@ -3379,7 +3379,7 @@
      "try_number": 0
     },
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T08:57:00.483100+00:00",
      "end_date": "2026-12-21T08:57:00.686804+00:00",
@@ -3425,7 +3425,7 @@
      "try_number": 0
     },
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T08:58:00.671045+00:00",
      "end_date": "2026-12-21T08:58:00.919079+00:00",
@@ -3485,7 +3485,7 @@
      "try_number": 0
     },
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T08:59:00.789512+00:00",
      "end_date": "2026-12-21T08:59:00.992968+00:00",
@@ -3510,7 +3510,7 @@
    "state": "success",
    "tasks": [
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T09:00:00.963434+00:00",
      "end_date": "2026-12-21T09:00:01.189160+00:00",
@@ -3591,7 +3591,7 @@
      "try_number": 0
     },
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T09:01:01.120922+00:00",
      "end_date": "2026-12-21T09:01:01.336779+00:00",
@@ -3623,7 +3623,7 @@
      "try_number": 0
     },
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T09:02:01.425567+00:00",
      "end_date": "2026-12-21T09:02:01.707816+00:00",
@@ -3697,7 +3697,7 @@
      "try_number": 0
     },
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T09:03:00.400290+00:00",
      "end_date": "2026-12-21T09:03:00.572171+00:00",
@@ -3750,7 +3750,7 @@
      "try_number": 0
     },
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T09:04:00.650607+00:00",
      "end_date": "2026-12-21T09:04:00.838254+00:00",
@@ -3803,7 +3803,7 @@
      "try_number": 0
     },
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T09:05:00.966263+00:00",
      "end_date": "2026-12-21T09:05:01.194656+00:00",
@@ -3828,7 +3828,7 @@
    "state": "success",
    "tasks": [
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T09:06:01.114350+00:00",
      "end_date": "2026-12-21T09:06:01.284817+00:00",
@@ -3881,7 +3881,7 @@
    "state": "success",
    "tasks": [
     {
-     "task_id": "pick_day",
+     "task_id": "pick_batch",
      "state": "success",
      "start_date": "2026-12-21T09:07:01.245446+00:00",
      "end_date": "2026-12-21T09:07:01.440143+00:00",
@@ -3997,7 +3997,7 @@
   },
   {
    "conf": {
-    "day": "1",
+    "batch": "1",
     "drift_run": "scheduled__2026-12-21T09:05:00+00:00",
     "reason": "drift"
    },

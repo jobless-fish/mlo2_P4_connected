@@ -6,7 +6,7 @@ API 응답과 운영 DB(predictions·quarantine) 기록을 한 표로 대조한�
 
 - 정상·실제 이상 블록은 batch_NN.csv 의 실제 블록이다 (정답 Success / Fail).
 - 깨진 입력은 정상 블록의 E5 를 -1 로 바꾼 것이다. 시연용 가짜 템플릿(E30·E31)은 쓰지 않는다 (팀 결정 12/22).
-- 시연 블록은 block_id 앞에 `demo-` 를 붙이고 day 를 비워 보낸다.
+- 시연 블록은 block_id 앞에 `demo-` 를 붙이고 batch 를 비워 보낸다.
   ④ 재학습 데이터(배치 블록 id 로 찾음)·배치 지표에 섞이지 않는다.
 - 결과: reports/part2/demo_sequence.md·.csv (모델 버전·감시 주기·보낸 시각·응답 시각 포함)
 """
@@ -59,7 +59,8 @@ def pick_blocks(batch: int, per_step: int, folder: Path | None) -> dict[str, pd.
     anomaly = df[df["label"] == 1].head(per_step)
     if len(anomaly) < per_step or len(normal) < per_step * 2:
         raise SystemExit(f"배치 {batch} 에 블록이 모자랍니다")
-    return {"1 정상": normal.iloc[:per_step], "2 실제 이상": anomaly, "3 깨진 입력": normal.iloc[per_step:]}
+    return {"1 정상": normal.iloc[:per_step], "2 실제 이상": anomaly,
+            "3 깨진 입력": normal.iloc[per_step:]}
 
 
 def payload(step: str, row) -> dict:
@@ -133,7 +134,8 @@ def write_report(df: pd.DataFrame, out_dir: Path, batch: int) -> Path:
         f"- 실행: {datetime.now(KST):%Y-%m-%d %H:%M} KST · `python streamer/demo_sequence.py`",
         f"- 최종 모델: {m.get('name', '?')} v{m.get('version')} ({m.get('alias', '')}, {m.get('source', '')}) · 기준값 {m.get('threshold')}",
         f"- 감시 주기 (③ monitor_dag): {df.attrs.get('cycle')}",
-        f"- 데이터: 배치 {batch} 의 실제 블록. 깨진 입력 = 정상 블록의 E5 = -1. 시연 블록은 `demo-` id 로 재학습·배치 지표와 분리",
+        f"- 데이터: 배치 {batch} 의 실제 블록. 깨진 입력 = 정상 블록의 E5 = -1. 가짜 템플릿(E30·E31)은 쓰지 않음",
+        "  (실제 HDFS 데이터에는 E1~E29 밖 템플릿이 없어 만들어 넣음). 시연 블록은 `demo-` id 로 재학습·배치 지표와 분리",
         f"- 결과: {ok}/{len(df)} 건이 기대와 같음", "",
         "| 단계 | 기대 (HTTP · 응답 → DB) | 결과 | 일치 |", "| --- | --- | --- | --- |",
     ]

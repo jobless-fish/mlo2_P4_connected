@@ -16,10 +16,10 @@
 drift_dag 가 부르면 실행 ID 가 `drift__<drift_dag 실행 ID>` 이고 conf drift_run 에 drift_dag 실행 ID 가 들어 있다.
 드리프트 감지 → 정답 대기 → 후보 평가 → 승격/거부 → API 확인이 이 실행 ID 하나로 이어진다 (알림 꼬리표 "실행 train_dag/<ID>").
 
-설정(conf): `{"model_type": "auto", "day": "1"}`
+설정(conf): `{"model_type": "auto", "batch": "1"}`
 - model_type: 기본 auto (① 이 Logistic Regression 과 Random Forest 를 비교해 더 좋은 쪽). 하나로 정하려면 ① 이름 그대로 logreg 또는 random_forest.
-- day: 재학습할 배치 번호 (일차 = ④ 배치). drift_dag 는 검사한 배치를 넘긴다.
-  비었거나 "drift"(변형 배치)면 송신이 끝난 마지막 숫자 배치, 그런 배치가 없으면 재학습 폴더 없이 run(model_type).
+- batch: 재학습할 배치 번호. drift_dag 는 검사한 배치를 넘긴다.
+  비었으면 송신이 끝난 마지막 배치, 그런 배치가 없으면 재학습 폴더 없이 run(model_type).
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ S = cfg.S
 def review_skipped(context) -> None:
     """wait_review 가 REVIEW_TIMEOUT_SEC 를 넘겨 건너뛰면 "[재학습 건너뜀]" (#pipeline). 뒤 태스크도 모두 건너뛴다."""
     conf = getattr(context.get("dag_run"), "conf", None) or {}
-    jobs.review_skipped(conf.get("day"), tag=f"정답 대기 끝 train_dag/{context.get('run_id')}")
+    jobs.review_skipped(conf.get("batch"), tag=f"정답 대기 끝 train_dag/{context.get('run_id')}")
 
 
 DEFAULT_ARGS = {
@@ -63,7 +63,7 @@ DEFAULT_ARGS = {
     catchup=False,
     max_active_runs=1,
     default_args=DEFAULT_ARGS,
-    params={"model_type": "auto", "reason": "manual", "day": ""},
+    params={"model_type": "auto", "reason": "manual", "batch": ""},
     tags=["③ 자동화", "model"],
     doc_md=__doc__,
 )
@@ -74,7 +74,7 @@ def train_dag():
     def wait_review(dag_run=None, run_id=None) -> PokeReturnValue:
         conf = getattr(dag_run, "conf", None) or {}
         try:
-            plan = jobs.wait_review(conf.get("day"), tag=f"정답 대기 train_dag/{run_id}")
+            plan = jobs.wait_review(conf.get("batch"), tag=f"정답 대기 train_dag/{run_id}")
         except AirflowTaskTimeout as stuck:
             # soft_fail 은 작업 시간 제한(TASK_TIMEOUT_SEC)도 '건너뜀'으로 바꿔 조용히 묻힌다 → 보통 실패로 돌린다
             raise RuntimeError(f"재학습 데이터 준비가 작업 시간 제한을 넘었습니다: {stuck}") from stuck

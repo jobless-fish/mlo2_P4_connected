@@ -66,7 +66,9 @@ class RuntimeTests(unittest.TestCase):
         env = env.replace('EVIDENTLY_VERSION=\n', 'EVIDENTLY_VERSION=0.0\n')
         (ROOT / '.env').write_text(env)
         (ROOT / 'data').mkdir()
-        for file in ['train.csv', 'day_drift.csv'] + [f'day_{i:02}.csv' for i in range(1, 11)]:
+        for file in ['occurrence_split/train.csv', 'traces_split/train.csv'] + [
+                f'batches/batch_{i:02}{end}.csv' for i in range(1, 5) for end in ('', '_truth')]:
+            (ROOT / 'data' / file).parent.mkdir(exist_ok=True)
             (ROOT / 'data' / file).touch()
         cls.env = {**os.environ, 'PATH': str(mock.parent) + ':' + os.environ['PATH']}
 

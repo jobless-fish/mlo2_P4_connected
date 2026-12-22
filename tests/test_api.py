@@ -43,12 +43,12 @@ def test_health(client):
 
 
 def test_predict_saves_row(client):
-    r = client.post("/predict", json={"block_id": "blk_1", "counts": {"E20": 4}, "day": 5})
+    r = client.post("/predict", json={"block_id": "blk_1", "counts": {"E20": 4}, "batch": 5})
     assert r.status_code == 200
     body = r.json()
     assert body["is_anomaly"] is True and body["model_version"] == "7" and body["threshold"] == 0.5
     assert body["status"] == "ok"
-    rows = sqlite3.connect(client.db_path).execute("SELECT block_id, day, is_anomaly, model_version FROM predictions").fetchall()
+    rows = sqlite3.connect(client.db_path).execute("SELECT block_id, batch, is_anomaly, model_version FROM predictions").fetchall()
     assert rows == [("blk_1", 5, 1, "7")]
 
 
@@ -79,13 +79,13 @@ def test_bad_input_422_and_quarantined(client, payload):
 
 def test_unknown_template_held_202(client):
     """미지 템플릿: 202 보류 + quarantine(unknown_template), predictions·경보율에 섞이지 않음."""
-    r = client.post("/predict", json={"block_id": "blk_u", "counts": {"E20": 4, "E31": 1, "E30": 2}, "day": 5})
+    r = client.post("/predict", json={"block_id": "blk_u", "counts": {"E20": 4, "E31": 1, "E30": 2}, "batch": 5})
     assert r.status_code == 202
     body = r.json()
     assert body["status"] == "held" and body["reason"] == "unknown_template"
     assert body["unknown_templates"] == ["E30", "E31"] and body["is_anomaly"] is None
     assert 0 <= body["anomaly_prob_known"] <= 1 and body["model_version"] == "7"
-    rows = _rows(client, "SELECT block_id, day, reason, detail, model_version FROM quarantine")
+    rows = _rows(client, "SELECT block_id, batch, reason, detail, model_version FROM quarantine")
     assert rows == [("blk_u", 5, "unknown_template", '{"unknown_templates": {"E30": 2, "E31": 1}}', "7")]
     assert _rows(client, "SELECT COUNT(*) FROM predictions") == [(0,)]
 
@@ -161,3 +161,29 @@ def test_ops_db_env_wins(monkeypatch, tmp_path):
     assert db.db_path() == str(tmp_path / "old.db")
     monkeypatch.setenv("OPS_DB", str(tmp_path / "ops.db"))
     assert db.db_path() == str(tmp_path / "ops.db")
+
+
+@pytest.mark.parametrize("ddl", [
+    "CREATE TABLE predictions (ts TEXT, block_id TEXT, day INTEGER)",
+    "CREATE TABLE drift (ts TEXT, day TEXT)",
+])
+def test_old_day_db_is_refused_untouched(tmp_path, ddl):
+    """옛 일차 DB: 3일차와 배치 3 은 다른 데이터라 바꾸지 않고 멈춘다. 파일 내용은 그대로다."""
+    import sqlite3
+
+    from api import db
+    path = tmp_path / "ops.db"
+    con = sqlite3.connect(path)
+    con.execute(ddl)
+    con.commit()
+    con.close()
+    with pytest.raises(RuntimeError, match="다른 폴더로 옮긴 뒤"):
+        db.init_db(str(path))
+    con = sqlite3.connect(path)
+    tables = con.execute("SELECT sql FROM sqlite_master WHERE type='table'").fetchall()
+    con.close()
+    assert tables == [(ddl,)]
+    path.rename(tmp_path / "옛.db")          # 옮기면 배치 구조의 새 DB 로 시작한다
+    db.init_db(str(path))
+    db.save_label("b1", 2, 0, str(path))
+    assert db.present_ids("labels", 2, str(path)) == {"b1"}

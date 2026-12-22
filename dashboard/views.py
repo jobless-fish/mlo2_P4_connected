@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
-from dashboard.charts import prediction_days, probability_histogram, drift_history, read_report
+from dashboard.charts import prediction_batches, probability_histogram, drift_history, read_report
 from dashboard.live import read_evaluation_artifacts, read_alert_history, display_time
 
 
@@ -169,18 +169,18 @@ def render_models(rows, uri):
 def render_table_charts(table, rows):
     st.caption('아래 그래프는 위에서 조회한 최근 최대 1,000행 기준입니다. 전체 이력 집계가 아닙니다.')
     if table == 'predictions':
-        days = prediction_days(rows)
-        st.subheader('일차별 이상 판정 건수')
-        known = days['이상 건수'].dropna()
+        batches = prediction_batches(rows)
+        st.subheader('배치별 이상 판정 건수')
+        known = batches['이상 건수'].dropna()
         if not known.empty:
             st.bar_chart(known, width='stretch')
         else:
             st.info('집계 가능한 정상·이상 판정이 없습니다.')
-        rates = days['이상 건수'] / days['판정 확인 행'].replace(0, float('nan'))
+        rates = batches['이상 건수'] / batches['판정 확인 행'].replace(0, float('nan'))
         if rates.notna().any():
-            st.subheader('일차별 이상 판정 비율')
+            st.subheader('배치별 이상 판정 비율')
             st.bar_chart(rates.rename('이상 비율'), width='stretch')
-        unknown = int((days['전체 행'] - days['판정 확인 행']).sum())
+        unknown = int((batches['전체 행'] - batches['판정 확인 행']).sum())
         if unknown:
             st.warning(f'판정 미확인 {unknown}행은 비율의 분모와 이상 건수에서 제외했습니다.')
         histogram = probability_histogram(rows)
@@ -220,7 +220,7 @@ def render_table_charts(table, rows):
         if scores.notna().any().any():
             st.subheader('드리프트 검사 시점의 성능 관측')
             render_ratio_lines(scores)
-        st.caption('가로축은 오래된 기록부터 검사 순서입니다. 같은 일차의 여러 검사도 각각 표시합니다. 기준선은 현재 설정이며 과거 감지 판정을 변경하지 않습니다.')
+        st.caption('가로축은 오래된 기록부터 검사 순서입니다. 같은 배치의 여러 검사도 각각 표시합니다. 기준선은 현재 설정이며 과거 감지 판정을 변경하지 않습니다.')
         render_report(rows)
 
 
@@ -234,7 +234,7 @@ def render_report(rows):
         st.info('조회한 기록에 리포트 경로가 없습니다.')
         return
     selected = st.selectbox('리포트 선택', list(reports), key='drift_report',
-                           format_func=lambda key: f"day {reports[key]['day']} · {reports[key].get('ts') or '시각 미확인'}")
+                           format_func=lambda key: f"배치 {reports[key]['batch']} · {reports[key].get('ts') or '시각 미확인'}")
     directory = os.getenv('DASHBOARD_REPORTS_DIR', str(Path(__file__).resolve().parents[1] / 'reports'))
     try:
         html = read_report(selected, directory)

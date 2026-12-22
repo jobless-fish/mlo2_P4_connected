@@ -4,9 +4,9 @@
     허브는 서버에 직접 붙지 않고 D1 만 읽어 "마지막 운영 현황" 을 보여 줄 수 있다.
 무엇을: 큰 판정 기록이 아니라 작은 요약만 (하루 수백 줄 → D1 무료 한도 걱정 없음).
 
-    ops_hourly  hour(UTC 정시) · predictions · anomalies · anomaly_rate · days · versions   (최근 2시간을 덮어씀)
+    ops_hourly  hour(UTC 정시) · predictions · anomalies · anomaly_rate · batches · versions   (최근 2시간을 덮어씀)
     ops_alerts  ③ alerts 표의 새 줄 (ts · kind · message · sent_to)
-    ops_drift   ④ drift 표의 새 줄 (ts · day · drift_share · detected)
+    ops_drift   ④ drift 표의 새 줄 (ts · batch · drift_share · detected)
     ops_status  한 줄: 마지막 신호 시각 · API 가 쓰는 champion · 마지막 판정 시각 · 지금 재생 칸 · 다음 변형 배치
 
 연결: D1 HTTP API (POST {CF_API_BASE}/accounts/{CF_ACCOUNT_ID}/d1/database/{D1_DATABASE_ID}/query,
@@ -32,16 +32,16 @@ from common.opsdb import buckets, has_table, iso, opened, parse_ts, utcnow
 
 log = logging.getLogger("hdfs.d1")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2   # 2: 배치 구조 (1 은 옛 일차 구조라 이어 쓰지 않는다)
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS ops_hourly (hour TEXT PRIMARY KEY, predictions INTEGER NOT NULL, "
-    "anomalies INTEGER NOT NULL, anomaly_rate REAL, days TEXT, versions TEXT, updated_at TEXT NOT NULL)",
+    "anomalies INTEGER NOT NULL, anomaly_rate REAL, batches TEXT, versions TEXT, updated_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS ops_alerts (ts TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL, "
     "sent_to TEXT, PRIMARY KEY (ts, kind, message))",
-    "CREATE TABLE IF NOT EXISTS ops_drift (ts TEXT NOT NULL, day TEXT NOT NULL, drift_share REAL, "
-    "detected INTEGER, PRIMARY KEY (ts, day))",
+    "CREATE TABLE IF NOT EXISTS ops_drift (ts TEXT NOT NULL, batch TEXT NOT NULL, drift_share REAL, "
+    "detected INTEGER, PRIMARY KEY (ts, batch))",
     "CREATE TABLE IF NOT EXISTS ops_status (id INTEGER PRIMARY KEY CHECK (id = 1), ts TEXT NOT NULL, "
-    "champion TEXT, api_ok INTEGER, last_prediction TEXT, replay_item TEXT, replay_status TEXT, next_drift_at TEXT)",
+    "champion TEXT, api_ok INTEGER, last_prediction TEXT, replay_item TEXT, replay_status TEXT)",
 )
 CHUNK = 20   # 한 문장에 넣는 줄 수 (줄당 값 4~7개 → 묶음 하나에 값 100개 안쪽)
 
@@ -98,7 +98,7 @@ def hourly_rows(con: sqlite3.Connection, now: datetime) -> list[tuple]:
     for b in buckets(con, edges):
         versions = {k: {"n": v[0], "anomalies": v[1]} for k, v in sorted(b.by_version.items())}
         out.append((iso(b.start), b.total, b.anomalies, round(b.rate, 4) if b.total else None,
-                    json.dumps(sorted(b.days), ensure_ascii=False), json.dumps(versions, ensure_ascii=False),
+                    json.dumps(sorted(b.batches), ensure_ascii=False), json.dumps(versions, ensure_ascii=False),
                     iso(now)))
     return out
 
@@ -160,6 +160,9 @@ def export(now: datetime | None = None, s: cfg.Settings | None = None, client: D
     client = client or D1(s)
     state = _load_state(s)
     if state.get("schema") != SCHEMA_VERSION:
+        if state.get("schema") == 1:
+            raise D1Error("D1 에 옛 일차 구조의 표가 있습니다. 새 D1 데이터베이스를 만들어 D1_DATABASE_ID 를 바꾸고 "
+                          f"{_state_file(s)} 를 다른 곳으로 옮긴 뒤 다시 실행하세요")
         for sql in SCHEMA:
             client.query(sql)
         state["schema"] = SCHEMA_VERSION
@@ -172,16 +175,16 @@ def export(now: datetime | None = None, s: cfg.Settings | None = None, client: D
             after = int(state.get(table, 0))
             seen[table] = 0 if after > top else after   # ops.db 를 새로 만들었으면 처음부터
         alerts = new_rows(con, "alerts", "ts, kind, message, sent_to", seen["alerts"])
-        drifts = new_rows(con, "drift", "ts, day, drift_share, detected", seen["drift"])
+        drifts = new_rows(con, "drift", "ts, batch, drift_share, detected", seen["drift"])
         last = last_prediction(con)
-    _insert(client, "INSERT INTO ops_hourly (hour, predictions, anomalies, anomaly_rate, days, versions, updated_at)",
+    _insert(client, "INSERT INTO ops_hourly (hour, predictions, anomalies, anomaly_rate, batches, versions, updated_at)",
             hours, 7, " ON CONFLICT(hour) DO UPDATE SET predictions=excluded.predictions, anomalies=excluded.anomalies, "
-            "anomaly_rate=excluded.anomaly_rate, days=excluded.days, versions=excluded.versions, updated_at=excluded.updated_at")
+            "anomaly_rate=excluded.anomaly_rate, batches=excluded.batches, versions=excluded.versions, updated_at=excluded.updated_at")
     if alerts:
         _insert(client, "INSERT OR IGNORE INTO ops_alerts (ts, kind, message, sent_to)", [r[1:] for r in alerts], 4)
         state["alerts"] = alerts[-1][0]
     if drifts:
-        _insert(client, "INSERT OR IGNORE INTO ops_drift (ts, day, drift_share, detected)",
+        _insert(client, "INSERT OR IGNORE INTO ops_drift (ts, batch, drift_share, detected)",
                 [(r[1], str(r[2]), r[3], None if r[4] is None else int(r[4])) for r in drifts], 4)
         state["drift"] = drifts[-1][0]
     try:
@@ -191,12 +194,12 @@ def export(now: datetime | None = None, s: cfg.Settings | None = None, client: D
         api_ok = False
     champion = api.served_version(s)
     rp = replay_state(s)
-    client.query("INSERT INTO ops_status (id, ts, champion, api_ok, last_prediction, replay_item, replay_status, next_drift_at) "
-                 "VALUES (1, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET ts=excluded.ts, champion=excluded.champion, "
+    client.query("INSERT INTO ops_status (id, ts, champion, api_ok, last_prediction, replay_item, replay_status) "
+                 "VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET ts=excluded.ts, champion=excluded.champion, "
                  "api_ok=excluded.api_ok, last_prediction=excluded.last_prediction, replay_item=excluded.replay_item, "
-                 "replay_status=excluded.replay_status, next_drift_at=excluded.next_drift_at",
+                 "replay_status=excluded.replay_status",
                  [iso(now), None if champion is None else str(champion), int(api_ok), last,
-                  rp.get("label"), rp.get("status"), rp.get("next_drift_at")])
+                  rp.get("label"), rp.get("status")])
     _save_state(s, state)
     out = {"hours": len(hours), "alerts": len(alerts), "drift": len(drifts), "champion": champion, "api_ok": api_ok}
     log.info("D1 요약 올림: %s", out)

@@ -14,18 +14,18 @@ FEATURES = [f"E{i}" for i in range(1, 30)]
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _day_frame(n=50):
+def _frame(n=50):
     df = pd.DataFrame({f: [1] * n for f in FEATURES})
     df.insert(0, "seq", range(n))
     df.insert(0, "block_id", [f"blk_{i}" for i in range(n)])
     df["label"] = [i % 10 == 0 for i in range(n)]
     df["label"] = df["label"].astype(int)
-    df["day"] = 3
+    df["batch"] = 3
     return df
 
 
 def test_make_counts_only_known_templates():
-    rec = _day_frame(1).assign(E30=[2]).to_dict("records")[0]
+    rec = _frame(1).assign(E30=[2]).to_dict("records")[0]
     counts = send.make_counts(rec)
     assert list(counts) == list(FEATURES) and "E30" not in counts   # E1~E29 만 보낸다
 
@@ -82,6 +82,12 @@ def test_load_batch_counts_and_labels(tmp_path):
     assert df["label"].tolist() == [1, 0, 0, 0, 0]
 
 
+def test_load_batch_offset_wraps_around(tmp_path):
+    _write_batch(tmp_path)
+    assert send.load_batch(1, tmp_path, 3, 4)["block_id"].tolist() == ["blk_4", "blk_0", "blk_1"]
+    assert len(send.load_batch(1, tmp_path, 50, 7)) == 5      # 배치보다 많이 달라고 해도 한 번씩만
+
+
 class _FakeApi:
     """/predict/batch 를 흉내 낸다. down 이 참이면 연결 실패."""
 
@@ -94,7 +100,7 @@ class _FakeApi:
             raise requests.ConnectionError("down")
         from api import db
         items = json["items"]
-        db.save_predictions([(it["block_id"], it["day"], 0.1, 0, "t") for it in items], self.db_path)
+        db.save_predictions([(it["block_id"], it["batch"], 0.1, 0, "t") for it in items], self.db_path)
 
         class R:
             status_code, text = 200, ""
@@ -122,8 +128,23 @@ def test_run_batch_refills_missing(tmp_path, monkeypatch):
         return real(*a, **k)
     monkeypatch.setattr(send, "send_blocks", flaky)
     args = type("A", (), dict(batch=1, batches_dir=tmp_path, limit=None, api="http://x", chunk=3, rate=0.0,
-                              timeout=1.0, refill=3, only_missing=False))()
+                              timeout=1.0, refill=3, only_missing=False,
+                              offset=0, label_delay=0.0))()
     assert send.run_batch(args) == 0
     assert calls == [7, 7]
     assert db.present_ids("predictions", 1, path) == {f"blk_{i}" for i in range(7)}
     assert db.present_ids("labels", 1, path) == {f"blk_{i}" for i in range(7)}
+
+
+def test_labels_arrive_late(tmp_path, monkeypatch):
+    """묶어 보낼 때도 정답은 label_delay 초 뒤에 들어간다."""
+    from api import db
+    _write_batch(tmp_path, n=4)
+    path = str(tmp_path / "ops.db")
+    monkeypatch.setenv("DB_PATH", path)
+    monkeypatch.delenv("OPS_DB", raising=False)
+    db.init_db(path)
+    slept = []
+    monkeypatch.setattr(send.time, "sleep", slept.append)
+    send.send_blocks(_FakeApi(path), "http://x", send.load_batch(1, tmp_path), 1, 2, 0.0, 1.0, label_delay=60)
+    assert max(slept) > 50 and db.present_ids("labels", 1, path) == {f"blk_{i}" for i in range(4)}

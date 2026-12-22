@@ -61,7 +61,7 @@ for i in 1 2 3 4 5 6; do curl -s -D - -o /dev/null http://localhost:8001/health 
 **② 하나를 죽여도 서비스는 계속, 그리고 다시 살아난다 (자가 치유)**
 터미널 A 에서 송신기를 계속 돌린다.
 ```bash
-python streamer/send.py --day 5 --rate 10 --api http://localhost:8001
+python streamer/send.py --batch 1 --single --rate 10 --api http://localhost:8001
 ```
 터미널 B 에서 파드 하나를 지운다.
 ```bash

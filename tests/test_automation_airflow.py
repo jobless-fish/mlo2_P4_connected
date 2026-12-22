@@ -100,7 +100,7 @@ class AirflowDagTests(unittest.TestCase):
         self.assertIn("champion v4 → v3", self.w.alerts("rollback")[0]["message"])
         self.assertTrue(self.w.alerts("anomaly")[0]["message"].startswith("[이상] 최근 5분 300건 중 300건(100.0%)"))
 
-    def test_monitor_quiet_day_skips_branches(self):
+    def test_monitor_quiet_batch_skips_branches(self):
         import pendulum
 
         t0 = pendulum.datetime(*T0_ARGS, tz="UTC").add(hours=1)
@@ -202,14 +202,14 @@ class AirflowDagTests(unittest.TestCase):
             self.w.patch(review_missing=[])
 
         threading.Thread(target=arrive, daemon=True).start()
-        dr = dag.test(run_conf={"day": "5"})   # model_type 을 안 주면 auto
+        dr = dag.test(run_conf={"batch": "5"})   # model_type 을 안 주면 auto
         st = self.states(dr)
         self.assertEqual((st["wait_review"], st["train"], st["record"], st["promote"]),
                          ("success", "success", "success", "success"), st)
         builds = [x for x in self.w.read()["log"] if x[0] == "retrain_build"]
         self.assertGreaterEqual(len(builds), 2)                                     # 한 번은 기다림
         folder = str(self.w.dir / "data" / "retrain" / "batch_05")
-        self.assertEqual(self.w.train_log()[-1][2:], ["auto", "-", folder])
+        self.assertEqual(self.w.train_log()[-1][2:], ["auto", folder])
         self.assertIn(["record", "4", folder], self.w.read()["log"])
         self.assertEqual(st["check_api"], "success", st)
         from common import opsdb
@@ -229,7 +229,7 @@ class AirflowDagTests(unittest.TestCase):
         old = sensor.timeout
         sensor.timeout = 5
         try:
-            dr = dag.test(run_conf={"day": "5"})
+            dr = dag.test(run_conf={"batch": "5"})
         finally:
             sensor.timeout = old
         st = self.states(dr)
@@ -249,7 +249,7 @@ class AirflowDagTests(unittest.TestCase):
         old = sensor.retries
         sensor.retries = 0
         try:
-            dr = dag.test(run_conf={"day": "5"})
+            dr = dag.test(run_conf={"batch": "5"})
         finally:
             sensor.retries = old
         st = self.states(dr)
@@ -261,30 +261,30 @@ class AirflowDagTests(unittest.TestCase):
     def test_drift_detected_triggers_train_dag(self):
         from airflow.models import DagRun
 
-        self.w.write_batch_file("drift")
-        self.w.patch(drift_share={"drift": 0.276})
-        dr = self.bag.get_dag("drift_dag").test(run_conf={"day": "drift"})
+        self.w.write_batch_file("2")
+        self.w.patch(drift_share={"2": 0.276})
+        dr = self.bag.get_dag("drift_dag").test(run_conf={"batch": "2"})
         st = self.states(dr)
         self.assertEqual((st["notify_drift"], st["trigger_train"]), ("success", "success"), st)
         runs = DagRun.find(dag_id="train_dag")
-        self.assertTrue(any((r.conf or {}).get("reason") == "drift" and r.conf.get("day") == "drift" for r in runs))
+        self.assertTrue(any((r.conf or {}).get("reason") == "drift" and r.conf.get("batch") == "2" for r in runs))
         # 피드백 4: train_dag 실행 ID 가 drift__<drift_dag 실행 ID> 이고 conf 에 drift_run 이 있다
         linked = [r for r in runs if r.run_id == f"drift__{dr.run_id}"]
         self.assertEqual(len(linked), 1, [r.run_id for r in runs])
         self.assertEqual(linked[0].conf.get("drift_run"), dr.run_id)
-        self.assertTrue(self.w.alerts("drift")[0]["message"].startswith("[드리프트] day_drift"))
+        self.assertTrue(self.w.alerts("drift")[0]["message"].startswith("[드리프트] 배치 2"))
 
     def test_drift_nothing_to_check_short_circuits(self):
         dr = self.bag.get_dag("drift_dag").test()
         st = self.states(dr)
-        self.assertEqual((st["pick_day"], st["run_drift"], st["trigger_train"]), ("success", "skipped", "skipped"), st)
+        self.assertEqual((st["pick_batch"], st["run_drift"], st["trigger_train"]), ("success", "skipped", "skipped"), st)
 
     def test_cleanup_dag_prunes_old_rows(self):
         import pendulum
 
         t0 = pendulum.datetime(*T0_ARGS, tz="UTC").add(days=20)
-        self.w.add_predictions(t0 - timedelta(days=10), 30, 0, "3", day=1, ts_format="naive")
-        self.w.add_predictions(t0 - timedelta(days=1), 5, 0, "3", day=6, ts_format="naive")   # 최근 배치(3~6)만 남김
+        self.w.add_predictions(t0 - timedelta(days=10), 30, 0, "3", batch=1, ts_format="naive")
+        self.w.add_predictions(t0 - timedelta(days=1), 5, 0, "3", batch=6, ts_format="naive")   # 최근 배치(3~6)만 남김
         dr = self.bag.get_dag("cleanup_dag").test(execution_date=t0)
         st = self.states(dr)
         self.assertEqual(set(st.values()), {"success"}, st)

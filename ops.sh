@@ -39,13 +39,13 @@ install_server() {
     echo '메모리 6GB 미만: AIRFLOW_WEB_WORKERS=2, 스왑 4GB 준비를 권장합니다.'
   fi
   helper check
-  for file in data/occurrence_split/train.csv data/day_{01..10}.csv data/day_drift.csv; do
+  for file in data/occurrence_split/train.csv data/traces_split/train.csv data/batches/batch_{01..04}.csv data/batches/batch_{01..04}_truth.csv; do
     [[ -f "$file" ]] || echo "데이터 준비 필요: $file (①·④ 담당)"
   done
 }
 up() {
   helper check
-  for file in data/occurrence_split/train.csv data/day_{01..10}.csv data/day_drift.csv; do
+  for file in data/occurrence_split/train.csv data/traces_split/train.csv data/batches/batch_{01..04}.csv data/batches/batch_{01..04}_truth.csv; do
     [[ -f "$file" ]] || { echo "필수 데이터 없음: $file (①·④ 준비 필요)"; return 1; }
   done
   mkdir -p .ops

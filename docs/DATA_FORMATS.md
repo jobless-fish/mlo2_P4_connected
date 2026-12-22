@@ -28,14 +28,14 @@ JSON 예:
 
 | 메뉴 | 데이터 종류 | 필수 항목 | 선택 항목 |
 | --- | --- | --- | --- |
-| 데이터·모델 | 학습·분할 데이터 | block_id | day, label |
+| 데이터·모델 | 학습·분할 데이터 | block_id | batch, label |
 | 데이터·모델 | 모델 실험 비교 | model_name | model_version, f1, precision, recall, pr_auc, alerts_per_1k |
 | 데이터·모델 | 모델 변경 이력 | model_version, action | ts, alias, reason, f1 |
-| API·송신 | 블록 판정 결과 | block_id, anomaly_prob, is_anomaly | ts, day, model_version |
-| API·송신 | 지연 도착 정답 | block_id, label | day, arrived_ts |
+| API·송신 | 블록 판정 결과 | block_id, anomaly_prob, is_anomaly | ts, batch, model_version |
+| API·송신 | 지연 도착 정답 | block_id, label | batch, arrived_ts |
 | 자동화 | 알림 이력 | kind, message | ts, sent_to |
 | 자동화 | DAG 실행 상태 | dag_id, state | run_id, ts, try_number, reason |
-| 드리프트 | 드리프트·성능 관측 | day, drift_share | ts, detected, recall, pred_rate, true_rate, report_path |
+| 드리프트 | 드리프트·성능 관측 | batch, drift_share | ts, detected, recall, pred_rate, true_rate, report_path |
 
 ## 값 설정
 
@@ -62,15 +62,15 @@ JSON 예:
 
 - `ts`, `arrived_ts`는 원본 값을 표시한다. 가능한 경우 `2026-12-10T09:00:00+09:00`처럼 시간대를 포함해 전달한다. 등록 파일은 원본 시각을 유지한다. 실시간 DB 조회는 시간대 없는 값을 UTC로 해석하고 ISO의 Z·+00:00·오프셋 시각을 읽어 KST(+09:00)로 표시한다(허브 결정 #14). 기존 DB 값은 다시 쓰지 않는다.
 - 서버 등록 시각은 UTC로 저장하고 등록 안내에서는 KST로 표시한다. 원본 데이터의 관측 시각과 별개다.
-- `day`는 자료 생산자가 정한 배치/일차 식별자다. 팀 내 표기법을 통일한다.
+- `batch`는 배치 번호(1~4)다. 배치에 속하지 않는 행은 비워 둔다. 옛 일차(`day`)로 등록한 자료는 배치와 다른 값이라 열리지 않는다. 배치 기준 파일로 다시 등록한다(원본 파일은 보관된다).
 - `model_version`, `alias`, `action`, `state`, `kind`는 파일 내용이다. 등록했다고 실제 모델·DAG·알림이 변경되지는 않는다.
-- 등록 파일의 `report_path`는 문자열 표시만 한다. 실시간 드리프트 화면은 별도 공유 reports 폴더의 `drift_<day>.html`을 읽어 격리된 리포트 영역에 표시한다.
+- 등록 파일의 `report_path`는 문자열 표시만 한다. 실시간 드리프트 화면은 별도 공유 reports 폴더의 `drift_<batch>.html`을 읽어 격리된 리포트 영역에 표시한다.
 
 ## 표시 방식
 
-- 판정 결과: 선택한 파일의 판정·이상 건수와 비율, 일차 열이 있으면 일차별 이상 건수.
+- 판정 결과: 선택한 파일의 판정·이상 건수와 비율, 배치 열이 있으면 배치별 이상 건수.
 - 실험 비교: 연결한 지표의 비교 그래프와 표.
-- 드리프트: 파일에 담긴 비율 추이. 같은 일차가 중복되면 표로 표시.
+- 드리프트: 파일에 담긴 비율 추이. 같은 배치가 중복되면 표로 표시.
 - 나머지 종류: 연결한 항목을 표로 표시.
 - 표는 최대 100행을 표시하며 파일 전체 행 수를 함께 안내한다.
 - 여러 등록 파일과 판정/정답 파일을 자동 병합하지 않는다. 등록 파일을 선택해 각각 조회한다.

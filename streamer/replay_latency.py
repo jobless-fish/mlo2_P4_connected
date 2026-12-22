@@ -1,6 +1,6 @@
 """시간순 로그 재생으로 장애 감지·알림 도달 지연을 잰다 (평가 1-4 · 2-4).
 
-정상 구간(조용한 날) → 장애 구간(5일차)을 실제 속도로 API 에 보내면서, ③ 감시 한 주기
+정상 구간(이상이 거의 없는 부분) → 장애 구간(이상이 몰린 부분)을 실제 속도로 API 에 보내면서, ③ 감시 한 주기
 (`python dags/common/jobs.py monitor`)를 주기마다 실제로 돌린다. 끝나면 ② 송신 기록과
 ③ alert_timing · alerts 를 이어 붙여 아래를 잰다.
 
@@ -11,9 +11,9 @@
   장애 시작 → 발송           운영자가 체감하는 전체 지연
   구간별                     정상 구간 알림 수(오탐) · 장애 구간 첫 알림까지 · 반복 억제된 알림 수
 
-사용 예 (저장소 루트, API 가 떠 있고 data/day_XX.csv 가 있는 상태)
-    python streamer/replay_latency.py --scenario 7:600,5:2000,8:600 --rate 20 --monitor-every 30
-  (정상 구간은 조용한 7·8일차. 구간 건수를 주기 30초 × 초당 20건 = 600 의 배수로 두면 구간과 ③ 판정 창이 섞이지 않는다)
+사용 예 (저장소 루트, API 가 떠 있고 data/batches/batch_NN.csv 가 있는 상태)
+    python streamer/replay_latency.py --scenario 4@31200:600,3@1800:2400,4@5400:600 --rate 20 --monitor-every 30
+  (배치 번호@시작 블록:건수. 정상 구간은 배치 4, 장애 구간은 배치 3 의 이상이 몰린 부분. 구간 건수를 주기 30초 × 초당 20건 = 600 의 배수로 두면 구간과 ③ 판정 창이 섞이지 않는다)
 
 ③ 감시는 지금 환경 변수(DEMO_MODE · ALERT_RATE · OPS_DB · API_URL …)를 그대로 물려받는다.
 결과: reports/part2/latency.md · latency_alerts.csv · latency_segments.csv · latency_sent.csv
@@ -38,7 +38,7 @@ import requests
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from api import db  # noqa: E402
-from streamer.send import load_rows, make_counts, post_with_retry  # noqa: E402
+from streamer.send import load_batch, make_counts, post_with_retry  # noqa: E402
 
 log = logging.getLogger("replay_latency")
 KST = timezone(timedelta(hours=9))
@@ -55,12 +55,13 @@ def parse_ts(value) -> datetime | None:
     return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
 
 
-def parse_scenario(text: str) -> list[tuple[int, int | None]]:
-    """'3:600,5:2000' → [(3, 600), (5, 2000)]. 건수를 빼면 그 일차 전부."""
+def parse_scenario(text: str) -> list[tuple[int, int, int | None]]:
+    """'4@31200:600,3:2000' → [(4, 31200, 600), (3, 0, 2000)] = (배치, 시작 블록, 건수). 건수를 빼면 그 배치 전부."""
     out = []
     for part in text.split(","):
-        day, _, n = part.strip().partition(":")
-        out.append((int(day), int(n) if n else None))
+        where, _, n = part.strip().partition(":")
+        batch, _, start = where.partition("@")
+        out.append((int(batch), int(start or 0), int(n) if n else None))
     return out
 
 
@@ -103,24 +104,24 @@ class MonitorLoop:
 
 
 # ---------------------------------------------------------------- 재생 (송신 시각 기록)
-def replay(api: str, segments: list[tuple[int, int | None]], data_dir: Path, rate: float, timeout: float) -> pd.DataFrame:
+def replay(api: str, segments: list[tuple[int, int, int | None]], batches_dir: Path | None, rate: float, timeout: float) -> pd.DataFrame:
     session = requests.Session()
     url = api.rstrip("/") + "/predict"
     interval = 1.0 / rate if rate > 0 else 0.0
     rows = []
-    for seg_no, (day, limit) in enumerate(segments, 1):
-        df = load_rows(data_dir / f"day_{day:02d}.csv", limit)
-        log.info("구간 %d: %d일차 %d건 (실제 이상 %.2f%%)", seg_no, day, len(df),
+    for seg_no, (batch, start, limit) in enumerate(segments, 1):
+        df = load_batch(batch, batches_dir, limit, start)
+        log.info("구간 %d: 배치 %d %d번째부터 %d건 (실제 이상 %.2f%%)", seg_no, batch, start, len(df),
                  100 * df["label"].mean() if "label" in df else float("nan"))
         next_at = time.perf_counter()
         for rec in df.to_dict("records"):
             sent_at = utcnow()
-            payload = {"block_id": str(rec["block_id"]), "day": day, "counts": make_counts(rec)}
+            payload = {"block_id": str(rec["block_id"]), "batch": batch, "counts": make_counts(rec, [])}
             res, ms, outcome = post_with_retry(session, url, payload, timeout)
             label = int(rec["label"]) if "label" in rec else None
             if label is not None:
-                db.save_label(payload["block_id"], day, label)
-            rows.append({"segment": seg_no, "day": day, "block_id": payload["block_id"], "label": label,
+                db.save_label(payload["block_id"], batch, label)
+            rows.append({"segment": seg_no, "batch": batch, "block_id": payload["block_id"], "label": label,
                          "sent_at": sent_at, "outcome": outcome, "ms": ms,
                          "is_anomaly": (res or {}).get("is_anomaly") if outcome == "ok" else None})
             next_at += interval
@@ -188,7 +189,7 @@ def analyze(sent: pd.DataFrame, timings: pd.DataFrame) -> tuple[pd.DataFrame, pd
         first_fault = faults["sent_at"].min() if len(faults) else None
         first_alert = sent_alerts["sent_at"].min() if len(sent_alerts) else None
         segs.append({
-            "segment": seg, "day": int(g["day"].iloc[0]), "blocks": len(g),
+            "segment": seg, "batch": int(g["batch"].iloc[0]), "blocks": len(g),
             "true_rate": round(g["label"].mean(), 4), "pred_rate": round(judged["is_anomaly"].astype(float).mean(), 4),
             "start": seg_start, "end": seg_end,
             "alerts_sent": len(sent_alerts), "alerts_suppressed": int((a["skipped"] != "").sum()) if len(a) else 0,
@@ -214,14 +215,14 @@ def to_markdown(alerts: pd.DataFrame, segs: pd.DataFrame, info: dict) -> str:
              f"- 측정: {info['when']} KST · 시나리오 {info['scenario']} · 초당 {info['rate']}건 · ③ 감시 {info['every']}초 주기",
              f"- 알림 기준: {info['rule']}", "",
              "## 구간별", "",
-             "| 구간 | 일차 | 블록 | 실제 이상 | 판정 이상 | 알림 발송 | 반복 억제 | 첫 장애 블록 → 첫 알림 | 장애 블록 판정 p50/p95 | 실패 |",
+             "| 구간 | 배치 | 블록 | 실제 이상 | 판정 이상 | 알림 발송 | 반복 억제 | 첫 장애 블록 → 첫 알림 | 장애 블록 판정 p50/p95 | 실패 |",
              "|---|---|---|---|---|---|---|---|---|---|"]
     for s in segs.to_dict("records"):
-        lines.append(f"| {s['segment']} ({k(s['start'])}~{k(s['end'])}) | {s['day']} | {s['blocks']:,} | {s['true_rate']:.2%} | "
+        lines.append(f"| {s['segment']} ({k(s['start'])}~{k(s['end'])}) | {s['batch']} | {s['blocks']:,} | {s['true_rate']:.2%} | "
                      f"{s['pred_rate']:.2%} | {s['alerts_sent']} | {s['alerts_suppressed']} | "
                      f"{fmt_s(s['first_fault_to_first_alert_s'])} | "
                      f"{fmt_ms(s['fault_block_ms_p50'])} / {fmt_ms(s['fault_block_ms_p95'])} ms | {s['failed']} |")
-    quiet = segs[segs["alerts_sent"] == 0]["day"].tolist()
+    quiet = segs[segs["alerts_sent"] == 0]["segment"].tolist()
     lines += ["", "## 알림 판단마다 (③ alert_timing + ② 송신 기록)", "",
               "| 판정 창 | 구간 | 이상/전체 | 발송 | 장애 시작 → 첫 이상 판정 | 첫 이상 → 조건 충족 | 조건 충족 → 발송 | **장애 시작 → 발송** |",
               "|---|---|---|---|---|---|---|---|"]
@@ -234,7 +235,7 @@ def to_markdown(alerts: pd.DataFrame, segs: pd.DataFrame, info: dict) -> str:
     if len(sent):
         v = sent["start_to_sent_s"].dropna()
         lines += ["", f"- 보낸 알림 {len(sent)}건 · 장애 시작 → 발송 중앙값 **{v.median():.1f}초**, 최대 {v.max():.1f}초" if len(v) else ""]
-    lines += ["", f"- 알림이 안 나간 구간(일차): {quiet or '없음'} — 정상 구간 오탐 여부 확인용"]
+    lines += ["", f"- 알림이 안 나간 구간 번호: {quiet or '없음'} — 정상 구간 오탐 여부 확인용"]
     lines += ["", "정의: 장애 시작 = 판정 창 안 첫 실제 장애 블록(정답)의 송신 시각 · 첫 이상 판정·조건 충족·발송 = ③ alert_timing",
               "· 블록 판정 = 송신기 요청~응답 왕복(재시도 포함) · 반복 억제 = ③ 가 같은 실행·쿨다운으로 보내지 않은 판단",
               "· 판정 시각(predictions.ts)은 초 단위로 기록돼 '장애 시작 → 첫 이상 판정'은 1초 미만 오차가 있다 (음수는 0 으로 표시)"]
@@ -243,10 +244,10 @@ def to_markdown(alerts: pd.DataFrame, segs: pd.DataFrame, info: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="정상 → 장애 구간을 시간순 재생하며 ③ 감시를 돌리고 지연을 잰다")
-    ap.add_argument("--scenario", default="7:600,5:2400,8:600", help="일차:건수 를 쉼표로 (재생 순서)")
+    ap.add_argument("--scenario", default="4@31200:600,3@1800:2400,4@5400:600", help="배치@시작:건수 를 쉼표로 (재생 순서)")
     ap.add_argument("--rate", type=float, default=20.0)
     ap.add_argument("--api", default=os.getenv("API_URL", "http://localhost:8000"))
-    ap.add_argument("--data-dir", type=Path, default=Path("data"))
+    ap.add_argument("--batches-dir", type=Path, default=None, help="배치 폴더 (기본 data/batches)")
     ap.add_argument("--timeout", type=float, default=3.0)
     ap.add_argument("--monitor-every", type=float, default=float(os.getenv("MONITOR_EVERY_SEC", "30")),
                     help="③ 감시 주기(초). ③ 설정 MONITOR_EVERY_SEC 와 같게")
@@ -270,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
         wait = (now // args.monitor_every + 1) * args.monitor_every + 0.2 - now
         log.info("③ 판정 창 경계까지 %.1f초 기다렸다 시작합니다", wait)
         time.sleep(wait)
-    sent = replay(args.api, parse_scenario(args.scenario), args.data_dir, args.rate, args.timeout)
+    sent = replay(args.api, parse_scenario(args.scenario), args.batches_dir, args.rate, args.timeout)
     if loop:
         loop.finish()
     timings = read_timings(db.db_path(), since)

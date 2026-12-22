@@ -52,7 +52,7 @@ main `415c428`을 unrelated histories 병합했고 `.gitignore` 충돌을 해결
 
 ## 다른 파트에 필요한 것
 
-- ④: 확인한 main `415c428`에는 monitoring/ 구현이 없다. run_drift·리포트 기록·data/day_drift.csv 생성 명령·EVIDENTLY_VERSION 확정이 필요하다. 값이나 코드를 대신 만들지 않았다. up은 필수 데이터 누락 또는 버전 공란 시 중단한다.
+- ④: 확인한 main `415c428`에는 monitoring/ 구현이 없다. run_drift·리포트 기록·배치 파일 생성 명령·EVIDENTLY_VERSION 확정이 필요하다. 값이나 코드를 대신 만들지 않았다. up은 필수 데이터 누락 또는 버전 공란 시 중단한다.
 - ①: 서버에 원본과 분할 데이터를 준비하고 첫 학습 뒤 공용 MLflow champion 등록을 확인해야 한다. 데이터는 Git에 포함하지 않는다.
 - ②·③: 서버 적용 뒤 Compose↔k3s 통신, 학습→승격→reload 및 롤백을 실제로 확인해야 한다. API는 파드 하나로 유지한다.
 - ⑤: 서버 SSH 대상·접속 방법이 확보되면 실제 배포와 재부팅 검증을 이어갈 수 있다. D1 계정 소유자는 운영 문서대로 DB·토큰을 만들고 서버 .env에 직접 입력한다. 비밀값을 채팅에 보낼 필요는 없다.

@@ -35,7 +35,7 @@ log = logging.getLogger("hdfs.hubpush")
 
 TABLES = ("predictions", "labels", "alerts", "drift")          # 허브가 다시 담는 표 (⑤ 대시보드가 읽는 것)
 REPORT_RE = re.compile(r"^drift_[A-Za-z0-9_-]{1,80}\.html$")   # 허브가 받는 리포트 이름
-REPLAY_KEYS = ("label", "status", "slot_start", "slot_end", "rows", "next_drift_at")
+REPLAY_KEYS = ("label", "status", "slot_start", "slot_end", "rows")
 MAX_REPORTS = 40
 
 

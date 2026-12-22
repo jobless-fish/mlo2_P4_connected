@@ -24,7 +24,6 @@ API=${API:-http://127.0.0.1:30800}
 MAILBOX=${MAILBOX:-http://$(envget MAILHOG_BIND_ADDRESS | grep . || echo 127.0.0.1):$(envget MAILHOG_PORT | grep . || echo 8025)}
 COMPOSE=${COMPOSE:-docker compose -f compose.airflow.yml}
 PY=${PY:-$COMPOSE exec -T -w /opt/project airflow-scheduler python}
-SEND_DIR=${SEND_DIR:-$REPO/data/send}
 STAMP=$(date -u +%Y%m%dT%H%M%S)
 OUT=${OUT:-$REPO/reports/fullrun/$STAMP}
 LABEL=${LABEL:-서버 $(hostname) $STAMP}
@@ -39,12 +38,10 @@ curl -fsS -o /dev/null -u "$AIRFLOW_USER:$AIRFLOW_PASSWORD" "$AIRFLOW_URL/api/v1
 curl -fsS -o /dev/null "$API/model" || curl -sS -o /dev/null -w "API /model %{http_code} (최초 모델이 없으면 503, 계속합니다)\n" "$API/model" || true
 $PY -c "print('컨테이너 파이썬 OK')" || { echo "Airflow 컨테이너 안 파이썬을 못 씁니다: $PY"; exit 2; }
 
-# 송신 파일: ④ 배치 파일과 같은 블록의 E1~E29 (② 송신기에 --batch 가 생기면 필요 없음)
-if [ ! -f "$SEND_DIR/day_01.csv" ] || [ ! -f "$SEND_DIR/day_02.csv" ]; then
-  [ -f data/batches/batches.json ] && [ -f data/occurrence_split/test.csv ] \
-    || { echo "data/batches/batches.json·data/occurrence_split/test.csv 가 없습니다 (①·④ 데이터 준비 먼저)"; exit 2; }
-  python3 dags/common/sendfiles.py data "$SEND_DIR" --batch 1 --batch 2
-fi
+# 송신 파일: ④ 배치 파일을 그대로 보낸다 (② 송신기 --batch)
+for f in batch_01 batch_01_truth batch_02 batch_02_truth; do
+  [ -f "data/batches/$f.csv" ] || { echo "data/batches/$f.csv 가 없습니다 (먼저 python -m monitoring.batches)"; exit 2; }
+done
 
 # ② 송신기용 파이썬 (pandas·requests 만 필요). 서버 기본 파이썬에 없으면 작은 가상환경을 만든다
 SEND_PY=${SEND_PY:-}
@@ -62,7 +59,7 @@ echo "== 실행: 기록 $OUT"
 set +e
 python3 dags/common/fullrun.py \
   --airflow "$AIRFLOW_URL" --api "$API" --ops-db "${OPS_DB_FILE:-$REPO/db/ops.db}" \
-  --send-dir "$SEND_DIR" --out "$OUT" --py "$PY" --send-python "$SEND_PY" \
+  --out "$OUT" --py "$PY" --send-python "$SEND_PY" \
   --mailbox "$MAILBOX" --label "$LABEL" \
   --drift-limit "${DRIFT_LIMIT:-2400}" --train-limit "${TRAIN_LIMIT:-3600}" --rollback-limit "${ROLLBACK_LIMIT:-900}" \
   ${FULLRUN_ARGS:-} 2>&1 | tee "$OUT/console.log"
