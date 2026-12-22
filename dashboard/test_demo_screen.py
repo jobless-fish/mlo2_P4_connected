@@ -9,7 +9,7 @@ from dashboard import demo_screen as D
 STATE = {
     'now': '2026-12-22T00:55:09+00:00', 'version': '2', 'busy': None, 'auto': False, 'next': None,
     'sizes': {'1': 120000, '2': 120000}, 'total': 240000,
-    'cycles': [{'day': 1, 'ended': True, 'stages': [{'n': '드리프트 검사', 's': 'warn', 't': '감지 2/4'}],
+    'cycles': [{'batch': 1, 'ended': True, 'stages': [{'n': '드리프트 검사', 's': 'warn', 't': '감지 2/4'}],
                 'drift_items': [{'name': '쓰기 멈춤', 'distance': .03, 'threshold': .01, 'exceeded': 1},
                                 {'name': '삭제 오류', 'distance': .02, 'threshold': .01, 'exceeded': 1},
                                 {'name': '복제·여분 삭제', 'distance': .01, 'threshold': .02, 'exceeded': 0},

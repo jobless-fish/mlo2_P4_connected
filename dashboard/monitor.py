@@ -44,10 +44,10 @@ def unit_column(connection, table):
     if not _has_table(connection, table):
         return None
     columns = [row[1] for row in connection.execute(f'PRAGMA table_info({table})')]
-    return 'batch' if 'batch' in columns else ('day' if 'day' in columns else None)
+    return 'batch' if 'batch' in columns else ('day' if 'day' in columns else None)  # day-ok: 12/22 이전 일차 DB 를 "일차"로 읽기만 함
 
 
-UNIT_LABEL = {'batch': '배치', 'day': '일차'}
+UNIT_LABEL = {'batch': '배치', 'day': '일차'}  # day-ok: 12/22 이전 일차 DB 를 "일차"로 읽기만 함
 
 
 def _rate(part, whole):

@@ -99,7 +99,7 @@ def batch_text(text):
 
 def batch_of(row):
     """시연 서버 응답의 배치 번호 (12/22 batch 로 이름이 바뀌기 전에는 day)."""
-    value = row.get('batch', row.get('day'))
+    value = row.get('batch', row.get('day'))  # day-ok: 성원 시연 서버(12/22 전달본)는 아직 day 로 보냄
     return None if value in (None, '') else value
 
 

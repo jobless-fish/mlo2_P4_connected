@@ -698,8 +698,8 @@ DRIFT_MIN_EXCEEDED = 2     # drift_signal v2: 핵심 패턴 중 이 개수 이�
 def drift_patterns(items):
     """drift_items 에서 판정 항목(임계값이 있는 핵심 패턴)만 검사(ts·batch)별로 묶는다."""
     frame = pd.DataFrame(items)
-    if 'batch' not in frame and 'day' in frame:
-        frame = frame.rename(columns={'day': 'batch'})
+    if 'batch' not in frame and 'day' in frame:  # day-ok: 12/22 이전 일차 DB 를 "일차"로 읽기만 함
+        frame = frame.rename(columns={'day': 'batch'})  # day-ok: 12/22 이전 일차 DB 를 "일차"로 읽기만 함
     if frame.empty or 'threshold' not in frame:
         return pd.DataFrame()
     frame = frame[frame['threshold'].notna()].copy()
@@ -720,9 +720,9 @@ def drift_tab():
     patterns = drift_patterns(item_rows)
     frame = pd.DataFrame(list(reversed(rows)))
     unit = '배치'
-    if 'batch' not in frame and 'day' in frame:      # 12/22 이전 일차 DB: 배치와 다른 값이라 "일차"로 적는다
-        frame, unit = frame.rename(columns={'day': 'batch'}), '일차'
-        rows = [{**row, 'batch': row.get('day')} for row in rows]
+    if 'batch' not in frame and 'day' in frame:      # 12/22 이전 일차 DB: 배치와 다른 값이라 "일차"로 적는다  day-ok
+        frame, unit = frame.rename(columns={'day': 'batch'}), '일차'  # day-ok: 12/22 이전 일차 DB 를 "일차"로 읽기만 함
+        rows = [{**row, 'batch': row.get('day')} for row in rows]  # day-ok: 12/22 이전 일차 DB 를 "일차"로 읽기만 함
     if not frame.empty:
         frame['검사 순서'] = range(1, len(frame) + 1)
         for key in ('drift_share', 'recall', 'pred_rate', 'true_rate'):
