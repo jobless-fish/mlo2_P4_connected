@@ -90,5 +90,23 @@ class BatchTableTests(unittest.TestCase):
         self.assertNotIn('height:0%', html)
 
 
+class AlertReceiverTests(unittest.TestCase):
+    def test_receiver_says_where_alerts_went(self):
+        import pandas as pd
+        from dashboard.screens import alert_summary
+        delivery = pd.DataFrame([
+            {'channel': 'email', 'status': 'delivered', 'at': '2026-12-22T01:16:04+00:00', 'elapsed_ms': 6, 'detail': '127.0.0.1:11025 수락'},
+            {'channel': 'slack#alerts', 'status': 'delivered', 'at': '2026-12-22T01:16:04+00:00', 'elapsed_ms': 1500, 'detail': 'HTTP 200'}])
+        with patch.dict(os.environ, {'ALERT_RECEIVER_SLACK': ''}):
+            rows = dict(zip(*alert_summary(None, delivery)[['항목', '값']].T.values))
+        self.assertIn('시험 메일함', rows['email 받는 곳'])
+        self.assertIn('확인 안 됨', rows['slack#alerts 받는 곳'])
+        self.assertEqual(rows['email 보낸 때→받았다는 응답'], '평균 6 ms · 최대 6 ms')
+        self.assertIn('1.5초', rows['slack#alerts 보낸 때→받았다는 응답'])
+        with patch.dict(os.environ, {'ALERT_RECEIVER_SLACK': '이 PC 안 로컬 수신기'}):
+            rows = dict(zip(*alert_summary(None, delivery)[['항목', '값']].T.values))
+        self.assertEqual(rows['slack#alerts 받는 곳'], '이 PC 안 로컬 수신기')
+
+
 if __name__ == '__main__':
     unittest.main()

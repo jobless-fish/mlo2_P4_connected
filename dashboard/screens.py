@@ -563,8 +563,31 @@ def retrain_flow(run, drift_rows):
     return f"<div class='flow'><div class='rid'>Run ID {rid} · 드리프트 실행 {drift_id}</div>{body}</div>"
 
 
+LOCAL_HOSTS = ('mailhog', '127.0.0.1', 'localhost', 'host.docker.internal')
+
+
+def receiver(channel, details):
+    """알림을 받은 곳 (12/22 2차 피드백 1: 수신 환경을 밝힌다).
+    메일은 alert_delivery.detail 의 서버 주소로 가린다. Slack 은 detail 이 'HTTP 200' 뿐이라
+    배포 때 ALERT_RECEIVER_SLACK(예: '실제 Slack 채널', '이 PC 안 로컬 수신기')을 적어 두지 않으면 모름으로 둔다."""
+    kind = str(channel).split('#')[0].lower()
+    label = os.getenv(f'ALERT_RECEIVER_{kind.upper()}', '').strip()
+    if label:
+        return label
+    text = ' '.join(str(d) for d in details if d)
+    if kind == 'email':
+        if any(h in text for h in LOCAL_HOSTS):
+            return '시험 메일함 (이 PC 안 · 실제 메일함 아님)'
+        return '메일 서버 (실제 메일함 도착은 확인 안 됨)' if text else '모름'
+    return '모름 (실제 Slack 인지 확인 안 됨)'
+
+
+def _took(ms):
+    return f'{ms:.0f} ms' if ms < 1000 else f'{ms / 1000:.1f}초'
+
+
 def alert_summary(timing, delivery):
-    """조건 충족 대비 발송, 채널 전달 성공 (alert_timing · alert_delivery)."""
+    """조건 충족 대비 발송, 채널별 받는 곳·전달 성공·보낸 때→받았다는 응답까지 (alert_timing · alert_delivery)."""
     rows = []
     if timing is not None and not timing.empty:
         sent = timing['sent_at'].notna() & (timing['skipped'].fillna('') == '')
@@ -575,9 +598,12 @@ def alert_summary(timing, delivery):
     if delivery is not None and not delivery.empty:
         for channel, part in delivery.groupby('channel'):
             ok = int((part['status'] == 'delivered').sum())
+            details = part['detail'].dropna().unique().tolist() if 'detail' in part else []
+            rows.append({'항목': f'{channel} 받는 곳', '값': receiver(channel, details)})
+            rows.append({'항목': f'{channel} 전달 성공', '값': f'{ok:,} / {len(part):,}'})
             took = pd.to_numeric(part.get('elapsed_ms'), errors='coerce').dropna() if 'elapsed_ms' in part else pd.Series(dtype=float)
-            rows.append({'항목': f'{channel} 전달 성공', '값': f'{ok:,} / {len(part):,}'
-                         + (f' · 평균 {took.mean() / 1000:.1f}초' if len(took) else '')})
+            if len(took):
+                rows.append({'항목': f'{channel} 보낸 때→받았다는 응답', '값': f'평균 {_took(took.mean())} · 최대 {_took(took.max())}'})
             arrived = part['at'].dropna() if 'at' in part else pd.Series(dtype=object)
             if len(arrived):
                 rows.append({'항목': f'{channel} 마지막 도착', '값': kst(max(arrived))})
@@ -669,7 +695,8 @@ def automation_tab():
     with st.container(key='sub-auto'):
         a, b, c = st.columns([1, 1.25, 1])
         with a:
-            with panel('auto-alerts', '알림', '조건 충족 대비 발송 · 채널 전달 성공 · 자료: alert_timing, alert_delivery', height=L.sub):
+            every = (info.get('monitor_dag') or {}).get('schedule')
+            with panel('auto-alerts', '알림', f"받는 곳 · 전달 성공 · 도착까지 시간 · 감시 주기 {every or '모름'} · 자료: alert_timing, alert_delivery", height=L.sub):
                 summary = alert_summary(timing, delivery)
                 if summary.empty:
                     empty('알림 기록 표(alert_timing·alert_delivery)가 아직 없습니다. ③ 이 처음 알림을 보낼 때 생깁니다.')
