@@ -11,7 +11,7 @@ from pathlib import Path
 
 KST = timezone(timedelta(hours=9), name='KST')
 
-TABLES = {'predictions', 'labels', 'alerts', 'drift', 'drift_items', 'alert_delivery', 'retrain_runs'}
+TABLES = {'predictions', 'labels', 'alerts', 'drift', 'drift_items', 'alert_delivery', 'retrain_runs', 'alert_timing'}
 MODEL_NAME = 'hdfs-anomaly'
 METRICS = ('precision', 'recall', 'f1', 'pr_auc', 'alerts_per_1k')
 DEFAULT_DAG_IDS = ('monitor_dag', 'train_dag', 'drift_dag', 'export_dag', 'cleanup_dag')
@@ -215,20 +215,64 @@ def dag_ids(value=None):
     return dags
 
 
-def read_dag_runs(url, user, password, timeout=5):
+def _airflow_get(url, path, user, password, timeout):
     token = base64.b64encode(f'{user}:{password}'.encode()).decode()
+    request = urllib.request.Request(f'{url.rstrip("/")}{path}',
+                                     headers={'Authorization': f'Basic {token}', 'Accept': 'application/json'})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.load(response)
+
+
+def _seconds(start, end):
+    try:
+        a, b = (datetime.fromisoformat(str(v).replace('Z', '+00:00')) for v in (start, end))
+        return max(0.0, (b - a).total_seconds())
+    except (TypeError, ValueError):
+        return None
+
+
+def read_dag_runs(url, user, password, timeout=5, limit=100):
+    """DAG 마다 최근 실행 limit 회 (감시가 1분마다 돌면 20회는 20분치라 100회로 늘림). 걸린 시간(초) 포함."""
     rows = []
     for dag in dag_ids():
-        request = urllib.request.Request(
-            f'{url.rstrip("/")}/api/v1/dags/{dag}/dagRuns?limit=20&order_by=-execution_date',
-            headers={'Authorization': f'Basic {token}', 'Accept': 'application/json'})
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            payload = json.load(response)
+        payload = _airflow_get(url, f'/api/v1/dags/{dag}/dagRuns?limit={int(limit)}&order_by=-execution_date', user, password, timeout)
         for run in payload['dag_runs']:
             rows.append({'dag_id': dag, 'state': run.get('state'),
                          'run_id': run.get('dag_run_id'),
-                         'ts': display_time(run.get('end_date') or run.get('start_date') or run.get('execution_date'))})
+                         'ts': display_time(run.get('end_date') or run.get('start_date') or run.get('execution_date')),
+                         'seconds': _seconds(run.get('start_date'), run.get('end_date'))})
     return rows
+
+
+def read_dag_switches(url, user, password, timeout=5):
+    """DAG 별 켜짐(True)/꺼짐(False). 못 읽은 DAG 은 None."""
+    return {dag: info['on'] for dag, info in read_dag_info(url, user, password, timeout).items()}
+
+
+def read_dag_info(url, user, password, timeout=5):
+    """DAG 별 {'on': 켜짐 True/꺼짐 False/모름 None, 'schedule': 주기 문자열 또는 None}."""
+    result = {}
+    for dag in dag_ids():
+        try:
+            value = _airflow_get(url, f'/api/v1/dags/{dag}', user, password, timeout)
+            paused = value.get('is_paused')
+            schedule = value.get('schedule_interval')
+            if isinstance(schedule, dict):      # {'__type': 'TimeDelta', 'days': 0, 'seconds': 60} 또는 CronExpression
+                schedule = schedule.get('value') or (f"{int(schedule.get('days', 0)) * 86400 + int(schedule.get('seconds', 0))}초"
+                                                     if schedule.get('__type') == 'TimeDelta' else None)
+            result[dag] = {'on': None if paused is None else not paused, 'schedule': schedule}
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            result[dag] = {'on': None, 'schedule': None}
+    return result
+
+
+def read_airflow_health(url, user, password, timeout=5):
+    """Airflow /api/v1/health 의 스케줄러 상태 ('healthy' 등). 못 읽으면 None."""
+    try:
+        value = _airflow_get(url, '/api/v1/health', user, password, timeout)
+        return (value.get('scheduler') or {}).get('status')
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def read_replay_state(path=None):
