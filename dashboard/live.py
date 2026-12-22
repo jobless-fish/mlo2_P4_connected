@@ -11,7 +11,7 @@ from pathlib import Path
 
 KST = timezone(timedelta(hours=9), name='KST')
 
-TABLES = {'predictions', 'labels', 'alerts', 'drift'}
+TABLES = {'predictions', 'labels', 'alerts', 'drift', 'drift_items', 'alert_delivery', 'retrain_runs'}
 MODEL_NAME = 'hdfs-anomaly'
 METRICS = ('precision', 'recall', 'f1', 'pr_auc', 'alerts_per_1k')
 DEFAULT_DAG_IDS = ('monitor_dag', 'train_dag', 'drift_dag', 'export_dag', 'cleanup_dag')
@@ -45,13 +45,24 @@ def read_table(path, table, limit=1000):
     finally:
         connection.close()
     for row in rows:
-        for key in ('ts', 'arrived_ts'):
+        for key in ('ts', 'arrived_ts', 'alert_ts', 'at', 'started_at', 'checked_at'):
             if key in row:
                 row[key] = display_time(row[key])
         for key in ('is_anomaly', 'label', 'detected'):
             if key in row and row[key] in (0, 1):
                 row[key] = bool(row[key])
     return total, rows
+
+
+
+def read_optional(path, table, limit=1000):
+    """③·④ 가 나중에 만든 표(drift_items·alert_delivery·retrain_runs)는 아직 없을 수 있다. 없으면 (None, [])."""
+    try:
+        return read_table(path, table, limit)
+    except sqlite3.OperationalError as error:
+        if 'no such table' in str(error):
+            return None, []
+        raise
 
 
 def read_alert_history(path, bucket_seconds=60, minutes=60):

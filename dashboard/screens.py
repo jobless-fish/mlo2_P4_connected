@@ -644,7 +644,7 @@ def automation_tab():
                         chart(alt.Chart(kinds).mark_bar(color=ANOMALY).encode(
                             y=alt.Y('kind:N', sort='-x', title=None), x=alt.X('n:Q', title='건수')), key='auto_kinds')
     with st.container(key='sub-auto'):
-        a, b = st.columns(2)
+        a, b, c = st.columns([1, 1.15, 1.15])
         with a:
             with panel('auto-table', '최근 DAG 실행', '최신순', height=L.sub):
                 if frame.empty:
@@ -653,44 +653,84 @@ def automation_tab():
                     shown = frame.assign(ts=frame['ts'].map(kst)).sort_values('ts', ascending=False)
                     table(shown[['dag_id', 'state', 'ts', 'run_id']].rename(columns={'ts': '시각(KST)'}), 'auto_table')
         with b:
-            with panel('auto-alert-feed', '최근 알림', '최신 100건', height=L.sub):
+            with panel('auto-retrain', '재학습 기록', 'retrain_runs · 드리프트 → 재학습 → 결정 · 최신 50건', height=L.sub):
                 try:
-                    _, rows = live.read_table(db_path(), 'alerts', 100)
-                    alerts = pd.DataFrame(rows)
-                    if alerts.empty:
-                        empty('알림 기록이 없습니다.')
+                    total, rows = live.read_optional(db_path(), 'retrain_runs', 50)
+                    runs_view = pd.DataFrame(rows)
+                    if total is None:
+                        empty('재학습 기록 표(retrain_runs)가 아직 없습니다.')
+                    elif runs_view.empty:
+                        empty('재학습 기록이 없습니다.')
                     else:
-                        order = pd.to_datetime(alerts['ts'], errors='coerce', utc=True, format='mixed')
-                        alerts = alerts.assign(_order=order).sort_values('_order', ascending=False, na_position='last')
-                        alerts['시각'] = alerts['ts'].map(kst)
-                        table(alerts[['시각', 'kind', 'message']].rename(columns={'kind': '종류', 'message': '내용'}), 'auto_alert_feed')
+                        runs_view['시각'] = runs_view['checked_at'].map(kst)
+                        runs_view['API 확인'] = runs_view['api_ok'].map(lambda v: '확인' if v in (1, True) else ('불일치' if v in (0, False) else '알 수 없음'))
+                        table(runs_view[['시각', 'reason', 'batch', 'candidate', 'decision', 'champion', 'api_version', 'API 확인']].rename(columns={
+                            'reason': '이유', 'batch': '배치', 'candidate': '후보', 'decision': '결정', 'champion': 'champion', 'api_version': 'API 버전'}),
+                            'auto_retrain')
+                except Exception as error:      # noqa: BLE001
+                    db_error(error)
+        with c:
+            with panel('auto-delivery', '알림 전달 결과', 'alert_delivery · 채널별 결과 · 최신 100건', height=L.sub):
+                try:
+                    total, rows = live.read_optional(db_path(), 'alert_delivery', 100)
+                    sent = pd.DataFrame(rows)
+                    if total is None:
+                        empty('알림 전달 표(alert_delivery)가 아직 없습니다.')
+                    elif sent.empty:
+                        empty('알림 전달 기록이 없습니다.')
+                    else:
+                        status = {'delivered': '전달', 'failed': '실패', 'not_configured': '채널 미설정'}
+                        sent['시각'] = sent['alert_ts'].map(kst)
+                        sent['결과'] = sent['status'].map(lambda v: status.get(v, v or '알 수 없음'))
+                        table(sent[['시각', 'kind', 'title', 'channel', '결과']].rename(columns={'kind': '종류', 'title': '제목', 'channel': '채널'}),
+                              'auto_delivery')
                 except Exception as error:      # noqa: BLE001
                     db_error(error)
 
 
 # ---------- 드리프트 ----------
 
+DRIFT_MIN_EXCEEDED = 2     # drift_signal v2: 핵심 패턴 중 이 개수 이상이 임계값을 넘으면 드리프트 (④ monitoring/settings.py)
+
+
+def drift_patterns(items):
+    """drift_items 에서 판정 항목(임계값이 있는 핵심 패턴)만 검사(ts·day)별로 묶는다."""
+    frame = pd.DataFrame(items)
+    if frame.empty or 'threshold' not in frame:
+        return pd.DataFrame()
+    frame = frame[frame['threshold'].notna()].copy()
+    for key in ('ref_value', 'cur_value', 'distance', 'threshold'):
+        frame[key] = pd.to_numeric(frame[key], errors='coerce')
+    frame['exceeded'] = frame['exceeded'].map(lambda v: None if v is None or pd.isna(v) else bool(int(v)))
+    return frame
+
+
 def drift_tab():
     L = layout()
     try:
         total, rows = live.read_table(db_path(), 'drift', 1000)
+        _, item_rows = live.read_optional(db_path(), 'drift_items', 5000)
     except Exception as error:      # noqa: BLE001
         db_error(error)
         return
-    try:
-        threshold = float(os.getenv('DRIFT_SHARE_THRESHOLD') or '0.5')
-    except ValueError:
-        threshold = None
+    patterns = drift_patterns(item_rows)
     frame = pd.DataFrame(list(reversed(rows)))
     if not frame.empty:
         frame['검사 순서'] = range(1, len(frame) + 1)
         for key in ('drift_share', 'recall', 'pred_rate', 'true_rate'):
             frame[key] = pd.to_numeric(frame.get(key), errors='coerce').where(lambda s: s.between(0, 1))
     last = frame.iloc[-1] if not frame.empty else None
+    last_items = pd.DataFrame()
+    if last is not None and not patterns.empty:
+        last_items = patterns[(patterns['ts'] == last['ts']) & (patterns['day'].astype(str) == str(last['day']))]
+    judged = len(last_items) if not last_items.empty else 4
+    threshold = DRIFT_MIN_EXCEEDED / judged
+    exceeded = int(last_items['exceeded'].eq(True).sum()) if not last_items.empty else (
+        None if last is None or pd.isna(last['drift_share']) else int(round(last['drift_share'] * judged)))
     with st.container(key='kpi-drift'):
         cols = st.columns(5)
-        cols[0].metric('마지막 드리프트 열 비율', pct(last['drift_share']) if last is not None else '—', border=True, height=L.kpi,
-                       help=f'기준값 {pct(threshold)}')
+        cols[0].metric('마지막 검사 초과 패턴', '—' if exceeded is None else f'{exceeded} / {judged}', border=True, height=L.kpi,
+                       help=f'핵심 패턴 {judged}개 중 {DRIFT_MIN_EXCEEDED}개 이상이 임계값을 넘으면 드리프트')
         detected = None if last is None or pd.isna(last.get('detected')) else bool(last['detected'])
         cols[1].metric('마지막 판정', '—' if detected is None else ('드리프트' if detected else '정상'), border=True, height=L.kpi,
                        delta=f"day {last['day']} · {kst(last['ts'])}" if last is not None else None, delta_color='off', delta_arrow='off')
@@ -701,28 +741,30 @@ def drift_tab():
     with st.container(key='main-drift'):
         left, right = st.columns([1.5, 1])
         with left:
-            with panel('drift-share', '드리프트 열 비율 추이', '점선 = 현재 설정 기준값 · 빨간 점 = 감지', height=L.main):
+            with panel('drift-share', '검사별 초과 패턴 비율', f'점선 = 기준({DRIFT_MIN_EXCEEDED}/{judged}) · 빨간 점 = 감지', height=L.main):
                 if frame.empty or frame['drift_share'].isna().all():
                     empty('드리프트 검사 기록이 없습니다.')
                 else:
                     base = alt.Chart(frame).encode(x=alt.X('검사 순서:Q', axis=alt.Axis(tickMinStep=1)))
-                    layers = [base.mark_line(color=NORMAL).encode(y=alt.Y('drift_share:Q', scale=alt.Scale(domain=[0, 1]), title='열 비율', axis=alt.Axis(format='%'))),
+                    layers = [base.mark_line(color=NORMAL).encode(y=alt.Y('drift_share:Q', scale=alt.Scale(domain=[0, 1]), title='초과 비율', axis=alt.Axis(format='%'))),
                               base.mark_circle(size=70).encode(y='drift_share:Q',
                                   color=alt.condition('datum.detected == true', alt.value(ANOMALY), alt.value(NORMAL)),
-                                  tooltip=['검사 순서', 'day', 'ts', alt.Tooltip('drift_share:Q', format='.1%'), 'detected'])]
-                    if threshold is not None:
-                        layers.append(alt.Chart(pd.DataFrame({'y': [threshold]})).mark_rule(strokeDash=[4, 3], color=ANOMALY).encode(y='y:Q'))
+                                  tooltip=['검사 순서', 'day', 'ts', alt.Tooltip('drift_share:Q', format='.0%'), 'detected']),
+                              alt.Chart(pd.DataFrame({'y': [threshold]})).mark_rule(strokeDash=[4, 3], color=ANOMALY).encode(y='y:Q')]
                     chart(alt.layer(*layers), key='drift_share')
         with right:
-            with panel('drift-perf', '검사 시점의 성능 관측', '재현율 · 예측/실제 이상률', height=L.main):
-                long = frame.melt(id_vars='검사 순서', value_vars=['recall', 'pred_rate', 'true_rate'], var_name='항목', value_name='값').dropna() if not frame.empty else pd.DataFrame()
-                if long.empty:
-                    empty('성능 관측 값이 없습니다.')
+            with panel('drift-items', '마지막 검사의 핵심 패턴', '막대 = 기준과의 거리 · 눈금 = 임계값 · 빨강 = 초과', height=L.main):
+                if last_items.empty:
+                    empty('항목별 결과(drift_items)가 없습니다.' if patterns.empty else '마지막 검사의 항목별 결과가 없습니다.')
                 else:
-                    long['항목'] = long['항목'].map({'recall': '재현율', 'pred_rate': '예측 이상률', 'true_rate': '실제 이상률'})
-                    chart(alt.Chart(long).mark_line(point=True).encode(
-                        x=alt.X('검사 순서:Q', axis=alt.Axis(tickMinStep=1)), y=alt.Y('값:Q', scale=alt.Scale(domain=[0, 1]), title=None),
-                        color=alt.Color('항목:N', title=None)), key='drift_perf')
+                    view = last_items.assign(초과=last_items['exceeded'].map({True: '초과', False: '정상'}).fillna('알 수 없음'))
+                    bars = alt.Chart(view).mark_bar().encode(
+                        y=alt.Y('name:N', title=None, sort=None), x=alt.X('distance:Q', title='거리(JS)'),
+                        color=alt.Color('초과:N', legend=None, scale=alt.Scale(domain=['초과', '정상', '알 수 없음'], range=[ANOMALY, NORMAL, '#9aa0a6'])),
+                        tooltip=['name', alt.Tooltip('ref_value:Q', title='기준', format='.2f'), alt.Tooltip('cur_value:Q', title='배치', format='.2f'),
+                                 alt.Tooltip('distance:Q', format='.3f'), alt.Tooltip('threshold:Q', format='.3f'), '초과'])
+                    ticks = alt.Chart(view).mark_tick(color='#202124', thickness=2, size=22).encode(y=alt.Y('name:N', sort=None), x='threshold:Q')
+                    chart(alt.layer(bars, ticks), key='drift_items')
     with st.container(key='sub-drift'):
         a, b = st.columns([1.5, 1])
         with a:
@@ -735,7 +777,7 @@ def drift_tab():
                     view['detected'] = view['detected'].map(lambda v: '감지' if v in (1, True, '1') else ('없음' if v in (0, False, '0') else '알 수 없음'))
                     table(view, 'drift_table',
                           {'day': st.column_config.NumberColumn('일차'), 'ts': st.column_config.TextColumn('검사 시각'),
-                           'drift_share': st.column_config.NumberColumn('열 비율', format='percent'),
+                           'drift_share': st.column_config.NumberColumn('초과 비율', format='percent'),
                            'detected': st.column_config.TextColumn('판정'),
                            'recall': st.column_config.NumberColumn('재현율', format='percent'),
                            'pred_rate': st.column_config.NumberColumn('예측 이상률', format='percent'),
