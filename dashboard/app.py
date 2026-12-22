@@ -18,9 +18,43 @@ from dashboard import screens, stream_monitor, stream_screens
 st.set_page_config(page_title='HDFS · 운영 대시보드', page_icon='📊', layout='wide', initial_sidebar_state='collapsed')
 
 
+LOGIN_COOKIE = 'dash_login'
+LOGIN_HOURS = 12
+
+
+def login_token(password, day=None):
+    """비밀번호로 만든 그날의 서명값. 쿠키에는 비밀번호 대신 이 값만 남는다 (비밀번호가 바뀌면 무효)."""
+    import time
+    day = day or time.strftime('%Y-%m-%d', time.gmtime())
+    return hmac.new(password.encode(), f'dashboard-login:{day}'.encode(), 'sha256').hexdigest()
+
+
+def remembered(password):
+    """새로고침(창 크기 맞춤 포함)해도 로그인이 풀리지 않게, 오늘·어제 서명값 쿠키를 받아 준다."""
+    import time
+    try:
+        value = st.context.cookies.get(LOGIN_COOKIE)
+    except AttributeError:
+        return False
+    if not isinstance(value, str) or not value:
+        return False
+    return any(hmac.compare_digest(value, login_token(password, time.strftime('%Y-%m-%d', time.gmtime(time.time() - 86400 * back))))
+               for back in (0, 1))
+
+
+def remember_login(password):
+    st.html(f"<script>(window.parent.document||document).cookie='{LOGIN_COOKIE}={login_token(password)}; path=/; "
+            f"max-age={LOGIN_HOURS * 3600}; SameSite=Lax';</script>", unsafe_allow_javascript=True, width=1)
+
+
 def check_access():
     password = os.getenv('DASHBOARD_PASSWORD', '')
     if not password or st.session_state.get('authenticated'):
+        if password and st.session_state.pop('remember_login', False):
+            remember_login(password)
+        return
+    if remembered(password):
+        st.session_state.authenticated = True
         return
     if hub_auth.verify(hub_auth.header_token(), password):   # 뷰엉이 허브 로그인으로 들어옴: 다시 묻지 않음
         st.session_state.authenticated = True
@@ -31,6 +65,7 @@ def check_access():
         if st.form_submit_button('접속'):
             if hmac.compare_digest(submitted.encode(), password.encode()):
                 st.session_state.authenticated = True
+                st.session_state.remember_login = True
                 st.rerun()
             st.error('비밀번호를 확인해 주세요.')
     st.stop()
