@@ -163,24 +163,27 @@ def test_ops_db_env_wins(monkeypatch, tmp_path):
     assert db.db_path() == str(tmp_path / "ops.db")
 
 
-def test_old_day_columns_become_batch(tmp_path):
-    """배치 구조로 바꾸기 전 DB: 칸 이름만 batch 로 바뀌고 값은 그대로 남는다. 두 번 해도 같다."""
+@pytest.mark.parametrize("ddl", [
+    "CREATE TABLE predictions (ts TEXT, block_id TEXT, day INTEGER)",
+    "CREATE TABLE drift (ts TEXT, day TEXT)",
+])
+def test_old_day_db_is_refused_untouched(tmp_path, ddl):
+    """옛 일차 DB: 3일차와 배치 3 은 다른 데이터라 바꾸지 않고 멈춘다. 파일 내용은 그대로다."""
     import sqlite3
 
     from api import db
-    path = str(tmp_path / "ops.db")
+    path = tmp_path / "ops.db"
     con = sqlite3.connect(path)
-    con.executescript("""
-    CREATE TABLE predictions (ts TEXT NOT NULL, block_id TEXT NOT NULL, day INTEGER, anomaly_prob REAL NOT NULL,
-      is_anomaly INTEGER NOT NULL, model_version TEXT NOT NULL);
-    CREATE TABLE labels (block_id TEXT NOT NULL, day INTEGER, label INTEGER NOT NULL, arrived_ts TEXT NOT NULL);
-    CREATE TABLE drift (ts TEXT NOT NULL, day TEXT NOT NULL, drift_share REAL, detected INTEGER);
-    INSERT INTO predictions VALUES ('2026-12-21 00:00:00', 'b1', 2, 0.1, 0, '1');
-    INSERT INTO drift VALUES ('2026-12-21 00:00:00', '2', 0.5, 1);""")
+    con.execute(ddl)
+    con.commit()
     con.close()
-    db.init_db(path)
-    db.init_db(path)
-    db.save_label("b1", 2, 0, path)
-    assert db.present_ids("predictions", 2, path) == db.present_ids("labels", 2, path) == {"b1"}
-    with db.connect(path) as con:
-        assert con.execute("SELECT batch, detected FROM drift").fetchall() == [("2", 1)]
+    with pytest.raises(RuntimeError, match="다른 폴더로 옮긴 뒤"):
+        db.init_db(str(path))
+    con = sqlite3.connect(path)
+    tables = con.execute("SELECT sql FROM sqlite_master WHERE type='table'").fetchall()
+    con.close()
+    assert tables == [(ddl,)]
+    path.rename(tmp_path / "옛.db")          # 옮기면 배치 구조의 새 DB 로 시작한다
+    db.init_db(str(path))
+    db.save_label("b1", 2, 0, str(path))
+    assert db.present_ids("labels", 2, str(path)) == {"b1"}

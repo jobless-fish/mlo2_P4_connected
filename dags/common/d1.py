@@ -32,7 +32,7 @@ from common.opsdb import buckets, has_table, iso, opened, parse_ts, utcnow
 
 log = logging.getLogger("hdfs.d1")
 
-SCHEMA_VERSION = 2   # 2: 배치 번호 칸 이름을 batch(es) 로, 변형 배치 시각(next_drift_at) 삭제
+SCHEMA_VERSION = 2   # 2: 배치 구조 (1 은 옛 일차 구조라 이어 쓰지 않는다)
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS ops_hourly (hour TEXT PRIMARY KEY, predictions INTEGER NOT NULL, "
     "anomalies INTEGER NOT NULL, anomaly_rate REAL, batches TEXT, versions TEXT, updated_at TEXT NOT NULL)",
@@ -42,12 +42,6 @@ SCHEMA = (
     "detected INTEGER, PRIMARY KEY (ts, batch))",
     "CREATE TABLE IF NOT EXISTS ops_status (id INTEGER PRIMARY KEY CHECK (id = 1), ts TEXT NOT NULL, "
     "champion TEXT, api_ok INTEGER, last_prediction TEXT, replay_item TEXT, replay_status TEXT)",
-)
-# 스키마 1 로 이미 만든 표를 2 로 (값은 그대로 두고 칸 이름만)
-UPGRADE_1 = (
-    "ALTER TABLE ops_hourly RENAME COLUMN days TO batches",
-    "ALTER TABLE ops_drift RENAME COLUMN day TO batch",
-    "ALTER TABLE ops_status DROP COLUMN next_drift_at",
 )
 CHUNK = 20   # 한 문장에 넣는 줄 수 (줄당 값 4~7개 → 묶음 하나에 값 100개 안쪽)
 
@@ -166,7 +160,10 @@ def export(now: datetime | None = None, s: cfg.Settings | None = None, client: D
     client = client or D1(s)
     state = _load_state(s)
     if state.get("schema") != SCHEMA_VERSION:
-        for sql in (UPGRADE_1 if state.get("schema") == 1 else ()) + SCHEMA:
+        if state.get("schema") == 1:
+            raise D1Error("D1 에 옛 일차 구조의 표가 있습니다. 새 D1 데이터베이스를 만들어 D1_DATABASE_ID 를 바꾸고 "
+                          f"{_state_file(s)} 를 다른 곳으로 옮긴 뒤 다시 실행하세요")
+        for sql in SCHEMA:
             client.query(sql)
         state["schema"] = SCHEMA_VERSION
         _save_state(s, state)

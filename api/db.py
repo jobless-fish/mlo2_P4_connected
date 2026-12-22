@@ -25,7 +25,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS predictions (
     ts            TEXT    NOT NULL,
     block_id      TEXT    NOT NULL,
-    batch           INTEGER,
+    batch         INTEGER,
     anomaly_prob  REAL    NOT NULL,
     is_anomaly    INTEGER NOT NULL,
     model_version TEXT    NOT NULL
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS predictions (
 CREATE INDEX IF NOT EXISTS idx_predictions_ts ON predictions(ts);
 CREATE TABLE IF NOT EXISTS labels (
     block_id   TEXT    NOT NULL,
-    batch        INTEGER,
+    batch      INTEGER,
     label      INTEGER NOT NULL,
     arrived_ts TEXT    NOT NULL
 );
@@ -41,7 +41,7 @@ CREATE INDEX IF NOT EXISTS idx_labels_block ON labels(block_id);
 CREATE TABLE IF NOT EXISTS quarantine (
     ts            TEXT NOT NULL,
     block_id      TEXT,
-    batch           INTEGER,
+    batch         INTEGER,
     reason        TEXT NOT NULL,
     detail        TEXT,
     model_version TEXT
@@ -72,21 +72,19 @@ def connect(path: str | None = None):
         conn.close()
 
 
-def rename_day_columns(conn: sqlite3.Connection) -> list[str]:
-    """배치 번호 칸의 옛 이름(day)을 batch 로 바꾼다. 값은 그대로 둔다. 바꾼 표 이름을 돌려준다.
-    ④ 의 drift·drift_items 도 같은 파일에 있어 여기서 함께 바꾼다. 이미 바꾼 DB 에는 아무 일도 하지 않는다."""
-    done = []
-    for table in ("predictions", "labels", "quarantine", "drift", "drift_items"):
-        cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
-        if "day" in cols and "batch" not in cols:
-            conn.execute(f"ALTER TABLE {table} RENAME COLUMN day TO batch")
-            done.append(table)
-    return done
+def reject_old_db(conn: sqlite3.Connection) -> None:
+    """옛 일차(day) DB 면 아무것도 바꾸지 않고 멈춘다.
+    3일차와 배치 3 은 다른 데이터라, 칸 이름만 바꾸면 옛 기록이 배치 기록과 섞인다."""
+    old = [t for t in ("predictions", "labels", "quarantine", "drift", "drift_items")
+           if "day" in [r[1] for r in conn.execute(f"PRAGMA table_info({t})")]]
+    if old:
+        raise RuntimeError(f"옛 일차(day) 구조의 DB 입니다 (표: {', '.join(old)}). 이 DB 파일과 -wal·-shm 파일을 "
+                           "다른 폴더로 옮긴 뒤 다시 켜 주세요. 배치 구조의 새 DB 가 자동으로 만들어집니다.")
 
 
 def init_db(path: str | None = None) -> None:
     with connect(path) as conn:
-        rename_day_columns(conn)
+        reject_old_db(conn)
         conn.executescript(SCHEMA)
 
 

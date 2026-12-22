@@ -124,9 +124,6 @@ class Registry:
                 mapping TEXT NOT NULL, bool_values TEXT NOT NULL, columns TEXT NOT NULL,
                 encoding TEXT NOT NULL, delimiter TEXT NOT NULL, suffix TEXT NOT NULL,
                 note TEXT NOT NULL, file_key TEXT NOT NULL UNIQUE)''')
-            # 예전에 등록한 자료의 배치 항목 이름(day)을 batch 로 바꾼다. 원본 파일과 원본 열 이름은 그대로다.
-            connection.execute('''UPDATE datasets SET mapping = json_set(json_remove(mapping, '$.day'),
-                '$.batch', json_extract(mapping, '$.day')) WHERE json_extract(mapping, '$.day') IS NOT NULL''')
 
     @contextmanager
     def connect(self):
@@ -182,6 +179,9 @@ class Registry:
         if row is None:
             raise ValueError('등록 데이터를 찾을 수 없습니다.')
         metadata = dict(row)
+        if 'day' in json.loads(metadata['mapping']):   # 일차는 배치와 다른 값이라 바꿔 읽지 않는다
+            raise ValueError('옛 일차(day) 기준으로 등록한 자료입니다. 배치 기준 파일로 다시 등록해 주세요. '
+                             '원본 파일은 그대로 보관되어 있습니다.')
         raw = (self.uploads / metadata['file_key']).read_bytes()
         _, records = parse_table(raw, metadata['suffix'], metadata['encoding'], metadata['delimiter'])
         return metadata, normalize(records, json.loads(metadata['mapping']), json.loads(metadata['bool_values']))

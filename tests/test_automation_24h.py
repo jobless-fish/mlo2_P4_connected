@@ -424,22 +424,14 @@ class D1Tests(Base):
             self.assertNotIn(self.d1.token, call["body"])
             self.assertLessEqual(len(json.loads(call["body"])["params"]), 100)
 
-    def test_schema_1_tables_are_renamed(self):
-        """옛 칸 이름(days·day)으로 만든 D1 표는 값을 둔 채 이름만 바꾼다."""
+    def test_old_day_schema_is_refused(self):
+        """옛 일차 구조로 올리던 D1 에는 아무것도 보내지 않고 멈춘다."""
         self.fill()
-        client = d1.D1()
-        for sql in ("CREATE TABLE ops_hourly (hour TEXT PRIMARY KEY, predictions INTEGER NOT NULL, anomalies INTEGER NOT NULL, "
-                    "anomaly_rate REAL, days TEXT, versions TEXT, updated_at TEXT NOT NULL)",
-                    "CREATE TABLE ops_drift (ts TEXT NOT NULL, day TEXT NOT NULL, drift_share REAL, detected INTEGER, "
-                    "PRIMARY KEY (ts, day))",
-                    "CREATE TABLE ops_status (id INTEGER PRIMARY KEY CHECK (id = 1), ts TEXT NOT NULL, champion TEXT, "
-                    "api_ok INTEGER, last_prediction TEXT, replay_item TEXT, replay_status TEXT, next_drift_at TEXT)",
-                    "INSERT INTO ops_drift VALUES ('2026-12-01', '1', 0.1, 0)"):
-            client.query(sql)
         (self.w.dir / "db" / ".d1_export.json").write_text(json.dumps({"schema": 1}))
-        d1.export(self.NOW)
-        self.assertEqual([r["batch"] for r in self.d1.rows("SELECT batch FROM ops_drift ORDER BY ts")], ["1", "2"])
-        self.assertNotIn("next_drift_at", self.d1.rows("SELECT * FROM ops_status")[0])
+        before = len(self.d1.calls)
+        with self.assertRaisesRegex(d1.D1Error, "새 D1 데이터베이스"):
+            d1.export(self.NOW)
+        self.assertEqual(len(self.d1.calls), before)
 
     def test_second_run_is_incremental_and_chunked(self):
         self.fill()
