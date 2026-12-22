@@ -16,9 +16,8 @@ def _row(**kw):
 def test_payload_per_step():
     r = _row(E5=3)
     assert ds.payload("1 정상", r) == {"block_id": "demo-blk_1", "counts": {f: (3 if f == "E5" else 0) for f in FEATURES}}
-    assert ds.payload("3 미지 템플릿", r)["counts"]["E30"] == 2
-    assert ds.payload("4 깨진 입력", r)["counts"]["E5"] == -1
-    assert "E30" not in ds.payload("2 실제 이상", r)["counts"]
+    assert ds.payload("3 깨진 입력", r)["counts"]["E5"] == -1
+    assert all(k in FEATURES for k in ds.payload("2 실제 이상", r)["counts"])   # 가짜 템플릿 없음
 
 
 def test_db_record_reads_predictions_and_quarantine():

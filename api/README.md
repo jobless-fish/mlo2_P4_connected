@@ -114,13 +114,8 @@ $env:MLFLOW_TRACKING_URI="http://127.0.0.1:5000"
 - 미지 템플릿 값이 0 이면 없는 것으로 보고 판정한다. `/predict/batch` 는 `save=true` 일 때만 quarantine 에 기록
 - 송신기는 202·422 를 재시도하지 않고 **판정 · 보류 · 거절 · 실패**를 따로 센다 (실패만 API 장애)
 
-시연 (저장소 루트, data/day_XX.csv 가 있는 상태)
-```
-python dev/make_unknown_samples.py --day 3 --rows 600 --unknown 0.10 --broken 0.03
-python streamer/send.py --file data/day_unknown.csv --rate 20
-```
-12/14 확인 (3일차 앞 600건, 시연용 RF 모델): 판정 522 · 보류(미지 템플릿) 60 · 거절(깨진 입력) 18 · 실패 0
-→ quarantine `unknown_template` 60행 · `invalid_input` 18행, predictions 522행 (합 600)
+팀 결정 (12/22): 시연용 가짜 템플릿(E30·E31)과 그 생성기(dev/make_unknown_samples.py)는 뺐다. 실제 HDFS 데이터에는 E1~E29 밖 템플릿이 없다.
+위 202 보류는 API 입력 검사(predict_api v2)로만 남아 있고 시험(tests/test_api.py)으로 확인한다.
 
 ## Day 4 실측 (`streamer/measure.py`)
 
@@ -157,14 +152,14 @@ python streamer/send.py --batch 1 --only-missing     # 이미 보낸 배치에�
 - 끝에 `완료: predictions·labels 에 모든 블록이 있습니다` 가 나오면 종료 코드 0, 빠진 블록이 남으면 1 입니다.
 - 실측 (12/21, 데모 모델 기준값 0.4, 노트북 아닌 작업 환경): 배치 1 120,000블록 약 13초, predictions·labels 각 120,000블록, ④ `monitoring.retrain_data --batch 1` 로 학습 192,000 / val 48,000 생성 확인.
 - 운영 배치에서는 보류(202)가 생기지 않습니다. 배치 1~4 에 E1~E29 밖의 이벤트가 없음을 확인했고, 있으면 송신기가 보내기 전에 오류로 멈춥니다.
-- 보류는 미지 템플릿 시연 파일(`dev/make_unknown_samples.py`)에서만 생기며 재학습과 무관합니다. ④ `retrain_data` 는 block_id 별 판정을 predictions 전체에서 읽으므로, 배치 송신이 끝나 있으면 시연 파일의 보류 블록도 배치 송신의 판정을 씁니다. 보류 블록용 추가 처리(A·B·C)는 하지 않습니다 (④ 의견서·② 합의 12/21).
+- 보류(202)는 E1~E29 밖 키가 들어올 때만 생기며 운영 데이터에는 없습니다. 재학습과 무관합니다. ④ `retrain_data` 는 block_id 별 판정을 predictions 전체에서 읽으므로, 배치 송신이 끝나 있으면 시연 파일의 보류 블록도 배치 송신의 판정을 씁니다. 보류 블록용 추가 처리(A·B·C)는 하지 않습니다 (④ 의견서·② 합의 12/21).
 
-## 시연 대조: 정상 → 실제 이상 → 미지 템플릿 → 깨진 입력 (12/21 피드백 2)
+## 시연 대조: 정상 → 실제 이상 → 깨진 입력 (12/21 피드백 2)
 ```bash
 python streamer/demo_sequence.py            # 배치 1에서 단계마다 3블록, API 는 http://localhost:8000
 ```
 - 단계마다 /predict 로 보내고, API 응답(HTTP·status·판정·모델 버전·응답 시각)과 운영 DB 기록(predictions·quarantine)을 한 표로 대조한다.
 - 맨 위에 최종 모델 버전(/model)과 ③ 감시 주기(monitor_dag 와 같은 설정)를 찍는다.
-- 기대: 정상·실제 이상 → 200 ok + predictions / 미지 템플릿(E30) → 202 held + quarantine unknown_template / 깨진 입력(E5=-1) → 422 + quarantine invalid_input
+- 기대: 정상·실제 이상 → 200 ok + predictions / 깨진 입력(E5=-1) → 422 + quarantine invalid_input. 가짜 템플릿(E30·E31)은 쓰지 않는다 (팀 결정 12/22)
 - 시연 블록은 `demo-` id, day 없음으로 보내서 ④ 재학습·배치 지표에 섞이지 않는다.
-- 결과 파일: reports/part2/demo_sequence.md·.csv. 작업 환경 실측(12/22, 데모 모델): 12/12 일치.
+- 결과 파일: reports/part2/demo_sequence.md·.csv.

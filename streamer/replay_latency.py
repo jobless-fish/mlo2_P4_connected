@@ -38,7 +38,7 @@ import requests
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from api import db  # noqa: E402
-from streamer.send import extra_template_columns, load_rows, make_counts, post_with_retry  # noqa: E402
+from streamer.send import load_rows, make_counts, post_with_retry  # noqa: E402
 
 log = logging.getLogger("replay_latency")
 KST = timezone(timedelta(hours=9))
@@ -110,13 +110,12 @@ def replay(api: str, segments: list[tuple[int, int | None]], data_dir: Path, rat
     rows = []
     for seg_no, (day, limit) in enumerate(segments, 1):
         df = load_rows(data_dir / f"day_{day:02d}.csv", limit)
-        extra = extra_template_columns(df)
         log.info("구간 %d: %d일차 %d건 (실제 이상 %.2f%%)", seg_no, day, len(df),
                  100 * df["label"].mean() if "label" in df else float("nan"))
         next_at = time.perf_counter()
         for rec in df.to_dict("records"):
             sent_at = utcnow()
-            payload = {"block_id": str(rec["block_id"]), "day": day, "counts": make_counts(rec, extra)}
+            payload = {"block_id": str(rec["block_id"]), "day": day, "counts": make_counts(rec)}
             res, ms, outcome = post_with_retry(session, url, payload, timeout)
             label = int(rec["label"]) if "label" in rec else None
             if label is not None:
