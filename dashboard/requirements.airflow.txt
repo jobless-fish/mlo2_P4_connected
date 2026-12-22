@@ -8,3 +8,4 @@ numpy==2.4.6
 scipy==1.17.1
 matplotlib==3.11.2
 pyarrow==26.0.1
+xgboost-cpu==3.2.0  # ① 재학습 4종 비교에서 XGBoost 가 뽑힐 수 있음. ② API(api/requirements.txt)와 같은 버전 (허브 #77)
