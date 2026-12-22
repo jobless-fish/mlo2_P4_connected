@@ -691,7 +691,7 @@ def evidence_summary(check):
         return "<div class='dz-sum'>넘은 패턴 수를 알 수 없습니다.</div>"
     verdict = ('감지 기준(2개 이상)을 채움 → <b>드리프트</b>' if count >= DRIFT_MIN_EXCEEDED
                else '감지 기준(2개 이상)에 못 미침 → <b>정상</b>')
-    return (f"<div class='dz-sum'>{judged}개 중 <b>{count}개 초과</b> → {verdict}. "
+    return (f"<div class='dz-sum'>{judged}개 중 <b>{count}개가 임계값을 넘음</b> → {verdict}. "
             f"<span>임계값은 패턴마다 다릅니다 (기준 모델 {version(check['baseline'])}).</span></div>")
 
 
