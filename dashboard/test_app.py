@@ -78,7 +78,7 @@ class AppTests(unittest.TestCase):
                     self.assertFalse(app.exception, tab)
                     self.assertFalse(app.error, tab)
                     self.assertTrue(app.dataframe or tab in ('모델', '자동화'), tab)   # 모델: 버전 표 뺌, 자동화: 최근 실행 표 뺌 (12/22)
-                self.assertEqual([tab.label for tab in app.tabs], ['시연', '누적', '모델', '자동화', '드리프트'])   # 12/22: 실시간→시연, 등록 파일 뺌
+                self.assertEqual([tab.label for tab in app.tabs], ['시연', '누적', '모델', '자동화', '드리프트', 'API·송신'])   # 12/22: 실시간→시연, 등록 파일 뺌, ② API·송신 탭 추가
                 models.assert_called_with('http://mlflow.invalid:5000')
                 dags.assert_called_once()
                 network.assert_not_called()
