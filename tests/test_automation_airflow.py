@@ -46,6 +46,7 @@ class AirflowDagTests(unittest.TestCase):
         cls.w = World(demo=False)
         os.environ.update({"TASK_RETRIES": "1", "TASK_RETRY_DELAY_SEC": "1", "TASK_RETRY_MAX_DELAY_SEC": "1",
                            "TASK_TIMEOUT_SEC": "5",   # 멈춘 학습 시험용 (monitor_dag 는 평소 기본 300초)
+                           "REVIEW_WAIT_SEC": "10",   # 정답 기다리기 시험용 (평소 600초)
                            "AIRFLOW_DB_CLEAN": "0", "AIRFLOW_LOG_DIR": str(cls.w.dir / "airflow-logs")})
         cfg.reload()
         logging.getLogger("airflow").setLevel(logging.WARNING)
@@ -59,7 +60,7 @@ class AirflowDagTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.w.close()
-        for k in ("TASK_RETRIES", "TASK_RETRY_DELAY_SEC", "TASK_RETRY_MAX_DELAY_SEC", "TASK_TIMEOUT_SEC",
+        for k in ("REVIEW_WAIT_SEC", "TASK_RETRIES", "TASK_RETRY_DELAY_SEC", "TASK_RETRY_MAX_DELAY_SEC", "TASK_TIMEOUT_SEC",
                   "AIRFLOW_DB_CLEAN", "AIRFLOW_LOG_DIR"):
             os.environ.pop(k, None)
 
@@ -178,20 +179,99 @@ class AirflowDagTests(unittest.TestCase):
         dr = dag.test(execution_date=dr.execution_date + timedelta(minutes=1))
         st = self.states(dr)
         self.assertEqual((st["promote"], st["reload_api"], st["reject"]), ("skipped", "skipped", "success"), st)
+        self.assertEqual(st["check_api"], "success", st)                   # 거부해도 마지막에 API 버전 확인
         self.assertEqual(self.w.read()["champion"], "4")
         kinds = [r["message"][:4] for r in self.w.alerts("model")]
         self.assertEqual(kinds, ["[승격]", "[거부]"])
 
+    def test_train_waits_for_review_then_retrains(self):
+        """③ 정답 기다리기: ④ ReviewNotReady 면 wait_review 센서가 실패 대신 다시 해 보고, 정답이 오면 재학습한다."""
+        import threading
+
+        dag = self.bag.get_dag("train_dag")
+        sensor = dag.get_task("wait_review")
+        self.assertEqual((sensor.mode, sensor.soft_fail), ("reschedule", True))
+        self.w.patch(review_missing=["5"])
+
+        def arrive():   # 첫 확인 뒤 정답이 들어온다
+            import time
+            for _ in range(200):
+                if any(x[0] == "retrain_build" for x in self.w.read()["log"]):
+                    break
+                time.sleep(0.05)
+            self.w.patch(review_missing=[])
+
+        threading.Thread(target=arrive, daemon=True).start()
+        dr = dag.test(run_conf={"day": "5"})   # model_type 을 안 주면 auto
+        st = self.states(dr)
+        self.assertEqual((st["wait_review"], st["train"], st["record"], st["promote"]),
+                         ("success", "success", "success", "success"), st)
+        builds = [x for x in self.w.read()["log"] if x[0] == "retrain_build"]
+        self.assertGreaterEqual(len(builds), 2)                                     # 한 번은 기다림
+        folder = str(self.w.dir / "data" / "retrain" / "batch_05")
+        self.assertEqual(self.w.train_log()[-1][2:], ["auto", "-", folder])
+        self.assertIn(["record", "4", folder], self.w.read()["log"])
+        self.assertEqual(st["check_api"], "success", st)
+        from common import opsdb
+        with opsdb.opened(self.w.db) as con:
+            row = opsdb.retrain_runs(con)[-1]
+        self.assertEqual((row["run_id"], row["decision"], row["champion"], row["api_version"], row["api_ok"]),
+                         (f"train_dag/{dr.run_id}", "promote", "4", "4", 1))
+        waits = [r["message"] for r in self.w.alerts("pipeline")]
+        self.assertEqual(len(waits), 1, waits)
+        self.assertTrue(waits[0].startswith("[재학습 대기] 배치 5"), waits[0])
+
+    def test_review_timeout_skips_with_alert(self):
+        """정답을 REVIEW_TIMEOUT_SEC 넘게 못 받으면 실패가 아니라 건너뜀 + "[재학습 건너뜀]". 학습·승격은 없다."""
+        dag = self.bag.get_dag("train_dag")
+        sensor = dag.get_task("wait_review")
+        self.w.patch(review_missing=["5"])
+        old = sensor.timeout
+        sensor.timeout = 5
+        try:
+            dr = dag.test(run_conf={"day": "5"})
+        finally:
+            sensor.timeout = old
+        st = self.states(dr)
+        self.assertEqual((st["wait_review"], st["train"], st["promote"], st["reject"]),
+                         ("skipped", "skipped", "skipped", "skipped"), st)
+        self.assertEqual(self.w.train_log(), [])
+        msgs = [r["message"] for r in self.w.alerts("pipeline")]
+        self.assertEqual(len(msgs), 2, msgs)
+        self.assertTrue(msgs[0].startswith("[재학습 대기] 배치 5"), msgs[0])
+        self.assertTrue(msgs[1].startswith("[재학습 건너뜀] 배치 5 · 24시간 기다려도"), msgs[1])
+
+    def test_review_stuck_is_failure_not_skip(self):
+        """정답 확인이 작업 시간 제한(TASK_TIMEOUT_SEC)에 걸리면 soft_fail 로 묻히지 않고 실패 → [실패] 알림."""
+        dag = self.bag.get_dag("train_dag")
+        sensor = dag.get_task("wait_review")
+        self.w.patch(build_sleep=60)
+        old = sensor.retries
+        sensor.retries = 0
+        try:
+            dr = dag.test(run_conf={"day": "5"})
+        finally:
+            sensor.retries = old
+        st = self.states(dr)
+        self.assertEqual((st["wait_review"], st["train"]), ("failed", "upstream_failed"), st)
+        rows = self.w.alerts("pipeline")
+        self.assertEqual(len(rows), 1, [r["message"] for r in rows])
+        self.assertIn("[실패] train_dag.wait_review", rows[0]["message"])
+
     def test_drift_detected_triggers_train_dag(self):
         from airflow.models import DagRun
 
-        self.w.write_day_file("drift")
+        self.w.write_batch_file("drift")
         self.w.patch(drift_share={"drift": 0.276})
         dr = self.bag.get_dag("drift_dag").test(run_conf={"day": "drift"})
         st = self.states(dr)
         self.assertEqual((st["notify_drift"], st["trigger_train"]), ("success", "success"), st)
         runs = DagRun.find(dag_id="train_dag")
         self.assertTrue(any((r.conf or {}).get("reason") == "drift" and r.conf.get("day") == "drift" for r in runs))
+        # 피드백 4: train_dag 실행 ID 가 drift__<drift_dag 실행 ID> 이고 conf 에 drift_run 이 있다
+        linked = [r for r in runs if r.run_id == f"drift__{dr.run_id}"]
+        self.assertEqual(len(linked), 1, [r.run_id for r in runs])
+        self.assertEqual(linked[0].conf.get("drift_run"), dr.run_id)
         self.assertTrue(self.w.alerts("drift")[0]["message"].startswith("[드리프트] day_drift"))
 
     def test_drift_nothing_to_check_short_circuits(self):
@@ -203,8 +283,8 @@ class AirflowDagTests(unittest.TestCase):
         import pendulum
 
         t0 = pendulum.datetime(*T0_ARGS, tz="UTC").add(days=20)
-        self.w.add_predictions(t0 - timedelta(days=10), 30, 0, "3", ts_format="naive")
-        self.w.add_predictions(t0 - timedelta(days=1), 5, 0, "3", ts_format="naive")
+        self.w.add_predictions(t0 - timedelta(days=10), 30, 0, "3", day=1, ts_format="naive")
+        self.w.add_predictions(t0 - timedelta(days=1), 5, 0, "3", day=6, ts_format="naive")   # 최근 배치(3~6)만 남김
         dr = self.bag.get_dag("cleanup_dag").test(execution_date=t0)
         st = self.states(dr)
         self.assertEqual(set(st.values()), {"success"}, st)

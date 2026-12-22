@@ -25,15 +25,20 @@ FAKE_TRAIN = '''
 import json, os
 from pathlib import Path
 
-def run(model_type="random_forest", until_day="-"):
-    """training_funcs v2: until_day 를 안 주면 "-" 로 기록 (v1 처럼 부른 것)."""
+def run(model_type="random_forest", until_day="-", retrain_dir=None):
+    """training_funcs v2: until_day 를 안 주면 "-", retrain_dir 를 안 주면 None 으로 기록."""
+    if until_day != "-" and retrain_dir is not None:
+        raise ValueError("until_day 와 retrain_dir 는 같이 쓸 수 없습니다")
     p = Path(os.environ["FAKE_STATE"]); d = json.loads(p.read_text())
     if d.get("train_fails"):
         raise RuntimeError("가짜 학습 실패")
     if d.get("train_sleep"):  # 멈춘 학습 흉내 (태스크 시간 제한 시험)
         import time; time.sleep(d["train_sleep"])
+    if retrain_dir is not None and not (Path(retrain_dir) / "learn.csv").exists():
+        raise FileNotFoundError(f"재학습 폴더에 learn.csv 가 없습니다: {retrain_dir}")
     ver = str(d["next"]); d["next"] += 1
-    d["challenger"] = ver; d.setdefault("log", []).append(["train", ver, model_type, until_day])
+    d["challenger"] = ver
+    d.setdefault("log", []).append(["train", ver, model_type, until_day, None if retrain_dir is None else str(retrain_dir)])
     p.write_text(json.dumps(d)); return ver
 '''
 
@@ -65,6 +70,10 @@ def rollback():
         return d["champion"]
     return _rw(f)
 
+def status():
+    d = json.loads(Path(os.environ["FAKE_STATE"]).read_text())
+    return {"champion": d.get("champion"), "previous": d.get("previous"), "challenger": d.get("challenger")}
+
 def make_bad_model():
     # ③ 이 ① 에 요청한 동작: 지금 champion 을 previous 로 옮긴 뒤 나쁜 버전을 champion 으로 (롤백하면 원래 champion 으로)
     def f(d):
@@ -81,17 +90,17 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 def _stamp(con):
-    # ④ 처럼 UTC 'YYYY-MM-DD HH:MM:SS'. 시험 데이터는 미래 시각(12-17)이라, 실제처럼 "판정이 다 들어온 뒤에 잰" 시각으로 맞춘다
-    now = datetime.now(timezone.utc)
+    # ④ 처럼 UTC 'YYYY-MM-DD HH:MM:SS'. 시험은 고정 시각(T0)으로 판정을 넣으므로 실제 시계를 쓰면
+    # 그 날짜가 지난 뒤에 "잰 시각이 다음 바퀴 판정보다 늦다"가 되어 시험이 깨진다 → 마지막 판정 1초 뒤로 쓴다
     row = con.execute("SELECT ts FROM predictions ORDER BY rowid DESC LIMIT 1").fetchone()
     try:
         last = datetime.fromisoformat(str(row[0]).replace("Z", "+00:00")) if row else None
     except ValueError:
         last = None
-    if last is not None:
-        last = last if last.tzinfo else last.replace(tzinfo=timezone.utc)
-        now = max(now, last + timedelta(seconds=1))
-    return now.strftime("%Y-%m-%d %H:%M:%S")
+    if last is None:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    last = last if last.tzinfo else last.replace(tzinfo=timezone.utc)
+    return (last + timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S")
 
 def run_drift(day, current_path):
     d = json.loads(Path(os.environ["FAKE_STATE"]).read_text())
@@ -99,12 +108,78 @@ def run_drift(day, current_path):
     share = d.get("drift_share", {}).get(str(day), 0.1)
     detected = share >= 0.25
     con = sqlite3.connect(os.environ["OPS_DB"])
+    ts = _stamp(con)
     con.execute("INSERT INTO drift (ts, day, drift_share, detected, report_path) VALUES (?,?,?,?,?)",
-                (_stamp(con), str(day), share, int(detected), f"reports/drift_{day}.html"))
+                (ts, str(day), share, int(detected), f"reports/drift_{day}.html"))
+    items = d.get("drift_items", {}).get(str(day))   # [[이름, 1/0/None], ...] ④ drift_items 표 흉내
+    if items is not None:
+        con.execute("CREATE TABLE IF NOT EXISTS drift_items (ts TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL, "
+                    "name TEXT NOT NULL, ref_value REAL, cur_value REAL, distance REAL NOT NULL, threshold REAL, exceeded INTEGER)")
+        con.executemany("INSERT INTO drift_items (ts, day, kind, name, distance, threshold, exceeded) VALUES (?,?,?,?,?,?,?)",
+                        [(ts, str(day), "flow", n, 0.1, None if e is None else 0.05, e) for n, e in items])
     con.commit(); con.close()
     d.setdefault("log", []).append(["drift", str(day)])
     Path(os.environ["FAKE_STATE"]).write_text(json.dumps(d))
     return detected
+'''
+
+FAKE_RETRAIN_DATA = '''
+import json, os
+from pathlib import Path
+
+class ReviewNotReady(RuntimeError):
+    pass
+
+def _rw(fn):
+    p = Path(os.environ["FAKE_STATE"]); d = json.loads(p.read_text()); out = fn(d); p.write_text(json.dumps(d)); return out
+
+def champion_decisions(con, days=None):
+    return {"rows": con.execute("SELECT COUNT(*) FROM predictions").fetchone()[0]}
+
+def review_labels(con):
+    return {}
+
+def build(batch, decisions, review, folder=None):
+    """state review_missing: 정답이 아직 덜 온 배치 번호 목록 (문자열)."""
+    def f(d):
+        d.setdefault("log", []).append(["retrain_build", int(batch)])
+        return list(d.get("review_missing", [])), d.get("build_sleep", 0)
+    missing, sleep = _rw(f)
+    if sleep:  # 멈춘 준비 흉내 (작업 시간 제한 시험)
+        import time; time.sleep(sleep)
+    if str(int(batch)) in missing:
+        raise ReviewNotReady(f"배치 {int(batch)} 검수 정답 0/10 건")
+    return {"batch": int(batch), "folder": folder}
+
+def save(data, folder=None):
+    folder = Path(folder or Path(os.environ["DATA_DIR"]) / "retrain" / f"batch_{data['batch']:02d}")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "learn.csv").write_text("BlockId,Features,Label\\n")
+    (folder / "val.csv").write_text("BlockId,Features,Label\\n")
+    (folder / "summary.json").write_text(json.dumps({"batch": data["batch"]}))
+    _rw(lambda d: d.setdefault("log", []).append(["retrain_save", str(folder)]))
+    return folder
+'''
+
+FAKE_RECORD = '''
+import json, os
+from pathlib import Path
+
+def log_retrain_data(version, folder, client=None):
+    p = Path(os.environ["FAKE_STATE"]); d = json.loads(p.read_text())
+    d.setdefault("log", []).append(["record", str(version), str(folder)]); p.write_text(json.dumps(d))
+'''
+
+FAKE_BASELINE = '''
+import json, os
+from pathlib import Path
+
+def build_retrain(model_version, folder):
+    return {"version": str(model_version), "folder": str(folder)}
+
+def save_to_mlflow(base, client=None):
+    p = Path(os.environ["FAKE_STATE"]); d = json.loads(p.read_text())
+    d.setdefault("log", []).append(["baseline", base["version"], base["folder"]]); p.write_text(json.dumps(d))
 '''
 
 FAKE_SENDER = '''
@@ -452,7 +527,8 @@ class World:
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         for pkg, files in {"training": {"train.py": FAKE_TRAIN, "registry.py": FAKE_REGISTRY},
-                           "monitoring": {"drift.py": FAKE_DRIFT}}.items():
+                           "monitoring": {"drift.py": FAKE_DRIFT, "retrain_data.py": FAKE_RETRAIN_DATA,
+                                          "record.py": FAKE_RECORD, "baseline.py": FAKE_BASELINE}}.items():
             (self.dir / pkg).mkdir()
             (self.dir / pkg / "__init__.py").write_text("")
             for name, src in files.items():
@@ -539,6 +615,17 @@ class World:
         from common.checks import day_file  # noqa: import 경로는 시험 파일이 맞춘다
         body = "".join(f"b{day}_{i},{i},0,0\n" for i in range(rows))
         day_file(self.dir / "data", day).write_text("block_id,seq,E1,label\n" + body)
+
+    def write_batch_file(self, day: str, rows: int = 1):
+        """④ 배치 파일 data/batches/batch_NN.csv (Event_traces 모양)."""
+        from common.checks import batch_file  # noqa: import 경로는 시험 파일이 맞춘다
+        path = batch_file(self.dir / "data", day)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        body = "".join(f'blk_{day}_{i},"[\'E5\', \'E22\']"\n' for i in range(rows))
+        path.write_text("BlockId,Features\n" + body)
+
+    def train_log(self) -> list:
+        return [x for x in self.read()["log"] if x[0] == "train"]
 
     def add_sender(self) -> Path:
         """가짜 ② 송신기(streamer/send.py). 부른 기록은 send_log.json."""

@@ -31,7 +31,7 @@ champion 모델로 HDFS 블록을 판정하는 FastAPI 서버와, 일차 파일�
 | `api/db.py` | `db/ops.db`의 `predictions`, `labels` 표 (명세서 8-1과 같은 열). WAL + busy_timeout. 경로는 `OPS_DB` → `DB_PATH` → `db/ops.db` 순 |
 | `api/features.py` | E1~E29 순서. API 이미지는 `api/`만 담으므로 여기에 두고, ①의 목록과 같은지는 시험으로 확인한다 |
 | `api/Dockerfile`, `api/requirements.txt` | API 이미지 |
-| `streamer/send.py` | 일차 파일 → `/predict` 1건씩, 정답은 `labels` 표에 따로 |
+| `streamer/send.py` | 일차 파일 → `/predict` 1건씩, 또는 배치 파일 → `/predict/batch`(save=true) 1,000건씩 (`--batch`). 정답은 `labels` 표에 따로 |
 | `streamer/export_csv.py` | `ops.db` → 대시보드 등록용 CSV (`predictions`, `labels`, 시각은 ISO UTC `Z`) |
 | `dev/make_dev_data.py` | [임시] ①의 split.py 전까지 쓸 분할 파일 (기획서 3-2와 같은 규칙) |
 | `dev/make_dummy_model.py` | [임시] ①의 모델 전까지 쓸 모델을 MLflow에 등록하고 champion 지정 |
@@ -102,6 +102,26 @@ $env:MLFLOW_TRACKING_URI="http://127.0.0.1:5000"
 - 지금 대시보드는 파일 등록 방식이라 `streamer/export_csv.py`로 만든 CSV를 등록하면 된다. 열 이름이 예시와 같다.
 - `.gitignore`에 `db/`, `mlruns/`, `mlartifacts/`, `mlflow.db`, `reports/part2/` 추가를 제안한다.
 
+## 미지 템플릿 · 깨진 입력 처리 (predict_api v2, 평가서 2-5 · 3-2)
+
+| 입력 | 예 | 응답 | 기록 |
+|---|---|---|---|
+| 정상 | counts 키가 모두 E1~E29 | **200** `status="ok"` 판정 | predictions |
+| 미지 템플릿 | `"E30": 2` — E+숫자 형식인데 학습 목록에 없음 | **202** `status="held"` 판정 보류 (`unknown_templates`, 참고값 `anomaly_prob_known`) | quarantine `unknown_template` |
+| 깨진 입력 | 음수 · 정수 아님 · `foo`/`label` 같은 다른 키 · block_id 없음 | **422** 거절 | quarantine `invalid_input` |
+
+- 보류·거절은 predictions 에 넣지 않아 **③ 경보율·알림에 섞이지 않는다**. 미지 템플릿 비율·건수는 quarantine 으로 계산한다 (⑤ 화면, 평가서 3-2). ④ 드리프트·재학습은 quarantine 을 읽지 않는다
+- 미지 템플릿 값이 0 이면 없는 것으로 보고 판정한다. `/predict/batch` 는 `save=true` 일 때만 quarantine 에 기록
+- 송신기는 202·422 를 재시도하지 않고 **판정 · 보류 · 거절 · 실패**를 따로 센다 (실패만 API 장애)
+
+시연 (저장소 루트, data/day_XX.csv 가 있는 상태)
+```
+python dev/make_unknown_samples.py --day 3 --rows 600 --unknown 0.10 --broken 0.03
+python streamer/send.py --file data/day_unknown.csv --rate 20
+```
+12/14 확인 (3일차 앞 600건, 시연용 RF 모델): 판정 522 · 보류(미지 템플릿) 60 · 거절(깨진 입력) 18 · 실패 0
+→ quarantine `unknown_template` 60행 · `invalid_input` 18행, predictions 522행 (합 600)
+
 ## Day 4 실측 (`streamer/measure.py`)
 
 ```
@@ -122,3 +142,29 @@ python streamer/measure.py --mode single   # 송신기처럼 1건씩 (응답시�
 - precision 전체 0.999, f1 0.980, 230,025건 실패 0
 - 알림 기준 4%: 5일차만 울림 (1일차 3.87%는 아슬아슬하게 안 울림) · 정상 모델이 롤백 기준 15%에 걸리는 날 없음
 - 7·8일차 recall이 0.77로 떨어짐 → 뒤로 갈수록 놓치는 이상이 늘어남 (④ 성능 관측·재학습 근거)
+
+
+## 배치 송신 (블록 단위 운영, 12/21)
+④ `python -m monitoring.batches` 가 만든 `data/batches/batch_NN.csv`(BlockId, Features)와 `batch_NN_truth.csv`(BlockId, Label)를 보냅니다.
+```bash
+python streamer/send.py --batch 1                    # 배치 1 전체 (day = 배치 번호)
+python streamer/send.py --batch 1 --only-missing     # 이미 보낸 배치에서 판정·정답이 빠진 블록만 다시
+```
+- 이벤트 순서(Features)를 ④ `monitoring.blocks` 의 `parse_events`·`event_counts` 로 E1~E29 횟수로 바꿉니다. E1~E29 밖의 이벤트가 있으면 오류로 멈춥니다.
+- `/predict/batch` 에 1,000건씩 `save=true` 로 보내고(재시도 3번), 그 묶음의 판정을 보낸 뒤 정답을 `labels` 에 넣습니다 (Success=0, Fail=1).
+- 묶음이 422 로 거절되면 그 묶음만 한 건씩 `/predict` 로 다시 보내 깨진 블록만 격리됩니다.
+- 다 보낸 뒤 DB 를 다시 읽어 판정·정답이 빠진 블록을 최대 3번(`--refill`) 다시 보냅니다. 다시 보낼 때는 정답을 중복으로 넣지 않습니다.
+- 끝에 `완료: predictions·labels 에 모든 블록이 있습니다` 가 나오면 종료 코드 0, 빠진 블록이 남으면 1 입니다.
+- 실측 (12/21, 데모 모델 기준값 0.4, 노트북 아닌 작업 환경): 배치 1 120,000블록 약 13초, predictions·labels 각 120,000블록, ④ `monitoring.retrain_data --batch 1` 로 학습 192,000 / val 48,000 생성 확인.
+- 운영 배치에서는 보류(202)가 생기지 않습니다. 배치 1~4 에 E1~E29 밖의 이벤트가 없음을 확인했고, 있으면 송신기가 보내기 전에 오류로 멈춥니다.
+- 보류는 미지 템플릿 시연 파일(`dev/make_unknown_samples.py`)에서만 생기며 재학습과 무관합니다. ④ `retrain_data` 는 block_id 별 판정을 predictions 전체에서 읽으므로, 배치 송신이 끝나 있으면 시연 파일의 보류 블록도 배치 송신의 판정을 씁니다. 보류 블록용 추가 처리(A·B·C)는 하지 않습니다 (④ 의견서·② 합의 12/21).
+
+## 시연 대조: 정상 → 실제 이상 → 미지 템플릿 → 깨진 입력 (12/21 피드백 2)
+```bash
+python streamer/demo_sequence.py            # 배치 1에서 단계마다 3블록, API 는 http://localhost:8000
+```
+- 단계마다 /predict 로 보내고, API 응답(HTTP·status·판정·모델 버전·응답 시각)과 운영 DB 기록(predictions·quarantine)을 한 표로 대조한다.
+- 맨 위에 최종 모델 버전(/model)과 ③ 감시 주기(monitor_dag 와 같은 설정)를 찍는다.
+- 기대: 정상·실제 이상 → 200 ok + predictions / 미지 템플릿(E30) → 202 held + quarantine unknown_template / 깨진 입력(E5=-1) → 422 + quarantine invalid_input
+- 시연 블록은 `demo-` id, day 없음으로 보내서 ④ 재학습·배치 지표에 섞이지 않는다.
+- 결과 파일: reports/part2/demo_sequence.md·.csv. 작업 환경 실측(12/22, 데모 모델): 12/12 일치.

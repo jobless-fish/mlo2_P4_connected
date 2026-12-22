@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="760" viewBox="0 0 1280 760" font-family="Pretendard, 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" role="img" aria-label="데이터 흐름">
+<title>데이터 흐름</title>
+<rect x="1" y="1" width="1278" height="758" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+<text x="36" y="48" font-size="25" font-weight="700" fill="#0F172A" text-anchor="start">데이터 흐름</text>
+<text x="36" y="75" font-size="15.5" font-weight="400" fill="#64748B" text-anchor="start">원본 로그를 블록 단위로 나누고, 블록마다 정상·이상을 판정합니다</text>
+<rect x="24" y="96" width="1232" height="250" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+<text x="42" y="123" font-size="15.5" font-weight="700" fill="#64748B" text-anchor="start">1. 시간 순서대로 나누기  ·  전체 575,061블록</text>
+<rect x="44" y="142" width="243.7306650946595" height="74" rx="8" fill="#2563EB" stroke="none" stroke-width="2"/>
+<text x="165.86533254732976" y="174" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle">train (배치 0)</text>
+<text x="165.86533254732976" y="199" font-size="15" font-weight="500" fill="#FFFFFF" text-anchor="middle">120,000블록</text>
+<rect x="293.7306650946595" y="142" width="243.7306650946595" height="74" rx="8" fill="#059669" stroke="none" stroke-width="2"/>
+<text x="415.59599764198924" y="174" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle">배치 1</text>
+<text x="415.59599764198924" y="199" font-size="15" font-weight="500" fill="#FFFFFF" text-anchor="middle">120,000블록</text>
+<rect x="543.461330189319" y="142" width="243.7306650946595" height="74" rx="8" fill="#059669" stroke="none" stroke-width="2"/>
+<text x="665.3266627366488" y="174" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle">배치 2</text>
+<text x="665.3266627366488" y="199" font-size="15" font-weight="500" fill="#FFFFFF" text-anchor="middle">120,000블록</text>
+<rect x="793.1919952839785" y="142" width="243.7306650946595" height="74" rx="8" fill="#059669" stroke="none" stroke-width="2"/>
+<text x="915.0573278313083" y="174" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle">배치 3</text>
+<text x="915.0573278313083" y="199" font-size="15" font-weight="500" fill="#FFFFFF" text-anchor="middle">120,000블록</text>
+<rect x="1042.922660378638" y="142" width="193.07733962136192" height="74" rx="8" fill="#059669" stroke="none" stroke-width="2"/>
+<text x="1139.461330189319" y="174" font-size="18" font-weight="700" fill="#FFFFFF" text-anchor="middle">배치 4</text>
+<text x="1139.461330189319" y="199" font-size="15" font-weight="500" fill="#FFFFFF" text-anchor="middle">95,061블록</text>
+<rect x="44" y="232" width="191.98453207572763" height="34" rx="6" fill="#DBEAFE" stroke="none" stroke-width="2"/>
+<rect x="238.98453207572763" y="232" width="48.74613301893191" height="34" rx="6" fill="#93C5FD" stroke="none" stroke-width="2"/>
+<text x="141.49226603786383" y="254" font-size="14.5" font-weight="600" fill="#1E3A8A" text-anchor="middle">학습 96,000</text>
+<text x="263.35759858519356" y="254" font-size="14.5" font-weight="600" fill="#1E3A8A" text-anchor="middle">검증</text>
+<text x="44" y="293" font-size="15" font-weight="400" fill="#334155" text-anchor="start">최초 모델을 만들고 고르는 데 사용</text>
+<path d="M293.7306650946595,232 v10 H1236.0 v-10" fill="none" stroke="#059669" stroke-width="2"/>
+<text x="293.7306650946595" y="268" font-size="15" font-weight="400" fill="#334155" text-anchor="start">test 455,061블록  ·  운영 중에 새로 들어오는 데이터처럼 배치 순서대로 보냄</text>
+<text x="293.7306650946595" y="293" font-size="15" font-weight="400" fill="#334155" text-anchor="start">정답은 따로 보관했다가 판정이 끝난 뒤 넣음 (batch_NN_truth.csv)</text>
+<text x="44" y="325" font-size="14" font-weight="400" fill="#64748B" text-anchor="start">오래된 데이터 → 최근 데이터</text>
+<rect x="24" y="370" width="1232" height="366" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+<text x="42" y="397" font-size="15.5" font-weight="700" fill="#64748B" text-anchor="start">2. 블록 하나가 판정되는 과정  ·  배치 1의 실제 블록 blk_3714164441243136257</text>
+<rect x="44" y="420" width="250" height="176" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="2"/>
+<text x="60" y="452" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">이벤트 순서</text>
+<text x="60" y="474" font-size="13.5" font-weight="600" fill="#475569" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">batch_01.csv의 Features</text>
+<text x="60" y="503" font-size="15" font-weight="400" fill="#334155" text-anchor="start">블록에서 일어난 일을</text>
+<text x="60" y="526" font-size="15" font-weight="400" fill="#334155" text-anchor="start">시간순으로 적은 것</text>
+<text x="60" y="574" font-size="16.5" font-weight="700" fill="#0F172A" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">E22 → E5 → E5 → E7</text>
+<rect x="354" y="420" width="250" height="176" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
+<text x="370" y="452" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">이벤트 횟수</text>
+<text x="370" y="474" font-size="13.5" font-weight="600" fill="#059669" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">E1 ~ E29</text>
+<text x="370" y="503" font-size="15" font-weight="400" fill="#334155" text-anchor="start">종류별로 몇 번 나왔는지</text>
+<text x="370" y="526" font-size="15" font-weight="400" fill="#334155" text-anchor="start">센 숫자 29개</text>
+<text x="370" y="574" font-size="16.5" font-weight="700" fill="#0F172A" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">E5=2  E7=1  E22=1</text>
+<rect x="664" y="420" width="250" height="176" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+<text x="680" y="452" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">모델 점수</text>
+<text x="680" y="474" font-size="13.5" font-weight="600" fill="#2563EB" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">champion 모델</text>
+<text x="680" y="503" font-size="15" font-weight="400" fill="#334155" text-anchor="start">이상일 확률을 계산</text>
+<text x="680" y="526" font-size="15" font-weight="400" fill="#334155" text-anchor="start">0.4 이상이면 이상</text>
+<text x="680" y="574" font-size="16.5" font-weight="700" fill="#B91C1C" text-anchor="start">확률 1.0 → 이상</text>
+<rect x="974" y="420" width="262" height="176" rx="10" fill="#FFFFFF" stroke="#475569" stroke-width="2"/>
+<text x="990" y="452" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">운영 DB</text>
+<text x="990" y="474" font-size="13.5" font-weight="600" fill="#475569" text-anchor="start" font-family="Consolas, 'D2Coding', 'SFMono-Regular', monospace">db/ops.db</text>
+<text x="990" y="503" font-size="15" font-weight="400" fill="#334155" text-anchor="start">predictions: 이상 (1)</text>
+<text x="990" y="526" font-size="15" font-weight="400" fill="#334155" text-anchor="start">labels: 정답도 이상 (1)</text>
+<text x="990" y="574" font-size="16.5" font-weight="700" fill="#15803D" text-anchor="start">맞게 판정</text>
+<path d="M294,508 L346.0,508.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="354,508 342.0,514.0 342.0,502.0" fill="#475569"/>
+<path d="M604,508 L656.0,508.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="664,508 652.0,514.0 652.0,502.0" fill="#475569"/>
+<path d="M914,508 L966.0,508.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="974,508 962.0,514.0 962.0,502.0" fill="#475569"/>
+<text x="44" y="638" font-size="15.5" font-weight="700" fill="#64748B" text-anchor="start">이렇게 쌓인 데이터를 쓰는 곳</text>
+<rect x="44" y="654" width="392" height="64" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+<text x="60" y="680" font-size="16.5" font-weight="700" fill="#0F172A" text-anchor="start">드리프트 검사</text>
+<text x="60" y="704" font-size="14.5" font-weight="400" fill="#334155" text-anchor="start">배치의 이벤트 순서를 학습 데이터와 비교</text>
+<rect x="444" y="654" width="392" height="64" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+<text x="460" y="680" font-size="16.5" font-weight="700" fill="#0F172A" text-anchor="start">재학습</text>
+<text x="460" y="704" font-size="14.5" font-weight="400" fill="#334155" text-anchor="start">이벤트 횟수 + 판정 + 정답으로 새 모델 학습</text>
+<rect x="844" y="654" width="392" height="64" rx="10" fill="#FDF2F8" stroke="#DB2777" stroke-width="2"/>
+<text x="860" y="680" font-size="16.5" font-weight="700" fill="#0F172A" text-anchor="start">대시보드</text>
+<text x="860" y="704" font-size="14.5" font-weight="400" fill="#334155" text-anchor="start">판정·정답·드리프트 결과를 화면에 표시</text>
+</svg>

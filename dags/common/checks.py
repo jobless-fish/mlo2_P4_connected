@@ -38,14 +38,60 @@ def decide_alert(b: Bucket, s: cfg.Settings | None = None) -> bool:
     return b.total > 0 and b.anomalies >= s.alert_min and b.rate >= s.alert_rate
 
 
-def alert_message(b: Bucket, version: str | None) -> str:
-    """[이상] 최근 5분 2,000건 중 112건(5.6%) · 모델 v3 · 예: blk_…"""
+def alert_message(b: Bucket, version: str | None, s: cfg.Settings | None = None) -> str:
+    """[이상] 최근 5분 2,000건 중 112건(5.6%) · 모델 v3 · 감시 주기 5분 · 예: blk_…"""
+    s = s or cfg.S
     parts = [f"[이상] 최근 {minutes(b.end - b.start)} {b.total:,}건 중 {b.anomalies:,}건({pct(b.rate)})",
-             f"모델 {vtag(version or b.main_version())}"]
+             f"모델 {vtag(version or b.main_version())}", f"감시 주기 {minutes(s.monitor_every)}"]
     examples = b.examples(3)
     if examples:
         parts.append("예: " + ", ".join(examples))
     return SEP.join(parts)
+
+
+def incident(prev: list[tuple[datetime, datetime | None]], now: datetime, s: cfg.Settings | None = None) -> dict:
+    """묶음 알림 판단 (피드백 1: 같은 장애가 이어지는 동안 알림을 쏟지 않기).
+
+    prev 는 앞서 [이상] 조건을 채운 감시들의 (판정 창 끝, 보냈으면 그 창 끝 아니면 None), now 는 이번 창 끝.
+    조건이 ALERT_GROUP_GAP_SEC 안에서 다시 채워지면 같은 장애로 본다.
+
+    state  new      새 장애 → [이상] 을 보낸다 (묶음이 꺼져 있으면 늘 new, 쿨다운만 적용)
+           remind   같은 장애가 ALERT_REMIND_SEC 넘게 이어짐 → [이상 지속] 을 보낸다
+           ongoing  같은 장애 → 보내지 않고 alert_timing 에 '묶음' 으로만 남긴다
+    since  이 장애에서 처음 조건을 채운 창 끝, checks 그 뒤 조건을 채운 감시 횟수(이번 포함)
+    """
+    s = s or cfg.S
+    gap, remind = s.alert_group_gap, s.alert_remind
+    earlier = sorted((p for p in prev if p[0] < now), key=lambda p: p[0])
+    if not gap or not earlier or now - earlier[-1][0] > gap:
+        return {"state": "new", "since": now, "checks": 1, "last_sent": None}
+    chain = [earlier[-1]]
+    for p in reversed(earlier[:-1]):
+        if chain[-1][0] - p[0] > gap:
+            break
+        chain.append(p)
+    sent = [p[1] for p in chain if p[1] is not None]
+    last_sent = max(sent) if sent else None
+    since = chain[-1][0]
+    if last_sent is None:   # 장애 첫 알림이 아직 안 나감 (쿨다운 등) → 계속 새 장애로 보내 본다
+        return {"state": "new", "since": since, "checks": len(chain) + 1, "last_sent": None}
+    state = "remind" if remind and now - last_sent >= remind else "ongoing"
+    return {"state": state, "since": since, "checks": len(chain) + 1, "last_sent": last_sent}
+
+
+def duration(t: timedelta) -> str:
+    """3시간 5분 / 50분 / 0분"""
+    m = max(int(t.total_seconds()) // 60, 0)
+    return f"{m // 60}시간 {m % 60}분" if m >= 60 and m % 60 else f"{m // 60}시간" if m >= 60 else f"{m}분"
+
+
+def remind_message(b: Bucket, version: str | None, inc: dict, s: cfg.Settings | None = None) -> str:
+    """[이상 지속] 12-21 09:00 KST 부터 4시간 계속 · 조건 충족 240번 · 최근 50분 600건 중 31건(5.2%) · 모델 v3 · …"""
+    s = s or cfg.S
+    since = inc["since"].astimezone(cfg.KST).strftime("%m-%d %H:%M")
+    head = (f"[이상 지속] {since} KST 부터 {duration(b.end - inc['since'])} 계속{SEP}조건 충족 {inc['checks']}번"
+            f"{SEP}다음 지속 알림 {span_text(s.alert_remind)} 뒤")
+    return head + SEP + alert_message(b, version, s).removeprefix("[이상] ")
 
 
 def window_timing(rows, s: cfg.Settings | None = None) -> dict:
@@ -108,27 +154,29 @@ def check_spike(recent: list[Bucket], version: str | None, s: cfg.Settings | Non
     return all(is_spike(b, version, s) for b in recent[-s.rollback_cycles:])
 
 
-def rollback_message(recent: list[Bucket], bad: str | None, back: str | None, s: cfg.Settings | None = None) -> str:
-    """[롤백] 경보 비율 18% 2주기 연속 → champion v4 → v3"""
+def rollback_message(recent: list[Bucket], bad: str | None, back: str | None, s: cfg.Settings | None = None,
+                     api_version: str | None = None) -> str:
+    """[롤백] 경보 비율 18% 2주기 연속 → champion v4 → v3 · API v3 확인"""
     s = s or cfg.S
     rates = []
     for b in recent[-s.rollback_cycles:]:
         n, k = b.version(bad)
         rates.append(k / n if n else 0.0)
     low = min(rates) if rates else 0.0
-    return f"[롤백] 경보 비율 {pct(low)} 이상 {s.rollback_cycles}주기 연속 → champion {vtag(bad)} → {vtag(back)}"
+    head = f"[롤백] 경보 비율 {pct(low)} 이상 {s.rollback_cycles}주기 연속 → champion {vtag(bad)} → {vtag(back)}"
+    return head + (f"{SEP}API {vtag(api_version)} 확인" if api_version else "")
 
 
 # ── train_dag ──────────────────────────────────────────────────
 
 def until_day(day, activity: list[tuple[str, datetime | None]], now: datetime, quiet: timedelta) -> int | None:
-    """재학습에 넣을 마지막 일차 (명세서 16장 #16, training_funcs v2 의 run(..., until_day)).
+    """재학습할 배치 번호 (블록 단위 운영: 일차 = ④ 배치 번호).
 
-    ① 은 송신이 끝난 일차를 모르므로 ③ 이 정한다 (아직 안 보낸 일차가 학습에 섞이면 미래 데이터 누수).
-    - day 가 숫자(5, "05")면 그 일차 — drift_dag 가 검사한 일차를 그대로 넘긴다.
-    - 비었거나 숫자가 아니면("drift" 변형 배치) 송신이 끝난(마지막 판정 뒤 quiet 만큼 조용한) 숫자 일차 중
-      가장 최근에 끝난 것. 변형 배치를 보내기 직전 일차가 된다.
-    - 그런 일차가 없으면 None → train.csv 만 (v1 과 같음).
+    ① 은 송신이 끝난 배치를 모르므로 ③ 이 정한다 (아직 안 보낸 배치가 학습에 섞이면 미래 데이터 누수).
+    - day 가 숫자(1, "01")면 그 배치 — drift_dag 가 검사한 배치를 그대로 넘긴다.
+    - 비었거나 숫자가 아니면("drift" 변형 배치) 송신이 끝난(마지막 판정 뒤 quiet 만큼 조용한) 숫자 배치 중
+      가장 최근에 끝난 것. 변형 배치를 보내기 직전 배치가 된다.
+    - 그런 배치가 없으면 None → 재학습 폴더 없이 run(model_type) (최초 학습과 같음).
     """
     text = "" if day is None else str(day).strip()
     if text.isdigit():
@@ -138,9 +186,30 @@ def until_day(day, activity: list[tuple[str, datetime | None]], now: datetime, q
     return max(done)[1] if done else None
 
 
-def until_text(until: int | None) -> str:
-    """로그·결과용: train.csv + day_01~05 / train.csv 만."""
-    return "train.csv 만" if until is None else f"train.csv + day_01~{until:02d}"
+def until_text(until: int | None, folder=None) -> str:
+    """로그·결과용: 배치 3 재학습 폴더 data/retrain/batch_03 / 재학습 폴더 없음 (최초 학습과 같은 데이터)."""
+    if until is None:
+        return "재학습 폴더 없음 (최초 학습과 같은 데이터)"
+    return f"배치 {until} 재학습 폴더 {folder}" if folder else f"배치 {until}"
+
+
+def span_text(t: timedelta) -> str:
+    """24시간 / 10분 / 30초"""
+    sec = int(t.total_seconds())
+    return f"{sec // 3600}시간" if sec and sec % 3600 == 0 else f"{sec // 60}분" if sec and sec % 60 == 0 else f"{sec}초"
+
+
+def review_wait_message(batch: int, reason: str, every: timedelta, limit: timedelta) -> str:
+    """[재학습 대기] 배치 1 · 검수 정답이 덜 옴 → 10분마다 다시 확인 (24시간 넘으면 이번 재학습은 건너뜀) · ④ 사유"""
+    span = span_text
+    detail = " ".join(str(reason).split())[:160]
+    return (f"[재학습 대기] 배치 {batch}{SEP}검수 정답이 덜 옴 → {span(every)}마다 다시 확인 "
+            f"({span(limit)} 넘으면 이번 재학습은 건너뜀)" + (f"{SEP}{detail}" if detail else ""))
+
+
+def review_timeout_message(batch, limit: timedelta) -> str:
+    """[재학습 건너뜀] 배치 1 · 24시간 기다려도 검수 정답이 덜 옴 → champion 유지"""
+    return f"[재학습 건너뜀] 배치 {batch}{SEP}{span_text(limit)} 기다려도 검수 정답이 덜 옴 → champion 유지"
 
 
 def gate_choice(result) -> str:
@@ -157,10 +226,11 @@ def gate_choice(result) -> str:
     raise ValueError(f"gate() 결과는 'promote' 또는 'reject' 여야 합니다: {result!r}")
 
 
-def promote_message(old: str | None, new: str, f1: float | None = None) -> str:
-    """[승격] v3 → v4 champion · F1 0.91"""
+def promote_message(old: str | None, new: str, f1: float | None = None, api_version: str | None = None) -> str:
+    """[승격] v3 → v4 champion · F1 0.91 · API v4 확인"""
     head = f"[승격] {vtag(old)} → {vtag(new)} champion" if old and str(old) != str(new) else f"[승격] {vtag(new)} champion"
-    return head + (f"{SEP}F1 {f1:.3f}" if isinstance(f1, (int, float)) else "")
+    return (head + (f"{SEP}F1 {f1:.3f}" if isinstance(f1, (int, float)) else "")
+            + (f"{SEP}API {vtag(api_version)} 확인" if api_version else ""))
 
 
 def reject_message(ver: str, reason: str | None) -> str:
@@ -171,7 +241,7 @@ def reject_message(ver: str, reason: str | None) -> str:
 # ── drift_dag ──────────────────────────────────────────────────
 
 def day_file(data_dir: Path, day: str) -> Path:
-    """일차 → 파일. 5 → data/day_05.csv, drift → data/day_drift.csv (계약 train_data·drift_signal)."""
+    """일차 → ② 가 보내는 파일 (24시간 재생). 5 → data/day_05.csv, drift → data/day_drift.csv."""
     day = str(day).strip()
     name = f"day_{int(day):02d}.csv" if day.isdigit() else f"day_{day}.csv"
     return Path(data_dir) / name
@@ -196,13 +266,29 @@ def next_drift_day(activity: list[tuple[str, datetime | None]], checked, data_di
             at = checked.get(day) if isinstance(checked, dict) else None
             if at is None or last_ts <= at or fresh is None or not fresh(day, at):
                 continue
-        path = day_file(data_dir, day)
+        path = batch_file(data_dir, day)
         if path.exists():
             return day, path
     return None
 
 
-def drift_message(day: str, share, threshold: float) -> str:
-    """[드리프트] day_drift · 드리프트 열 비율 0.28 ≥ 0.25 → 재학습 시작"""
-    share_text = f"{float(share):.3f}" if isinstance(share, (int, float)) else "?"
-    return f"[드리프트] {day_label(day)}{SEP}드리프트 열 비율 {share_text} ≥ {threshold:g} → 재학습 시작"
+def batch_file(data_dir: Path, day: str) -> Path:
+    """드리프트 검사 파일 (블록 단위 운영, ④ monitoring.batches 와 같은 이름).
+    1 → data/batches/batch_01.csv, drift → data/batches/batch_drift.csv."""
+    day = str(day).strip()
+    name = f"batch_{int(day):02d}.csv" if day.isdigit() else f"batch_{day}.csv"
+    return Path(data_dir) / "batches" / name
+
+
+def drift_message(day: str, share, judged: list[tuple[str, bool]] | None = None) -> str:
+    """감지 여부는 ④ 가 정한다 (주요 묶음 4개 중 2개 이상). ③ 은 그 결과를 옮겨 적는다.
+
+    ④ 가 항목별 결과를 남겼으면: [드리프트] 5일차 · 주요 항목 2/4 넘음 (쓰기 멈춤, 삭제 오류) → 재학습 시작
+    없으면 drift_share 만:          [드리프트] day_drift · 넘은 항목 비율 0.50 → 재학습 시작
+    """
+    if judged:
+        over = [name for name, exceeded in judged if exceeded]
+        names = f" ({', '.join(over)})" if over else ""
+        return f"[드리프트] {day_label(day)}{SEP}주요 항목 {len(over)}/{len(judged)} 넘음{names} → 재학습 시작"
+    share_text = f"{float(share):.2f}" if isinstance(share, (int, float)) else "?"
+    return f"[드리프트] {day_label(day)}{SEP}넘은 항목 비율 {share_text} → 재학습 시작"

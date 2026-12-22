@@ -46,10 +46,10 @@ Docker bridge가 `172.17.0.1`인지 확인한다. 다르면 `.env`의 `AIRFLOW_B
 
 ## 4. 데이터 준비
 
-원본과 운영 데이터는 Git에 없다. ①의 [training/README.md](../training/README.md) 시간순 분할 명령으로 `data/train.csv`, `data/day_01.csv`~`day_10.csv`를 준비한다. Linux에서는 Python 3.11 환경의 다음 모듈을 사용한다.
+원본과 운영 데이터는 Git에 없다. ①의 [training/README.md](../training/README.md) 시간순 분할 명령으로 `data/occurrence_split/train.csv`, `data/day_01.csv`~`day_10.csv`를 준비한다. Linux에서는 Python 3.11 환경의 다음 모듈을 사용한다.
 
 ```bash
-python -m data_prep.split --raw /원본/HDFS_v1/preprocessed/Event_occurrence_matrix.csv
+python -m data_prep.hdfs.split --raw data/preprocessed/Event_occurrence_matrix.csv
 ```
 
 `data/day_drift.csv`는 ④의 변형 배치다. 현재 main에 `monitoring/` 구현이 없으면 ④에게 코드·생성 명령·evidently 버전을 요청한다. 임의 버전이나 예제 데이터를 운영 데이터처럼 넣지 않는다. train·일차 10개·변형 배치 파일이 하나라도 없으면 `up`은 중단한다. 파일의 열·의미는 공통 명세서와 각 담당 README를 따른다.

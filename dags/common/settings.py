@@ -126,6 +126,9 @@ class Settings:
     alert_rate: float
     alert_min: int
     alert_cooldown: timedelta
+    alert_window: timedelta     # [이상] 판정 창: 감시 시각부터 이만큼 거슬러 센다 (감시 주기와 따로)
+    alert_group_gap: timedelta  # 0 이 아니면 묶음 알림: 조건이 이 간격 안에서 다시 채워지면 같은 장애로 보고 새로 알리지 않는다
+    alert_remind: timedelta     # 묶음 중 '[이상 지속]' 을 다시 보내는 간격 (0 이면 장애가 끝날 때까지 다시 안 보냄)
     # 재시도·실패 콜백
     retries: int
     retry_delay: timedelta
@@ -136,7 +139,7 @@ class Settings:
     # 드리프트 (drift_dag)
     drift_every: timedelta | None
     drift_quiet: timedelta
-    drift_threshold: float
+    drift_threshold: float   # ③ 은 쓰지 않는다: 감지는 ④ 가 정함 (주요 묶음 4개 중 2개 이상). ⑤ 화면 기준선·예전 .env 호환용
     noday_as: str        # day 없이 들어온 판정 묶음을 이 일차로 본다 ("" 이면 보지 않음)
     noday_min: int       # 그 묶음이 이 건수 이상일 때만
     # 알림 보낼 곳
@@ -159,6 +162,10 @@ class Settings:
     airflow_log_dir: Path = Path("/opt/airflow/logs")
     airflow_db_clean: bool = True   # cleanup_dag 가 'airflow db clean' 으로 Airflow 메타DB 의 옛 실행 기록도 지운다
     recheck_min: int = 100          # 이미 잰 일차에 새 판정이 이만큼 쌓이면 드리프트를 다시 잰다
+    keep_batches: int = 3           # 정리할 때 날짜와 상관없이 남기는 최근 배치 수 (④ 재학습이 최근 3배치의 판정·정답을 읽는다)
+    # 재학습 검수 정답 기다리기 (④ ReviewNotReady → 실패가 아니라 나중에 다시)
+    review_wait: timedelta = timedelta(minutes=10)    # 다시 확인하는 간격
+    review_timeout: timedelta = timedelta(hours=24)   # 이만큼 기다려도 안 오면 이번 재학습은 건너뜀 (실패 아님)
     # Cloudflare D1 (운영 요약 바깥 사본)
     d1_account: str = ""
     d1_database: str = ""
@@ -226,8 +233,11 @@ class Settings:
         limit = lambda t: f"{sec(t)}초" if t else "없음"  # noqa: E731
         mode = "시연" if self.demo else "24시간" if self.always_on else "평소"
         return (f"모드={mode} · 감시 {sec(self.monitor_every)}초마다"
-                f" · 알림 {self.alert_rate * 100:g}% 이상·이상 {self.alert_min}건 이상"
-                f" · 재시도 {self.retries}회 {sec(self.retry_delay)}초부터(최대 {sec(self.retry_max_delay)}초)"
+                f" · 알림 {self.alert_rate * 100:g}% 이상·이상 {self.alert_min}건 이상(최근 {sec(self.alert_window)}초)"
+                + (f" · 묶음 {sec(self.alert_group_gap)}초 안에 다시 채우면 같은 장애"
+                   + (f"·{sec(self.alert_remind)}초마다 지속 알림" if self.alert_remind else "")
+                   if self.alert_group_gap else f" · 같은 알림 {sec(self.alert_cooldown)}초에 한 번")
+                + f" · 재시도 {self.retries}회 {sec(self.retry_delay)}초부터(최대 {sec(self.retry_max_delay)}초)"
                 f" · 시간 제한 감시 {limit(self.monitor_timeout)}·그 밖 {limit(self.task_timeout)}"
                 f" · 롤백 {self.rollback_cycles}주기 연속 {self.rollback_rate * 100:g}% 이상"
                 f" · API {self.api_url} · DB {self.ops_db}"
@@ -236,7 +246,8 @@ class Settings:
                 f" · 메일 {self.mail_summary()}"
                 f" · D1 {'켜짐' if self.d1_on else '꺼짐'}"
                 f" · 허브 사본 {'켜짐' if self.hub_on else '꺼짐'}"
-                + (f" · 보관 {self.keep_days}일" if self.always_on else ""))
+                f" · 정답 대기 {sec(self.review_wait)}초마다·최대 {sec(self.review_timeout)}초"
+                + (f" · 보관 {self.keep_days}일(최근 {self.keep_batches}배치는 계속)" if self.always_on else ""))
 
 
 def replay_items(text: str) -> tuple[str, ...]:
@@ -270,16 +281,20 @@ def load() -> Settings:
         #   나쁜 모델을 넣으면 2주기(약 1분) 안에 롤백 (WBS 3.5)
         #   태스크 시간 제한: 감시 60초 (다음 주기가 30초 뒤라 멈춘 감시를 오래 두지 않는다)
         d = dict(every=30, cooldown=180, retries=1, retry_delay=10, retry_max=10, drift_every=60, quiet=20,
-                 monitor_timeout=60)
+                 monitor_timeout=60, review_wait=30, window=30, group=0, remind=0)
     elif always:
         # 24시간: 1분마다 감시(적은 데이터로도 나쁜 모델은 2분 안에 롤백), 같은 알림은 30분에 한 번,
         #   재시도는 짧게 2번 (다음 감시가 1분 뒤라 오래 기다리지 않는다)
+        # [이상] 은 최근 50분(0.2건/초 × 50분 = 600블록, ① 운영 평가의 판정 창)을 세고,
+        #   조건이 30분 안에 다시 채워지면 같은 장애로 묶어 4시간마다 '[이상 지속]' 만 보낸다
+        #   (① 평가 5일차: 50분 창마다 알리면 24시간 27.8건 → 묶음 6.0건, 예산 12건. docs/evidence/part3_alert_budget.md)
         d = dict(every=60, cooldown=1800, retries=2, retry_delay=15, retry_max=30, drift_every=600, quiet=300,
-                 monitor_timeout=120)
+                 monitor_timeout=120, review_wait=600, window=3000, group=1800, remind=14400)
     else:
         d = dict(every=300, cooldown=0, retries=3, retry_delay=30, retry_max=120, drift_every=600, quiet=300,
-                 monitor_timeout=300)
+                 monitor_timeout=300, review_wait=600, window=300, group=0, remind=0)
     drift_every = _int("DRIFT_EVERY_SEC", d["drift_every"])
+    every = _int("MONITOR_EVERY_SEC", d["every"])
     shared_hook = _text("SLACK_WEBHOOK_URL")  # 채널을 나누지 않을 때 하나만 넣어도 된다
     smtp_port = _int("SMTP_PORT", 1025)
     smtp_user = _text("SMTP_USER")
@@ -295,6 +310,10 @@ def load() -> Settings:
         alert_rate=_num("ALERT_RATE", 0.04),
         alert_min=_int("ALERT_MIN_ANOMALIES", 10),
         alert_cooldown=_sec("ALERT_COOLDOWN_SEC", d["cooldown"]),
+        # 감시 주기만 바꾸면 판정 창도 따라간다 (ALERT_WINDOW_SEC 를 따로 주지 않은 시연·평소 모드)
+        alert_window=_sec("ALERT_WINDOW_SEC", d["window"] if d["window"] != d["every"] else every),
+        alert_group_gap=_sec("ALERT_GROUP_GAP_SEC", d["group"]),
+        alert_remind=_sec("ALERT_REMIND_SEC", d["remind"]),
         retries=_int("TASK_RETRIES", d["retries"]),
         retry_delay=_sec("TASK_RETRY_DELAY_SEC", d["retry_delay"]),
         retry_max_delay=_sec("TASK_RETRY_MAX_DELAY_SEC", d["retry_max"]),
@@ -307,7 +326,7 @@ def load() -> Settings:
         noday_min=_int("NODAY_MIN_ROWS", 100),
         slack_alerts=_text("SLACK_WEBHOOK_ALERTS") or shared_hook,
         slack_pipeline=_text("SLACK_WEBHOOK_PIPELINE") or shared_hook,
-        smtp_host=_text("SMTP_HOST", "mailhog"),
+        smtp_host="" if _text("SMTP_HOST", "mailhog").lower() in ("-", "none", "off") else _text("SMTP_HOST", "mailhog"),
         smtp_port=smtp_port,
         # 실제 메일 서버(Gmail 등)는 보내는 사람이 로그인 계정과 같아야 해서, 따로 안 정하면 SMTP_USER 를 쓴다
         mail_from=_text("ALERT_EMAIL_FROM", smtp_user or "airflow@hdfs-ops.local"),
@@ -323,6 +342,9 @@ def load() -> Settings:
         airflow_log_dir=Path(_text("AIRFLOW_LOG_DIR", "/opt/airflow/logs")),
         airflow_db_clean=_flag("AIRFLOW_DB_CLEAN", True),
         recheck_min=_int("DRIFT_RECHECK_MIN_ROWS", _int("NODAY_MIN_ROWS", 100)),
+        keep_batches=_int("KEEP_BATCHES", 3),
+        review_wait=_sec("REVIEW_WAIT_SEC", d["review_wait"]),
+        review_timeout=_sec("REVIEW_TIMEOUT_SEC", 86400),
         d1_account=_text("CF_ACCOUNT_ID"),
         d1_database=_text("D1_DATABASE_ID"),
         d1_token=_text("CF_API_TOKEN"),
@@ -345,10 +367,18 @@ def load() -> Settings:
         raise ValueError("ROLLBACK_RATE 는 ALERT_RATE 보다 커야 합니다 (롤백은 알림보다 훨씬 나쁜 경우)")
     if s.monitor_every.total_seconds() < 30:
         raise ValueError("MONITOR_EVERY_SEC 는 30초 이상이어야 합니다")
+    if s.alert_window < s.monitor_every:
+        raise ValueError("ALERT_WINDOW_SEC 는 MONITOR_EVERY_SEC 이상이어야 합니다 (판정 창이 감시 주기보다 짧으면 빈 구간이 생김)")
+    if s.alert_group_gap.total_seconds() < 0 or s.alert_remind.total_seconds() < 0:
+        raise ValueError("ALERT_GROUP_GAP_SEC·ALERT_REMIND_SEC 는 0(끔) 이상이어야 합니다")
+    if s.alert_group_gap and s.alert_group_gap < s.monitor_every:
+        raise ValueError("ALERT_GROUP_GAP_SEC 는 0(끔) 또는 MONITOR_EVERY_SEC 이상이어야 합니다")
     if s.rollback_cycles < 1 or s.retries < 0 or s.alert_min < 1 or s.noday_min < 1:
         raise ValueError("ROLLBACK_CYCLES·ALERT_MIN_ANOMALIES·NODAY_MIN_ROWS 는 1 이상, TASK_RETRIES 는 0 이상이어야 합니다")
-    if s.keep_days < 0 or s.log_keep_days < 0 or s.recheck_min < 1:
-        raise ValueError("KEEP_DAYS·AIRFLOW_LOG_KEEP_DAYS 는 0 이상, DRIFT_RECHECK_MIN_ROWS 는 1 이상이어야 합니다")
+    if s.keep_days < 0 or s.log_keep_days < 0 or s.recheck_min < 1 or s.keep_batches < 0:
+        raise ValueError("KEEP_DAYS·AIRFLOW_LOG_KEEP_DAYS·KEEP_BATCHES 는 0 이상, DRIFT_RECHECK_MIN_ROWS 는 1 이상이어야 합니다")
+    if s.review_wait.total_seconds() < 10 or s.review_timeout < s.review_wait:
+        raise ValueError("REVIEW_WAIT_SEC 는 10 이상, REVIEW_TIMEOUT_SEC 는 REVIEW_WAIT_SEC 이상이어야 합니다")
     if not (s.replay_rate > 0 and 0 < s.replay_fill <= 1 and s.replay_slot.total_seconds() >= 60):
         raise ValueError("REPLAY_RATE 는 0 보다 크고, REPLAY_FILL 은 0~1, REPLAY_SLOT_SEC 는 60 이상이어야 합니다")
     if s.d1_every.total_seconds() < 60:

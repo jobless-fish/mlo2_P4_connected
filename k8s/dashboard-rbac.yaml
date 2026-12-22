@@ -1,0 +1,36 @@
+# 대시보드 "서비스 상태" 탭용 읽기 전용 권한 (② 초안 → ⑤ 반영)
+# 반영 방법 (⑤):
+#   1) kustomization.yaml resources 에 - dashboard-rbac.yaml 추가 (네임스페이스는 kustomization 의 hdfs)
+#   2) dashboard.yaml 의 파드 spec 에 serviceAccountName: dashboard 추가
+# 읽기만 한다: 파드·이벤트·Deployment 조회. 장애 주입 훈련(SERVICE_ADMIN=1)을 쓸 때만 아래 쓰기 Role 을 따로 붙인다.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dashboard
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: dashboard-read
+rules:
+- apiGroups: [""]
+  resources: [pods, events]
+  verbs: [get, list]
+- apiGroups: [apps]
+  resources: [deployments]
+  verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: dashboard-read
+subjects:
+- kind: ServiceAccount
+  name: dashboard
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: dashboard-read
+# --- 장애 주입 훈련용 (기본 미적용). 발표 시연 때만 별도 파일로 붙인다:
+# kind: Role / name: dashboard-chaos
+# rules: pods [delete] · deployments(resourceNames: [api]) [patch]

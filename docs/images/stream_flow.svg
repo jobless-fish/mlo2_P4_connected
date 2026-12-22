@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="620" viewBox="0 0 1320 620" font-family="Pretendard, 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif"><defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker><filter id="sh" x="-5%" y="-5%" width="110%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.10"/></filter></defs><rect width="1320" height="620" fill="#FFFFFF"/><text x="40" y="44" font-size="24" font-weight="700" fill="#0F172A">로그 단위 흐름 (진행 중)</text>
+<text x="40" y="70" font-size="14" font-weight="400" fill="#64748B" text-anchor="start">원본 로그를 한 줄씩 받아 블록이 진행되는 중에 판정한다. 실선 상자는 코드 완료, 점선 상자는 구현 예정</text>
+<rect x="40" y="110" width="214" height="170" rx="12" fill="#FFFFFF" stroke="#059669" stroke-width="2" stroke-dasharray="7 5" filter="url(#sh)"/>
+<text x="58" y="140" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">송신기</text>
+<text x="58" y="162" font-size="12.5" font-weight="600" fill="#059669" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">streamer/send_logs.py</text>
+<text x="58" y="191" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">원본 로그 한 줄 + seq</text>
+<circle cx="64" cy="261.5" r="5" fill="#FFFFFF" stroke="#94A3B8" stroke-width="2"/>
+<text x="76" y="266" font-size="12.5" font-weight="600" fill="#64748B" text-anchor="start">② 예정</text>
+<rect x="296" y="110" width="214" height="170" rx="12" fill="#FFFFFF" stroke="#059669" stroke-width="2" stroke-dasharray="7 5" filter="url(#sh)"/>
+<text x="314" y="140" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">파싱</text>
+<text x="314" y="162" font-size="12.5" font-weight="600" fill="#059669" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">POST /ingest</text>
+<text x="314" y="191" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">템플릿 29개 → E1~E29</text>
+<circle cx="320" cy="241.5" r="5.5" fill="#16A34A"/>
+<text x="332" y="246" font-size="12.5" font-weight="600" fill="#15803D" text-anchor="start">파서 ① 완료</text>
+<circle cx="320" cy="261.5" r="5" fill="#FFFFFF" stroke="#94A3B8" stroke-width="2"/>
+<text x="332" y="266" font-size="12.5" font-weight="600" fill="#64748B" text-anchor="start">API ② 예정</text>
+<rect x="552" y="110" width="214" height="170" rx="12" fill="#FFFFFF" stroke="#059669" stroke-width="2" stroke-dasharray="7 5" filter="url(#sh)"/>
+<text x="570" y="140" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">블록 상태</text>
+<text x="570" y="162" font-size="12.5" font-weight="600" fill="#059669" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">block_state 표</text>
+<text x="570" y="191" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">블록별 누적 개수·시각</text>
+<circle cx="576" cy="261.5" r="5" fill="#FFFFFF" stroke="#94A3B8" stroke-width="2"/>
+<text x="588" y="266" font-size="12.5" font-weight="600" fill="#64748B" text-anchor="start">② 예정</text>
+<rect x="808" y="110" width="214" height="170" rx="12" fill="#EFF6FF" stroke="#2563EB" stroke-width="2" filter="url(#sh)"/>
+<rect x="808" y="110" width="6" height="170" rx="3" fill="#2563EB"/>
+<text x="826" y="140" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">판정</text>
+<text x="826" y="162" font-size="12.5" font-weight="600" fill="#2563EB" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">규칙 → 모델</text>
+<text x="826" y="191" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">즉시 경보 이벤트 10종</text>
+<text x="826" y="212" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">모델 31열 · 임계값 0.4</text>
+<circle cx="832" cy="261.5" r="5.5" fill="#16A34A"/>
+<text x="844" y="266" font-size="12.5" font-weight="600" fill="#15803D" text-anchor="start">① 완료 (서빙 대기)</text>
+<rect x="1064" y="110" width="214" height="170" rx="12" fill="#FFFFFF" stroke="#059669" stroke-width="2" stroke-dasharray="7 5" filter="url(#sh)"/>
+<text x="1082" y="140" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">판정 기록</text>
+<text x="1082" y="162" font-size="12.5" font-weight="600" fill="#059669" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">predictions</text>
+<text x="1082" y="191" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">첫 경보 1행</text>
+<text x="1082" y="212" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">+ 블록 종료 때 1행</text>
+<circle cx="1088" cy="261.5" r="5" fill="#FFFFFF" stroke="#94A3B8" stroke-width="2"/>
+<text x="1100" y="266" font-size="12.5" font-weight="600" fill="#64748B" text-anchor="start">② 예정</text>
+<rect x="552" y="380" width="214" height="170" rx="12" fill="#FFFFFF" stroke="#D97706" stroke-width="2" stroke-dasharray="7 5" filter="url(#sh)"/>
+<text x="570" y="410" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">종료·무로그 규칙</text>
+<text x="570" y="432" font-size="12.5" font-weight="600" fill="#D97706" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">monitor_dag</text>
+<text x="570" y="461" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">쓰기 미완료 600초 → 이상</text>
+<text x="570" y="482" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">삭제 뒤 1,800초 → 닫기</text>
+<circle cx="576" cy="511.5" r="5.5" fill="#16A34A"/>
+<text x="588" y="516" font-size="12.5" font-weight="600" fill="#15803D" text-anchor="start">규칙 ① 완료</text>
+<circle cx="576" cy="531.5" r="5" fill="#FFFFFF" stroke="#94A3B8" stroke-width="2"/>
+<text x="588" y="536" font-size="12.5" font-weight="600" fill="#64748B" text-anchor="start">DAG ③ 예정</text>
+<rect x="808" y="380" width="214" height="170" rx="12" fill="#FFFFFF" stroke="#D97706" stroke-width="2" stroke-dasharray="7 5" filter="url(#sh)"/>
+<text x="826" y="410" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">닫힌 블록 + 정답</text>
+<text x="826" y="432" font-size="12.5" font-weight="600" fill="#D97706" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">block_state → labels</text>
+<text x="826" y="461" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">재학습·드리프트 입력</text>
+<circle cx="832" cy="531.5" r="5" fill="#FFFFFF" stroke="#94A3B8" stroke-width="2"/>
+<text x="844" y="536" font-size="12.5" font-weight="600" fill="#64748B" text-anchor="start">③④ 예정</text>
+<rect x="1064" y="380" width="214" height="170" rx="12" fill="#FFFFFF" stroke="#2563EB" stroke-width="2" stroke-dasharray="7 5" filter="url(#sh)"/>
+<text x="1082" y="410" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">재학습 · 게이트</text>
+<text x="1082" y="432" font-size="12.5" font-weight="600" fill="#2563EB" text-anchor="start" font-family="'D2Coding', Consolas, 'SFMono-Regular', monospace">train_dag → MLflow</text>
+<text x="1082" y="461" font-size="13.5" font-weight="400" fill="#334155" text-anchor="start">스냅샷 + 닫힌 블록</text>
+<circle cx="1088" cy="511.5" r="5.5" fill="#16A34A"/>
+<text x="1100" y="516" font-size="12.5" font-weight="600" fill="#15803D" text-anchor="start">게이트 ① 완료</text>
+<circle cx="1088" cy="531.5" r="5" fill="#FFFFFF" stroke="#94A3B8" stroke-width="2"/>
+<text x="1100" y="536" font-size="12.5" font-weight="600" fill="#64748B" text-anchor="start">입력 ①③ 예정</text>
+<path d="M254,195.0 L296,195.0" fill="none" stroke="#334155" stroke-width="2"/>
+<polygon points="296,195.0 285.0,200.5 285.0,189.5" fill="#334155"/>
+<path d="M510,195.0 L552,195.0" fill="none" stroke="#334155" stroke-width="2"/>
+<polygon points="552,195.0 541.0,200.5 541.0,189.5" fill="#334155"/>
+<path d="M766,195.0 L808,195.0" fill="none" stroke="#334155" stroke-width="2"/>
+<polygon points="808,195.0 797.0,200.5 797.0,189.5" fill="#334155"/>
+<path d="M1022,195.0 L1064,195.0" fill="none" stroke="#334155" stroke-width="2"/>
+<polygon points="1064,195.0 1053.0,200.5 1053.0,189.5" fill="#334155"/>
+<path d="M659.0,280 L659.0,380" fill="none" stroke="#334155" stroke-width="2"/>
+<polygon points="659.0,380 653.5,369.0 664.5,369.0" fill="#334155"/>
+<rect x="622.1" y="318.0" width="73.80000000000001" height="22" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
+<text x="659.0" y="334.0" font-size="12.5" font-weight="600" fill="#334155" text-anchor="middle">주기 점검</text>
+<path d="M766,465.0 L808,465.0" fill="none" stroke="#334155" stroke-width="2"/>
+<polygon points="808,465.0 797.0,470.5 797.0,459.5" fill="#334155"/>
+<path d="M1022,465.0 L1064,465.0" fill="none" stroke="#334155" stroke-width="2"/>
+<polygon points="1064,465.0 1053.0,470.5 1053.0,459.5" fill="#334155"/>
+<path d="M1171.0,380 L1171.0,330 L915.0,330 L915.0,280" fill="none" stroke="#334155" stroke-width="2"/>
+<polygon points="915.0,280 920.5,291.0 909.5,291.0" fill="#334155"/>
+<rect x="976.2" y="318" width="133.60000000000002" height="22" rx="11" fill="#FFFFFF" stroke="#CBD5E1"/>
+<text x="1043.0" y="334" font-size="12.5" font-weight="600" fill="#334155" text-anchor="middle">새 champion</text>
+<rect x="40" y="588" width="16" height="16" rx="4" fill="#EFF6FF" stroke="#2563EB" stroke-width="2"/>
+<text x="64" y="601" font-size="13" font-weight="600" fill="#334155" text-anchor="start">① 데이터·모델</text>
+<rect x="178" y="588" width="16" height="16" rx="4" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
+<text x="202" y="601" font-size="13" font-weight="600" fill="#334155" text-anchor="start">② API·송신</text>
+<rect x="316" y="588" width="16" height="16" rx="4" fill="#FFF7ED" stroke="#D97706" stroke-width="2"/>
+<text x="340" y="601" font-size="13" font-weight="600" fill="#334155" text-anchor="start">③ 자동화</text>
+<circle cx="423" cy="596" r="5.5" fill="#16A34A"/>
+<text x="439" y="601" font-size="13" font-weight="600" fill="#334155" text-anchor="start">완료</text>
+<circle cx="483" cy="596" r="5" fill="#FFFFFF" stroke="#94A3B8" stroke-width="2"/>
+<text x="499" y="601" font-size="13" font-weight="600" fill="#334155" text-anchor="start">예정</text>
+</svg>

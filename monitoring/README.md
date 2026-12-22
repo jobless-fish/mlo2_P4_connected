@@ -1,20 +1,22 @@
 # ④ 드리프트 (monitoring/)
 
-블록 묶음(배치) 하나를 champion 이 학습한 블록과 비교해 분포가 달라졌는지 판정하고 기록합니다. 정답은 판정에 쓰지 않습니다. 재학습은 다루지 않습니다.
+블록 묶음(배치) 하나를 champion 이 학습한 블록과 비교해 분포가 달라졌는지 판정하고 기록합니다. 정답은 판정에 쓰지 않습니다.
+드리프트가 감지되면 재학습에 쓸 학습 표·val 표와 새 모델의 드리프트 기준을 만듭니다. 모델 학습과 채택 심사는 ① 이 합니다.
 
-> 임계값은 모든 항목에 **0.01 을 쓰는 임시값**입니다 (`settings.py` 의 `FIXED_THRESHOLD`).
+> 주요 이벤트 묶음 4개 가운데 **2개 이상**이 임계값을 넘으면 드리프트입니다 (2026-12-17 결정). 임계값은 기준과 val 의 거리이고, 0.01 보다 작으면 0.01 입니다.
 > 입력이 Event_traces 형태로 바뀌었습니다. 이벤트 횟수(E1~E29)만 있는 `day_NN.csv` 는 오류가 납니다.
 
 ## ③과의 계약 (명세서 6-3)
 ```python
 from monitoring.drift import run_drift
 detected: bool = run_drift(day, current_path)   # day: 1~99 또는 "drift"
+detected: bool = run_drift(day)                 # 파일을 주지 않으면 data/batches/batch_NN.csv (아래 "배치")
 ```
 하는 일:
 1. `current_path` 에서 `BlockId`, `Features` 를 읽습니다. `Label`, `Type` 은 읽지 않고, 다른 열은 있어도 됩니다.
 2. 확정 패턴(E7·E8·E10·E12·E13·E14·E15·E17·E19·E27)이 하나라도 있는 블록을 뺍니다.
 3. 비교 기준을 불러와 항목 25개의 Jensen-Shannon 거리를 Evidently 로 잽니다.
-4. 거리가 임계값을 넘은 항목이 하나라도 있으면 드리프트입니다.
+4. 주요 묶음 4개(쓰기 멈춤, 복제·여분 삭제, 삭제 오류, 삭제 뒤 저장) 가운데 2개 이상이 임계값을 넘으면 드리프트입니다. 나머지 21개는 거리만 기록합니다.
 5. `reports/drift_{day}.html` 을 저장하고, `db/ops.db` 의 drift 표에 1행, drift_items 표에 항목마다 1행을 씁니다.
 
 다음 경우에는 오류를 내고 DB 에 아무것도 쓰지 않습니다: 열이 없음, `Features` 를 해석할 수 없음, 비교할 블록이 없음, 기준을 찾지 못함.
@@ -34,28 +36,93 @@ detected: bool = run_drift(day, current_path)   # day: 1~99 또는 "drift"
 
 ## 비교 기준과 임계값
 - 기준은 모델이 학습한 블록입니다. train 앞 96,000블록이 기준, 뒤 24,000블록이 val 입니다.
-- **임계값은 지금 모든 항목에 0.01 입니다 (임시값).** 값을 바꾸면 기준을 다시 만들어야 반영됩니다.
-- `FIXED_THRESHOLD` 를 `None` 으로 두면 항목마다 기준과 val 의 거리를 임계값으로 씁니다(아래 표, 제안). 재학습을 연결할 때 이 방식으로 바꿀 예정입니다. 이때 E1·E22 는 거리가 0 이라 거리만 기록합니다.
-- E2·E3·E4 는 평소에도 크게 변해 거리만 기록합니다.
+- **임계값 = 기준과 val 의 거리.** `settings.MIN_THRESHOLD`(0.01)보다 작으면 0.01 을 씁니다.
+- 모델을 새로 학습하면 그 학습 데이터와 val 로 다시 계산합니다 (아래 "재학습 데이터"의 학습 표와 val 표, `--retrain`).
 - 기준은 모델 버전마다 하나씩 만듭니다. `DRIFT_BASELINE_DIR` 이 있으면 그 폴더를, 없으면 MLflow 의 champion 버전에 딸린 기준을 씁니다. 찾지 못하면 다른 기준으로 바꾸지 않고 오류를 냅니다.
 
-기준과 val 의 거리 (2026-12-16, 확정 패턴 제외 뒤 기준 94,656블록, val 23,716블록):
+train 으로 잰 값 (확정 패턴 제외 뒤 기준 94,656블록, val 23,716블록). 빈도와 Fail 비율은 train 118,372블록 기준입니다.
 
-| 항목 | 거리 | 항목 | 거리 | 항목 | 거리 |
+| 판정 항목 | 등장 빈도 | 그중 Fail | 기준 → val | 거리 | 임계값 |
 |---|---|---|---|---|---|
-| 쓰기 멈춤 | 0.0109 | E5 | 0.0667 | E21 | 0.0666 |
-| 복제·여분 삭제 | 0.0660 | E6 | 0.0659 | E23 | 0.0272 |
-| 삭제 오류 | 0.0098 | E9 | 0.0109 | E24 | 0.0066 |
-| 삭제 뒤 저장 | 0.0200 | E11 | 0.0109 | E25 | 0.0661 |
-| 흐름 전체 | 0.0713 | E16 | 0.0658 | E26 | 0.0375 |
-| 처음 보는 흐름 | 0.0132 | E18 | 0.0661 | E28 | 0.0201 |
-| | | E20 | 0.0099 | E29 | 0.0038 |
+| 쓰기 멈춤 | 1.08% | 100% | 1.15% → 0.84% | 0.0109 | 0.0109 |
+| 복제·여분 삭제 | 0.60% | 77.9% | 0.23% → 2.09% | 0.0660 | 0.0660 |
+| 삭제 오류 | 1.19% | 84.7% | 1.25% → 0.96% | 0.0098 | 0.01 |
+| 삭제 뒤 저장 | 1.05% | 99.0% | 1.16% → 0.63% | 0.0200 | 0.0200 |
+
+이 네 묶음을 고른 이유: Fail 4,230개가 모두 네 묶음에 들어가고, 정상 흐름(96.1%)에는 Fail 이 없습니다. 이벤트별 횟수는 같은 현상을 다시 세는 경우가 많아(예: E9·E11 은 쓰기 멈춤과 같은 블록) 판정에서 뺐습니다. 자세한 분석은 `data_prep/hdfs/hdfs_type_analysis.ipynb` 2.8절에 있습니다.
+
+## 배치와 재학습 데이터
+재학습 기획안 4차(2026-12-18)의 구상을 옮긴 것이고 팀 확인 전입니다. 팀이 정한 것은 최초 학습의 8:2 와 이상 판정 기준값 0.4 입니다.
+
+**배치.** test(455,061블록)를 시간순으로 120,000블록씩 자릅니다. train 이 배치 0 입니다. 배치 번호는 ③ 의 일차(day)와 같은 값으로 씁니다.
+
+| 배치 | 블록 | 파일 |
+|---|---|---|
+| 0 | train 120,000 | `data/traces_split/train.csv` |
+| 1~3 | test 120,000 씩 | `data/batches/batch_NN.csv` (정답 열 없음), `batch_NN_truth.csv` (BlockId, Label. ② 가 labels 표에 넣을 정답 원본) |
+| 4 | test 나머지 95,061 | 위와 같음 |
+
+**재학습 데이터.** 드리프트가 감지된 배치 번호를 주면 최근 3배치로 학습 표와 val 표를 만듭니다. 이전 배치는 전부 학습에 넣고 감지된 배치만 나눕니다.
+
+| 감지된 배치 | 쓰는 배치 | 감지된 배치를 나누는 방법 | 학습 / val |
+|---|---|---|---|
+| 1 | train, test1 | 앞 6/10 학습, 뒤 4/10 val | 192,000 / 48,000 |
+| 2 | train, test1, test2 | 앞 4/10 학습, 뒤 6/10 val | 288,000 / 72,000 |
+| 3 | test1, test2, test3 | 앞 4/10 학습, 뒤 6/10 val | 288,000 / 72,000 |
+| 4 | test2, test3, test4 | 앞 4/10 학습, 뒤 6/10 val | 278,024 / 57,037 |
+
+확정 패턴이 있는 블록도 학습과 val 에 넣습니다. ① 의 최초 학습(v1)이 train 전체를 썼기 때문입니다. 드리프트 기준을 만들 때만 뺍니다(`baseline.from_events`). `data/retrain/batch_NN/` 에 `learn.csv`, `val.csv`, `summary.json` 을 저장합니다.
+
+| 열 | 뜻 |
+|---|---|
+| `block_id`, `batch` | 블록 ID 와 그 블록이 들어 있던 배치 번호. 행 순서가 시간 순서입니다 |
+| `label` | 0 정상, 1 이상 |
+| `label_source` | `truth` 원래 정답(배치 0), `champion` champion 판정(배치 1 이후의 학습 블록), `review` 검수 정답(val) |
+| `E1`~`E29` | 블록에 그 이벤트가 나온 횟수. ① `training.features.load_split`·`to_xy` 가 그대로 읽습니다 |
+| `Features` | 이벤트 순서 원문. 드리프트 기준을 만들 때 씁니다 |
+
+- champion 판정은 운영 DB 의 predictions 에서 읽고, 한 블록에 판정이 여러 번 있으면 한 번이라도 이상이면 이상입니다 (①② 와 정하기 전 임시 규칙). `--decisions 판정.csv`(block_id, is_anomaly)로도 받습니다.
+- 검수 정답은 운영 DB 의 labels 표에서 읽습니다. 판정보다 늦게 들어오고, 값은 test 의 원래 정답입니다(사람이 검수했다는 시나리오). 같은 블록의 정답이 여러 번 있으면 `arrived_ts` 가 가장 늦은 것을 쓰고, 시각이 같으면 나중에 들어간 행을 씁니다. `--labels 정답.csv`(block_id, label, 있으면 arrived_ts)로도 받습니다.
+- **val 블록의 정답이 다 들어올 때까지 기다립니다.** 덜 들어왔으면 `ReviewNotReady` 를 내고 아무것도 만들지 않습니다(명령줄은 종료 코드 3). 재학습은 급하지 않으므로 나중에 다시 실행합니다.
+- 판정이 없는 블록, 0·1 이 아닌 값이 있으면 개수와 함께 오류를 냅니다. 정상으로 채우지 않습니다. 확정 패턴 블록도 판정이 있어야 합니다.
+
+**train_dag 에서 부르는 순서** (학습과 심사는 ① 의 함수):
+```python
+from monitoring import baseline, record, retrain_data
+data = retrain_data.build(batch, decisions, review)     # decisions: champion 판정, review: 검수 정답 (block_id 별 0/1)
+folder = retrain_data.save(data)                        # data/retrain/batch_NN/. 정답이 덜 왔으면 ReviewNotReady
+# ① 이 folder 의 learn.csv 블록과 라벨로 학습해 새 버전 ver 를 등록
+record.log_retrain_data(ver, folder)                            # 새 버전에 라벨표와 val_range·detected_batch 태그
+baseline.save_to_mlflow(baseline.build_retrain(ver, folder))    # 새 버전에 드리프트 기준을 붙임
+# ① 이 folder 의 val.csv 로 심사 (새 모델 F1 ≥ champion F1). 통과하면 champion 이 바뀌고 기준도 함께 바뀜
+```
+
+## 버전별 기록
+모델 버전 하나가 기록 단위입니다. 그 버전이 어떤 블록과 라벨로 학습했는지를 같은 버전에 남깁니다(재학습 기획안 4차 8장, 구상).
+
+| 남기는 것 | 내용 | 남기는 쪽 |
+|---|---|---|
+| `train_range`, `data_version`, `base_champion` 태그 | 학습 범위, 학습 파일 지문, 학습할 때의 champion | ① (이미 있음. ④ 는 읽지도 쓰지도 않음) |
+| `val_range`, `detected_batch` 태그 | val 범위, 드리프트가 감지된 배치 번호(최초 학습은 `none`) | `record.py` |
+| `retrain_data/labels.csv.gz` | 블록별 라벨표: block_id, batch, split(learn/val), label, label_source | `record.py` |
+| `drift_baseline/` | 기준 분포, 항목별 임계값, 학습·val 범위 | `baseline.py` |
+
+- 라벨표를 남기는 이유: 학습 라벨(champion 판정)과 검수 정답은 운영 DB 에 있고 정리 작업이 7일 뒤 지웁니다. E1~E29 와 이벤트 순서는 배치 파일에 있어 올리지 않습니다.
+- 같은 표는 항상 같은 파일이 됩니다.
+- 최초 모델(v1)은 `record.log_initial(1)` 을 한 번 실행합니다. train 120,000블록 전부(확정 패턴 포함)를 앞 96,000 learn, 뒤 24,000 val 로 적고 라벨은 원래 정답입니다. ① 의 스냅샷과 같은 블록입니다.
+- 재학습 효과는 ① 의 채택 심사 기록(같은 val 에서 두 모델의 F1·네 칸)으로 봅니다. ④ 가 따로 계산하지 않습니다.
 
 ## 실행
 ```bash
 python -m monitoring.baseline --model-version 3 --out 폴더             # 기준 만들기 (로컬 폴더)
 python -m monitoring.baseline --model-version 3 --out 폴더 --mlflow    # MLflow 의 그 버전에도 저장
 python -m monitoring.drift --day 3 --file 경로.csv                     # 검사하고 기록
+python -m monitoring.batches                                           # test 를 배치 파일로 나누기
+python -m monitoring.drift --day 1                                     # 배치 1 검사 (data/batches/batch_01.csv)
+python -m monitoring.retrain_data --batch 1                            # 재학습 데이터 (판정과 검수 정답은 운영 DB 에서)
+python -m monitoring.retrain_data --batch 1 --decisions 판정.csv --labels 정답.csv   # 운영 DB 없이
+# 종료 코드: 0 만듦, 2 운영 DB 가 없음, 3 검수 정답이 아직 덜 들어옴 (나중에 다시 실행)
+python -m monitoring.baseline --model-version 4 --out 폴더 --retrain data/retrain/batch_01 --mlflow   # 재학습한 모델의 기준
 ```
 | 환경 변수 | 뜻 |
 |---|---|
@@ -67,8 +134,8 @@ python -m monitoring.drift --day 3 --file 경로.csv                     # 검�
 
 ## 기록하는 표
 **drift** (명세서 8-1, 열 8개 그대로): ts, day, drift_share, detected, report_path, recall, pred_rate, true_rate
-- `drift_share` 의 뜻이 바뀌었습니다. **임계값을 넘은 항목 수 ÷ 임계값이 있는 항목 수**입니다. 지금 분모는 읽기 3종을 뺀 22 입니다.
-- 감지 여부는 `detected` 로 봅니다. `drift_share` 를 0.25 같은 값과 비교하면 안 됩니다.
+- `drift_share` 의 뜻이 바뀌었습니다. **임계값을 넘은 항목 수 ÷ 임계값이 있는 항목 수**입니다. 분모는 4 이고, 0.5 이상이면 드리프트입니다.
+- 감지 여부는 `detected` 로 봅니다.
 - recall·pred_rate·true_rate 는 정답이 도착했을 때 참고로 남기는 값입니다.
 
 **drift_items** (④ 제안, ③·⑤ 와 합의 전): 검사 한 번에 항목마다 1행이고, 같은 검사의 drift 행과 ts·day 가 같습니다.
@@ -87,18 +154,32 @@ python -m monitoring.drift --day 3 --file 경로.csv                     # 검�
 | `drift.py` | `run_drift`, `measure`(DB 에 쓰지 않고 재기), `judge`(항목별 판정) |
 | `blocks.py` | CSV 읽기, 확정 패턴 제외, 묶음 구분, 블록별 값 표 |
 | `distance.py` | Evidently 거리 계산과 HTML 리포트 |
-| `baseline.py` | 비교 기준과 임계값 만들기, 로컬·MLflow 저장과 불러오기 |
+| `baseline.py` | 비교 기준과 임계값 만들기(최초 학습, 재학습), 로컬·MLflow 저장과 불러오기 |
+| `batches.py` | test 를 시간순 배치 파일과 정답 파일로 나누기 |
+| `retrain_data.py` | 재학습의 학습 표·val 표 만들기, champion 판정과 검수 정답 읽기 |
+| `record.py` | 모델 버전에 라벨표와 val 범위·감지 배치 태그 남기기 (재학습, 최초 모델) |
 | `concept.py` | predictions ⨝ labels 로 recall·pred_rate·true_rate 계산 |
-| `opsdb.py` | drift·drift_items 표 정의와 쓰기 |
-| `settings.py` | 경로, 항목 목록, 블록 수 |
+| `opsdb.py` | drift·drift_items 표 정의와 쓰기, 표가 있는지 확인 |
+| `settings.py` | 경로, 항목 목록, 블록 수, 배치 크기와 재학습에서 나누는 비율, 열 이름, 묶음 규칙에 쓰는 이벤트 |
+| `common.py` | 여러 파일이 함께 쓰는 도우미: 열·파일 확인, JSON 쓰기·읽기, MLflow 접속 |
 
 ## 알려진 한계
-- 임계값 0.01 은 근거를 두고 정한 값이 아닙니다. train 뒤 구간에서 얼마나 자주 감지되는지는 확인하지 않았습니다.
+- 한 묶음만 크게 늘면 감지하지 않습니다. 예를 들어 쓰기 멈춤만 20% 로 늘어도 변화 없음입니다. 이 경우는 drift_items 의 `exceeded` 로 확인합니다.
+- 네 묶음에 들어가지 않는 새로운 장애는 감지하지 않습니다. "처음 보는 흐름" 기록으로 확인합니다.
+- 비율이 줄어든 것도 거리로 잡힙니다.
+- train 뒤 구간에서 얼마나 자주 감지되는지는 확인하지 않았습니다.
 - 실제 MLflow 서버와 Airflow 에서는 실행해 보지 않았습니다. MLflow 부분은 가짜 객체로 시험했습니다.
-- 배치 CSV 를 만드는 코드는 아직 없습니다.
+- 배치와 재학습 데이터는 합성 데이터로만 시험했습니다. 실제 test 파일로는 아직 만들지 않았습니다.
+- 시연용 드리프트 배치(`batch_drift.csv`)를 만드는 코드는 아직 없습니다. 재학습 데이터는 숫자 배치만 다룹니다.
+- 재학습 데이터는 완성 블록 표(E1~E29)입니다. ① 의 로그 단위 학습에 쓰는 스냅샷은 만들지 않습니다.
+- champion 판정을 블록 라벨로 바꾸는 규칙(한 번이라도 이상이면 이상)은 ①② 와 정하기 전 임시 규칙입니다.
+- train_dag 연결(재학습 데이터 → 학습 → 기록 → 기준 저장 → 심사)은 ①③ 의 코드가 바뀌어야 돌아갑니다.
+- 검수 정답은 ② 가 배치의 모든 블록 정답을 labels 표에 넣어야 다 들어옵니다. 종료 코드 3 일 때 다시 시도하는 횟수와 간격은 ③ 과 정하지 않았습니다.
+- labels 표의 `arrived_ts` 는 글자 순서로 비교합니다. ② 가 쓰는 UTC `YYYY-MM-DD HH:MM:SS` 형식이어야 순서가 맞습니다.
+- 최초 모델(v1)의 기록은 아직 남기지 않았습니다. `record.log_initial` 을 실제 MLflow 에서 실행해야 합니다.
 - 같은 일차를 다시 검사하면 `reports/drift_{day}.html` 을 덮어씁니다. 예전 drift 행도 같은 파일을 가리킵니다.
 
 ## 시험
 ```bash
-python -m pytest tests/test_drift.py -q     # 합성 데이터, 실제 HDFS·MLflow 없이
+python -m pytest tests/test_drift.py tests/test_drift_retrain.py -q     # 합성 데이터, 실제 HDFS·MLflow 없이
 ```

@@ -35,7 +35,9 @@ T0 = utc(2026, 12, 17, 5, 0)
 ENV_KEYS = ("ALWAYS_ON", "DEMO_MODE", "CF_ACCOUNT_ID", "D1_DATABASE_ID", "CF_API_TOKEN", "CF_API_BASE",
             "D1_EXPORT_EVERY_SEC", "REPLAY_ITEMS", "REPLAY_SLOT_SEC", "REPLAY_RATE", "REPLAY_FILL", "KEEP_DAYS",
             "AIRFLOW_LOG_KEEP_DAYS", "AIRFLOW_LOG_DIR", "AIRFLOW_DB_CLEAN", "DRIFT_RECHECK_MIN_ROWS",
-            "FAKE_SEND_EXIT", "SLACK_WEBHOOK_URL", "HUB_URL", "HUB_DASH_KEY", "HUB_PUSH_EVERY_SEC")
+            "FAKE_SEND_EXIT", "SLACK_WEBHOOK_URL", "HUB_URL", "HUB_DASH_KEY", "HUB_PUSH_EVERY_SEC",
+            "KEEP_BATCHES", "REVIEW_WAIT_SEC", "REVIEW_TIMEOUT_SEC", "ALERT_WINDOW_SEC", "ALERT_GROUP_GAP_SEC",
+            "ALERT_REMIND_SEC")
 
 
 class Base(unittest.TestCase):
@@ -75,8 +77,16 @@ class AlwaysOnSettingsTests(Base):
         self.assertEqual(s.replay_items, tuple(str(i) for i in range(1, 11)) + ("drift",))
         self.assertIsNone(s.export_every)                                 # D1 설정이 없으면 돌지 않는다
         self.assertIn("모드=24시간", s.summary())
-        # 1분 감시 × 12건/분 은 알림 기준(이상 10건)에 못 미친다 → 보통 날은 조용하다
-        self.assertLess(60 * 0.2, s.alert_min + 3)
+        # 1분 창 × 12건/분 은 알림 기준(이상 10건)을 거의 못 채운다 → [이상] 은 최근 50분(600블록)을 센다 (피드백 1)
+        self.assertEqual(s.alert_window, timedelta(minutes=50))
+        self.assertEqual(round(s.alert_window.total_seconds() * s.replay_rate), 600)   # ① 운영 평가의 판정 창
+        self.assertEqual((s.alert_group_gap, s.alert_remind), (timedelta(minutes=30), timedelta(hours=4)))
+        self.assertIn("묶음 1800초 안에 다시 채우면 같은 장애·14400초마다 지속 알림", s.summary())
+        s = self.setenv(ALWAYS_ON=1, ALERT_GROUP_GAP_SEC=0, ALERT_WINDOW_SEC=600)
+        self.assertEqual((s.alert_group_gap, s.alert_window), (timedelta(0), timedelta(minutes=10)))
+        self.assertIn("같은 알림 1800초에 한 번", s.summary())
+        with self.assertRaises(ValueError):
+            self.setenv(ALERT_WINDOW_SEC=30)                              # 감시 주기(60초)보다 짧은 창
 
     def test_normal_and_demo_have_no_daily_cleanup(self):
         self.assertIsNone(self.setenv(ALWAYS_ON=0).cleanup_schedule)
@@ -222,7 +232,7 @@ class DriftRecheckTests(Base):
         return len([x for x in self.w.read()["log"] if x[0] == "train"])
 
     def test_same_day_next_cycle_is_checked_again(self):
-        self.w.write_day_file("5")
+        self.w.write_batch_file("5")
         minute = timedelta(minutes=1)
         self.w.add_predictions(T0, 100, 2, "3", day=5, span=minute, ts_format="naive")
         self.assertEqual(jobs.drift_once(now=T0 + timedelta(minutes=10))["day"], "5")
@@ -237,7 +247,7 @@ class DriftRecheckTests(Base):
         self.assertEqual(self.trains(), 0)                                        # 정상 일차는 재학습 없음
 
     def test_drift_batch_every_cycle_retrains(self):
-        self.w.write_day_file("drift")
+        self.w.write_batch_file("drift")
         self.w.patch(drift_share={"drift": 0.276})
         for k in range(2):                                                        # 두 바퀴
             t = T0 + timedelta(hours=11 * k)
@@ -247,6 +257,32 @@ class DriftRecheckTests(Base):
             self.assertIsNone(jobs.drift_once(now=t + timedelta(minutes=10)))
         self.assertEqual(self.trains(), 2)
         self.assertEqual(len(self.w.alerts("drift")), 2)
+
+
+class ReviewWaitLoopTests(Base):
+    """순수 Python 스케줄러: 정답이 덜 와서 미룬 재학습을 드리프트 주기마다 다시 해 보고, 너무 오래면 건너뛴다."""
+
+    def test_retry_until_review_arrives(self):
+        self.w.patch(review_missing=["5"])
+        waiting = {"5": ("t", T0)}
+        jobs.retry_waiting(waiting, T0 + timedelta(minutes=10))
+        self.assertIn("5", waiting)                                               # 아직 대기
+        self.assertEqual(self.w.train_log(), [])
+        self.w.patch(review_missing=[])
+        jobs.retry_waiting(waiting, T0 + timedelta(minutes=20))
+        self.assertEqual(waiting, {})
+        self.assertEqual(len(self.w.train_log()), 1)
+        self.assertEqual(self.w.read()["champion"], "4")
+
+    def test_gives_up_after_timeout(self):
+        self.w.patch(review_missing=["5"])
+        waiting = {"5": ("t", T0)}
+        jobs.retry_waiting(waiting, T0 + timedelta(hours=25))
+        self.assertEqual(waiting, {})
+        self.assertEqual(self.w.train_log(), [])
+        msgs = [a["message"] for a in self.w.alerts("pipeline")]
+        self.assertEqual(len(msgs), 1)
+        self.assertTrue(msgs[0].startswith("[재학습 건너뜀] 배치 5 · 24시간 기다려도 검수 정답이 덜 옴 → champion 유지"), msgs[0])
 
 
 class CleanupTests(Base):
@@ -265,6 +301,7 @@ class CleanupTests(Base):
         return n
 
     def test_keep_seven_days_mixed_formats(self):
+        self.setenv(KEEP_BATCHES=0)                                                       # 배치와 상관없이 날짜만
         self.w.add_predictions(T0 - timedelta(days=10), 30, 1, "3", ts_format="naive")   # ② 형식
         self.w.add_predictions(T0 - timedelta(days=8), 10, 1, "3", ts_format="z")
         self.w.add_predictions(T0 - timedelta(days=1), 20, 1, "3", ts_format="iso")
@@ -273,10 +310,27 @@ class CleanupTests(Base):
         self.label_rows([("b1", 1, 0, old), ("b2", 1, 1, old), ("b3", 2, 0, new)])
         out = jobs.prune_ops_db(T0)
         self.assertEqual(out["deleted"], {"predictions": 40, "labels": 2})
+        self.assertEqual(out["kept_batches"], [])
         self.assertEqual((self.count("predictions"), self.count("labels")), (20, 1))
         self.assertEqual(jobs.prune_ops_db(T0)["deleted"], {"predictions": 0, "labels": 0})
         self.setenv(KEEP_DAYS=0)
         self.assertIn("skipped", jobs.prune_ops_db(T0))
+
+    def test_recent_batches_kept_past_keep_days(self):
+        """④ 재학습은 최근 3배치의 판정·정답을 읽는다: 배치 간격이 길어 KEEP_DAYS 보다 오래돼도 남긴다."""
+        for day, age in ((1, 40), (2, 30), (3, 20), (4, 10), (5, 0.1)):              # 배치 5 는 지금 보내는 중
+            self.w.add_predictions(T0 - timedelta(days=age), 10, 1, "3", day=day, ts_format="naive")
+        when = lambda age: (T0 - timedelta(days=age)).strftime("%Y-%m-%d %H:%M:%S")
+        self.label_rows([("b1", 1, 0, when(39)), ("b2", 2, 1, when(29)), ("b3", 3, 1, when(19)), ("bx", None, 0, when(39))])
+        out = jobs.prune_ops_db(T0)
+        self.assertEqual(out["kept_batches"], ["2", "3", "4", "5"])                  # 최근 3배치 + 보내는 중인 배치
+        self.assertEqual(out["deleted"], {"predictions": 10, "labels": 2})          # 배치 1 과 배치 없는 옛 정답만
+        con = sqlite3.connect(self.w.db)
+        days = sorted({r[0] for r in con.execute("SELECT day FROM predictions")})
+        con.close()
+        self.assertEqual(days, [2, 3, 4, 5])
+        self.setenv(KEEP_BATCHES=1)
+        self.assertEqual(jobs.prune_ops_db(T0)["kept_batches"], ["4", "5"])
 
     def test_prune_in_chunks_and_stops_at_unreadable(self):
         self.w.add_predictions(T0 - timedelta(days=10), 23, 0, "3", ts_format="naive")

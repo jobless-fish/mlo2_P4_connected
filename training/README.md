@@ -8,7 +8,7 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 
 | 항목 | 상태 | 근거 |
 | --- | --- | --- |
-| 시간순 분할 (`data_prep/split.py`) | 구현·검증 | train 345,036행(이상 3.23%), day 1~10 각 23,002~23,003행 — 명세서 4-2 와 일치 |
+| 시간순 분할 (`data_prep/hdfs/split.py`) | 구현·검증 | train 345,036행(이상 3.23%), day 1~10 각 23,002~23,003행 — 명세서 4-2 와 일치 |
 | 학습·MLflow 기록·등록 (`training/train.py`) | 구현·검증 | LR F1 0.753, RF F1 0.973 (검증 구간, threshold 0.5) |
 | 게이트·승격·거부·롤백·나쁜 모델 (`training/registry.py`) | 구현·검증 | `python -m training.demo --reset` 6단계 통과 |
 | ③ 계약 (명세서 6-1) | 구현·검증 | `tests/test_part1_contract.py` — 반환 타입·별칭 이동·지표 이름 |
@@ -28,12 +28,24 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 | `training/registry.py` | `gate`, `promote`, `reject`, `rollback`, `make_bad_model`, `load_champion` (계약) + `gate_detail`, `status` |
 | `training/export.py` | 대시보드 등록용 CSV |
 | `training/ops_eval.py` | 운영 기준 검증: 기준값별 검출률·알림 수·지연·비용, 오탐·미탐 사례 |
-| `training/dataset.py` | 재학습 데이터 범위 (`until_day`), 데이터 지문 |
-| `training/compare.py` | 모델 4종 비교 (등록 없음) → `reports/part1/model_comparison.csv|png` |
+| `training/dataset.py` | 재학습 데이터 읽기 (`until_day`, 드리프트 재학습 폴더 `retrain_dir`), 데이터 지문 |
+| `training/compare.py` | 최초 모델 고르기: 4종 비교 → `reports/part1/model_comparison.csv|png`. `--promote` 를 붙이면 고른 모델을 등록·심사·승격 |
 | `training/models.py` | IsolationForest 를 0~1 점수로 바꾸는 래퍼 (비교 전용) |
 | `training/requirements-extra.txt` | xgboost (비교 실험 때만 설치, 팀 이미지에는 없음) |
 | `training/demo.py` | 전체 시나리오 확인 |
-| `data_prep/split.py` | 원본 → `data/train.csv`, `data/day_01~10.csv`, `data/analysis/anomaly_type.csv` |
+| `data_prep/hdfs/split.py` | 원본 → `data/occurrence_split/train.csv`, `test.csv`, `split_summary.json` |
+| `training/log_parser.py` | 원본 로그 한 줄 → 시각·블록 ID·EventId (템플릿 29개, 없으면 `E_UNK`). train 블록 줄 파싱·검증 → `data/parsed/train_events.parquet` |
+| `tests/test_log_parser.py` | 파서 시험 (원본 데이터 불필요) |
+| `training/rules.py` | 즉시 경보 규칙: 학습 96,000블록에서 이상 블록에만 나온 이벤트 → `data/rules/rules.json` (`RuleSet.load().match(event_id)`) |
+| `tests/test_rules.py` | 규칙 추출·불러오기 시험 |
+| `training/snapshot.py` | 중간 시점 스냅샷: 블록의 모든 로그 시점 → (E1~E29 누적, `n_events`, `elapsed_sec`, 정답, `weight`) → `data/snapshots/<YYYYMMDD>/prefix_train.parquet` |
+| `tests/test_snapshot.py` | 스냅샷 시험 |
+| `training/block_rules.py` | 블록 종료·무로그 규칙 (API·monitor_dag·평가 공용): 쓰기 미완료 600초 무로그 → 이상+닫기, 삭제 완료 뒤 1,800초 → 닫기, 그 사이 24시간 → 정리 |
+| `training/stream_eval.py` | 로그 단위 평가: 검증 블록 재생(규칙 → 모델 → 종료 규칙), 블록 F1·탐지 지연·정상 1,000개당 오경보·하루 환산 경보·비용, 임계값 선택 |
+| `training/stream_compare.py` | 기준선 A(규칙만)·B(완성 블록 모델)·후보(중간 시점 logreg·random_forest) 비교, 임계값 0.1~0.9 비교표 → `reports/part1/stream/` |
+| `training/error_cases.py` | 오탐·미탐 사례 표 (Type·근거별 최대 3건, 원인 추정 초안) |
+| `training/stream_train.py` | 로그 단위 모델 학습·MLflow 기록·등록(태그 `pipeline=stream`)과 로그 단위 게이트. `registry.gate()` 가 태그를 보고 자동으로 보냄. `STREAM_SERVING_READY=1` 전에는 승격 거부 |
+| `tests/test_stream.py` | 종료 규칙·평가·비교·오류 사례·등록·게이트 시험 (합성 로그 + 임시 MLflow) |
 | `tests/test_part1_contract.py` | 합성 데이터 + 임시 MLflow 로 계약 시험 (원본 데이터 불필요) |
 | `training/requirements.txt`, `requirements.lock.txt` | 버전 고정 (scikit-learn 1.9.1, pandas 2.3.3, mlflow 3.18.1) |
 
@@ -51,11 +63,30 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 ## 실행 (저장소 루트)
 
 ```powershell
-# 1) 분할 — 원본 경로를 주거나 data\raw\Event_occurrence_matrix.csv 에 둔다
-.venv\Scripts\python -m data_prep.split --raw "<HDFS_v1 폴더>\preprocessed\Event_occurrence_matrix.csv"
+# 1) 분할 — 원본은 data\HDFS.log, data\preprocessed\ 에 둔다 (최초 학습 파이프라인 기획안 배치)
+#    결과: data\occurrence_split\train.csv(앞 120,000블록)·test.csv. 원본 열 그대로, 학습 때 팀 열로 바꿔 읽는다
+.venv\Scripts\python -m data_prep.hdfs.split
+.venv\Scripts\python -m data_prep.hdfs.split --raw data\preprocessed\Event_traces.csv --out data\traces_split
+
+# 1-1) 로그 파싱·검증 (약 70초) — E_UNK 0건, 중복 매칭 0건, traces 순서 100% 일치가 아니면 종료 코드 1
+.venv\Scripts\python -m training.log_parser
+
+# 1-2) 즉시 경보 규칙 추출 (몇 초) — 기획안 12종과 다르면 경고 출력
+.venv\Scripts\python -m training.rules
+
+# 1-3) 중간 시점 스냅샷 (약 20초, 1-1 결과 필요) — 블록별 마지막 시점이 발생 횟수 행렬과 다르면 종료 코드 1
+.venv\Scripts\python -m training.snapshot
+
+# 1-4) 기준선·후보·임계값 비교 (약 1분, 1-1~1-3 결과 필요). --mlflow 를 붙이면 구성별 run 기록
+.venv\Scripts\python -m training.stream_compare
+
+# 1-5) 로그 단위 모델 학습·등록 (challenger). ② /ingest 준비 전에는 게이트가 승격을 거부한다
+.venv\Scripts\python -m training.stream_train --model logreg
 
 # 2) 학습·승격 (팀 공용 MLflow 서버를 쓰면 먼저 $env:MLFLOW_TRACKING_URI="http://localhost:5000")
-.venv\Scripts\python -m training.train --model logreg --promote
+#    최초 모델: 4종을 비교해 고른 모델을 champion 으로 올린다 (xgboost 는 먼저 pip install -r training\requirements-extra.txt)
+.venv\Scripts\python -m training.compare --promote
+#    종류를 직접 정해 학습할 때
 .venv\Scripts\python -m training.train --model random_forest --promote
 
 # 3) 상태·롤백·시연용 나쁜 모델
@@ -69,10 +100,12 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 # 대시보드용 CSV
 .venv\Scripts\python -m training.export
 
-# 모델 선택 근거: 같은 구간에서 4종 비교 (xgboost 는 먼저 pip install -r training\requirements-extra.txt)
+# 4종 비교만 (등록 없음)
 .venv\Scripts\python -m training.compare
 # 누적 재학습 (16장 #16): train.csv + day_01~05 로 학습. ③ train_dag 는 run(model_type, until_day=...) 로 넘김
 .venv\Scripts\python -m training.train --model random_forest --until-day 5 --promote
+# 드리프트 재학습: ④ 가 만든 data/retrain/batch_03/ 의 learn.csv 로 학습, val.csv 로 심사
+.venv\Scripts\python -m training.train --model auto --retrain-dir retrain/batch_03 --promote
 # 버전을 만드는 이유 메모 남기기 (자동 사유 앞에 붙음)
 .venv\Scripts\python -m training.train --model random_forest --reason "Day 4 드리프트 후 재학습"
 
@@ -82,6 +115,41 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 
 `MLFLOW_TRACKING_URI` 가 없으면 저장소 루트의 `mlflow.db`(개인 개발용)를 씁니다. 화면은
 `.venv\Scripts\python -m mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000`.
+
+## 최초 모델 고르기
+
+`python -m training.compare --promote` 가 4종을 `train.csv` 앞 96,000블록으로 학습하고 뒤 24,000블록으로 채점해 champion 을 정합니다.
+
+- 기준은 비용(놓친 이상 × 10 + 오경보)이 가장 낮은 모델입니다. 비용이 같으면 F1, 그다음 PR-AUC 를 봅니다.
+- ② API 가 불러올 수 있는 logreg·random_forest 중에서만 고릅니다. xgboost·isolation_forest 는 비교표에만 남습니다.
+- 비교표는 MLflow 의 `model-comparison` 실행에, 고른 이유는 새 버전의 `version_reason` 태그에 남습니다.
+
+2026-12-21 결과 (임계값 0.4):
+
+| 모델 | 정밀도 | 재현율 | F1 | 오경보 | 놓친 이상 | 비용 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **logreg** | 0.9415 | 1.0000 | 0.9699 | 77 | 0 | **77** |
+| random_forest | 0.9372 | 1.0000 | 0.9676 | 83 | 0 | 83 |
+| xgboost | 0.9362 | 0.9952 | 0.9648 | 84 | 6 | 144 |
+| isolation_forest | 0.3798 | 0.9677 | 0.5455 | 1,958 | 40 | 2,358 |
+
+## 최초 학습과 드리프트 재학습
+
+| | 최초 학습 | 드리프트 재학습 |
+| --- | --- | --- |
+| 부르는 법 | `compare.select_initial(promote=True)` | `run("auto", retrain_dir=folder)` |
+| 학습 | `train.csv` 앞 80% | `learn.csv` |
+| 심사 (`gate`) | `train.csv` 뒤 20% | 같은 폴더의 `val.csv` 로 새 모델과 champion 을 함께 채점 |
+| 버전 태그 `retrain_dir` | `none` | `retrain/batch_NN` (`DATA_DIR` 기준) |
+
+- `folder` 는 ④ `monitoring.retrain_data.save()` 가 돌려준 폴더입니다. 만드는 법은 [monitoring](../monitoring/README.md)에 있습니다.
+- `"auto"` 는 logreg 와 random_forest 를 `learn.csv` 로 학습하고 `val.csv` 로 비교해, 최초 모델과 같은 기준(비용)으로 더 좋은 쪽을 등록합니다. 비교표는 그 실행의 `evaluation/model_candidates.csv` 에 남습니다.
+- 재학습 때 다시 비교하는 이유: 최초 데이터에서 1등인 모델이 새 데이터에서도 1등은 아닙니다. 배치 1 재학습(심사 48,000블록)에서 logreg 는 F1 0.812(오경보 620), random_forest 는 0.993(오경보 18)이었습니다.
+- 재학습해도 심사를 통과해 `promote` 하기 전에는 champion 이 바뀌지 않습니다.
+- 학습한 뒤 `learn.csv` 나 `val.csv` 가 바뀌면 `gate` 가 `ValueError` 로 멈춥니다. 다시 학습해야 합니다.
+- 통과 기준은 최초 학습과 같습니다 (F1 ≥ champion, 정상 블록 1,000개당 오경보 40 이하). 임계값도 0.4 그대로입니다.
+- 운영은 블록 단위 모델로 합니다. 로그 단위 모델은 추가 실험이라 재학습 경로가 없습니다.
+- ③ `train_dag` 가 드리프트를 감지한 배치의 폴더를 `retrain_dir` 로 넘깁니다.
 
 ## 다른 파트 사용법
 

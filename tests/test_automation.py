@@ -25,6 +25,7 @@ import email.policy
 import io
 import json
 import os
+import sqlite3
 import ssl
 import sys
 import unittest
@@ -268,7 +269,7 @@ class CheckTests(Base):
 
     def test_alert_message_format(self):
         msg = checks.alert_message(self.bucket(2000, 112), "3")
-        self.assertTrue(msg.startswith("[이상] 최근 5분 2,000건 중 112건(5.6%) · 모델 v3 · 예: blk_"), msg)
+        self.assertTrue(msg.startswith("[이상] 최근 5분 2,000건 중 112건(5.6%) · 모델 v3 · 감시 주기 5분 · 예: blk_"), msg)
         self.assertIn("구간 12-17 14:00~14:05 KST", checks.kst_range(T0, T0 + FIVE))
 
     def test_spike_two_cycles_champion_only(self):
@@ -292,7 +293,8 @@ class CheckTests(Base):
         self.assertEqual(checks.until_day(None, activity, T0 + timedelta(minutes=10), q), 5)   # 5일차도 끝남
         self.assertIsNone(checks.until_day(None, [("drift", T0 - timedelta(hours=1))], T0, q))  # 숫자 일차 없음
         self.assertIsNone(checks.until_day(None, [], T0, q))
-        self.assertEqual((checks.until_text(5), checks.until_text(None)), ("train.csv + day_01~05", "train.csv 만"))
+        self.assertEqual(checks.until_text(None), "재학습 폴더 없음 (최초 학습과 같은 데이터)")
+        self.assertEqual(checks.until_text(5, "data/retrain/batch_05"), "배치 5 재학습 폴더 data/retrain/batch_05")
 
     def test_gate_choice(self):
         self.assertEqual(checks.gate_choice("promote"), "promote")
@@ -301,12 +303,15 @@ class CheckTests(Base):
         with self.assertRaises(ValueError):
             checks.gate_choice("maybe")
 
-    def test_day_files_and_next_drift_day(self):
+    def test_batch_files_and_next_drift_day(self):
+        """드리프트 검사는 ④ 배치 파일 data/batches/batch_NN.csv 를 본다 (블록 단위 운영)."""
         data = self.w.dir / "data"
-        self.assertEqual(checks.day_file(data, "5").name, "day_05.csv")
-        self.assertEqual(checks.day_file(data, "drift").name, "day_drift.csv")
-        self.w.write_day_file("5")
-        self.w.write_day_file("drift")
+        self.assertEqual(checks.batch_file(data, "5"), data / "batches" / "batch_05.csv")
+        self.assertEqual(checks.batch_file(data, "drift"), data / "batches" / "batch_drift.csv")
+        self.assertEqual(checks.day_file(data, "5").name, "day_05.csv")    # ② 24시간 재생용은 그대로
+        self.w.write_day_file("4")                                          # 옛 일차 파일만 있으면 검사하지 않는다
+        self.w.write_batch_file("5")
+        self.w.write_batch_file("drift")
         quiet = timedelta(seconds=20)
         act = [("4", T0), ("5", T0), ("drift", T0 + timedelta(seconds=50))]
         now = T0 + timedelta(minutes=1)
@@ -316,6 +321,46 @@ class CheckTests(Base):
 
 
 class NotifyTests(Base):
+    def deliveries(self):
+        with opsdb.opened(self.w.db) as con:
+            return opsdb.deliveries(con)
+
+    def test_delivery_recorded_per_channel(self):
+        """피드백 2: 채널마다 결과와 응답 시각을 alert_delivery 에 남긴다."""
+        out = notify.notify("anomaly", "[이상] 시험")
+        rows = self.deliveries()
+        self.assertEqual([(r["channel"], r["status"]) for r in rows], [("slack#alerts", "delivered"), ("email", "delivered")])
+        self.assertTrue(all(r["at"] and r["alert_ts"] == out["ts"] and r["elapsed_ms"] >= 0 for r in rows), rows)
+        self.assertEqual([d["status"] for d in out["delivery"]], ["delivered", "delivered"])
+
+    def test_delivery_recorded_without_destination(self):
+        """발송처가 하나도 없어도 alerts 와 alert_delivery 에 '안 보냄' 이 남는다."""
+        os.environ.update({"SLACK_WEBHOOK_ALERTS": "", "SLACK_WEBHOOK_PIPELINE": "", "SMTP_HOST": "-"})   # - = 메일 끔
+        cfg.reload()
+        try:
+            out = notify.notify("rollback", "[롤백] 시험")
+        finally:
+            os.environ.update({k: self.w.env[k] for k in ("SLACK_WEBHOOK_ALERTS", "SLACK_WEBHOOK_PIPELINE", "SMTP_HOST")})
+            cfg.reload()
+        self.assertEqual(out["sent_to"], "-")
+        self.assertEqual(self.w.alerts("rollback")[0]["sent_to"], "-")
+        rows = self.deliveries()
+        self.assertEqual([(r["channel"], r["status"], r["at"]) for r in rows],
+                         [("slack#alerts", "not_configured", None), ("slack#pipeline", "not_configured", None),
+                          ("email", "not_configured", None)])
+
+    def test_delivery_failure_recorded(self):
+        os.environ["SLACK_WEBHOOK_ALERTS"] = "http://127.0.0.1:9/alerts"   # 아무도 안 받는 곳
+        cfg.reload()
+        try:
+            notify.notify("drift", "[드리프트] 시험")
+        finally:
+            os.environ["SLACK_WEBHOOK_ALERTS"] = self.w.env["SLACK_WEBHOOK_ALERTS"]
+            cfg.reload()
+        row = self.deliveries()[0]
+        self.assertEqual((row["channel"], row["status"]), ("slack#alerts", "failed"))
+        self.assertTrue(row["detail"])
+
     def test_routes_by_kind(self):
         expect = {"anomaly": "slack#alerts,email", "pipeline": "slack#pipeline,email",
                   "rollback": "slack#alerts,slack#pipeline,email", "model": "slack#pipeline", "drift": "slack#alerts"}
@@ -482,7 +527,7 @@ class MonitorTests(Base):
         self.assertTrue(out["alert"]["sent_to"].startswith("slack#alerts"))
         self.assertIsNone(out["rollback"])
         msg = self.w.alerts("anomaly")[0]["message"]
-        self.assertTrue(msg.startswith("[이상] 최근 5분 2,000건 중 106건(5.3%) · 모델 v3 · 예: blk_3_0"), msg)
+        self.assertTrue(msg.startswith("[이상] 최근 5분 2,000건 중 106건(5.3%) · 모델 v3 · 감시 주기 5분 · 예: blk_3_0"), msg)
         jobs.monitor_once(now=T0 + FIVE + timedelta(seconds=40))  # 같은 구간을 다시 돌려도
         self.assertEqual(len(self.w.alerts("anomaly")), 1)       # 알림은 1번 (멱등)
         self.assertEqual(len(self.w.smtp.mails), 1)
@@ -598,6 +643,72 @@ class MonitorTests(Base):
         self.assertIsNone(api.served_version())
 
 
+class GroupAlertTests(Base):
+    """피드백 1: 같은 장애가 이어지는 동안 묶음 알림 (24시간 모드 기본값과 같은 설정)."""
+    env = {"MONITOR_EVERY_SEC": "60", "ALERT_WINDOW_SEC": "3000", "ALERT_GROUP_GAP_SEC": "1800",
+           "ALERT_REMIND_SEC": "14400", "ALERT_COOLDOWN_SEC": "0"}   # 쿨다운은 실제 시계로 재서 시험 시간에선 끔
+
+    def test_incident_states(self):
+        s = cfg.S
+        m = lambda k: T0 + timedelta(minutes=k)  # noqa: E731
+        self.assertEqual(checks.incident([], m(0), s)["state"], "new")
+        self.assertEqual(checks.incident([(m(0), m(0))], m(31), s)["state"], "new")        # 31분 조용 → 새 장애
+        inc = checks.incident([(m(0), m(0)), (m(1), None), (m(20), None)], m(21), s)
+        self.assertEqual((inc["state"], inc["since"], inc["checks"]), ("ongoing", m(0), 4))
+        inc = checks.incident([(m(k), m(0) if k == 0 else None) for k in range(240)], m(240), s)
+        self.assertEqual((inc["state"], inc["checks"]), ("remind", 241))                   # 4시간 → 지속 알림
+        self.assertEqual(checks.incident([(m(0), None)], m(0), s)["state"], "new")         # 같은 창은 앞선 것이 아님
+        inc = checks.incident([(m(0), None), (m(1), None)], m(2), s)                      # 첫 알림이 쿨다운에 막혔으면
+        self.assertEqual((inc["state"], inc["since"]), ("new", m(0)))                     # 지속이 아니라 다시 [이상]
+
+    def test_group_off_by_default(self):
+        os.environ.pop("ALERT_GROUP_GAP_SEC")
+        os.environ.pop("ALERT_REMIND_SEC")
+        s = cfg.reload()
+        self.assertEqual((s.alert_group_gap, s.alert_remind), (timedelta(0), timedelta(0)))
+        self.assertEqual(checks.incident([(T0, T0)], T0 + timedelta(minutes=1), s)["state"], "new")
+
+    def test_long_incident_alerts_grouped(self):
+        """0.2건/초(1분 12건)에 이상 8% 가 6시간 이어지고 80분 조용한 뒤 다시 30분: 알림 3건.
+        50분 창이라 이상이 멈춘 뒤에도 창 안 이상이 24건(4%) 아래로 내려갈 때까지는 조건이 이어진다."""
+        minute = timedelta(minutes=1)
+        plan = [1] * 360 + [0] * 80 + [1] * 30   # 분마다 이상 건수
+        outs = []
+        for k, bad in enumerate(plan):
+            self.w.add_predictions(T0 + minute * k, 12, bad, "3", span=minute)
+            outs.append(jobs.monitor_once(now=T0 + minute * (k + 1) + timedelta(seconds=2)))
+        sent = [(i, o["alert"]["incident"]["state"]) for i, o in enumerate(outs)
+                if o["alert"] and not o["alert"]["skipped"]]
+        self.assertEqual([s for _, s in sent], ["new", "remind", "new"], sent)
+        first, remind, again = (i for i, _ in sent)
+        self.assertEqual(first, 9)                    # 10분째(이상 10건 · 8.3%)에 첫 알림
+        self.assertEqual(remind - first, 240)         # 4시간 뒤 지속 알림 1건
+        self.assertEqual(again, 440 + 23)             # 50분 창이 꽉 차 있어 600건 중 24건(4%)째에 다시 채움 → 새 장애
+        msgs = [r["message"] for r in self.w.alerts("anomaly")]
+        self.assertTrue(msgs[0].startswith("[이상] 최근 50분 120건 중 10건(8.3%) · 모델 v3 · 감시 주기 1분"), msgs[0])
+        self.assertTrue(msgs[1].startswith("[이상 지속] 12-17 14:10 KST 부터 4시간 계속 · 조건 충족 241번"
+                                           " · 다음 지속 알림 4시간 뒤 · 최근 50분 600건 중 50건(8.3%)"), msgs[1])
+        rows = self.w.timings()
+        self.assertEqual(sum(1 for r in rows if r["skipped"].startswith("묶음")), len(rows) - 3)
+        self.assertEqual(len(self.w.smtp.mails), 3)
+
+
+class AlertSimTests(unittest.TestCase):
+    """alertsim: 운영과 같은 판단 코드로 일차 파일의 알림 수를 모의 계산 (피드백 1 표)."""
+
+    def test_day5_like_file(self):
+        from common import alertsim
+        flags = ([True] + [False] * 19) * 1200 + [False] * 4000 + ([True] * 3 + [False] * 27) * 200
+        rows = {r["key"]: r for r in alertsim.report(flags, 0.2, ["now", "50m", "24h"])}
+        self.assertEqual(rows["now"]["alerts"], 0)                   # 1분 창은 12블록이라 못 채움
+        self.assertEqual(rows["50m"]["alerts"], 40 + 10)             # 600블록 창마다 알림 (억제 없음)
+        r = rows["24h"]        # 장애 두 번(33시간·8시간) → 새 장애 2 + 4시간마다 지속 8 + 2
+        self.assertEqual((r["new"], r["remind"], r["incidents"], r["caught"]), (2, 10, 2, 2))
+        self.assertLess(r["longest_silent_h"], 8)                    # 지속 4시간 + 장애 사이 조용한 구간
+        self.assertLessEqual(r["first_delay_min"], 1.0)
+        self.assertLessEqual(r["per24"], 12)
+
+
 class DemoMonitorTests(Base):
     demo = True
 
@@ -635,6 +746,29 @@ class TrainTests(Base):
         self.assertEqual(r["sent_to"], "slack#pipeline")
         self.assertTrue(self.w.alerts("model")[0]["message"].startswith("[승격] v3 → v4 champion"))
 
+    def test_flow_linked_by_run_id(self):
+        """피드백 4: 정답 대기 → 후보 평가 → 승격 → API 버전 확인이 실행 ID 하나로 retrain_runs 에 남는다."""
+        r = jobs.train_flow(day="5", tag="실행 train_dag/drift__scheduled__1")
+        self.assertIn("API v4 확인", self.w.alerts("model")[0]["message"])
+        with opsdb.opened(self.w.db) as con:
+            rows = opsdb.retrain_runs(con)
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual((row["run_id"], row["batch"], row["candidate"], row["decision"], row["champion"],
+                          row["api_version"], row["api_ok"]),
+                         ("실행 train_dag/drift__scheduled__1", 5, "4", "promote", "4", "4", 1))
+        self.assertTrue(row["folder"].endswith("batch_05"))
+        self.assertEqual(r["check"]["decision"], "promote")
+
+    def test_check_api_mismatch_is_error(self):
+        """API 가 champion 과 다른 버전을 쓰고 있으면 오류 (→ Airflow 재시도 → [실패] 알림). 기록은 api_ok=0 으로 남긴다."""
+        self.w.patch(served="2")   # 가짜 API 가 champion(v3) 과 다른 버전을 쓰고 있다
+        with self.assertRaises(api.ApiError):
+            jobs.check_api("train_dag/manual__9", "4", {"batch": 1}, {"reason": "manual"})
+        with opsdb.opened(self.w.db) as con:
+            row = opsdb.retrain_runs(con)[-1]
+        self.assertEqual((row["decision"], row["champion"], row["api_version"], row["api_ok"]), ("reject", "3", "2", 0))
+
     def test_reject_keeps_champion(self):
         self.w.patch(gate_result="reject")
         jobs.train_flow()
@@ -643,28 +777,59 @@ class TrainTests(Base):
         self.assertTrue(self.w.alerts("model")[0]["message"].startswith("[거부] v4 · "))
 
     def train_log(self):
-        return [x for x in self.w.read()["log"] if x[0] == "train"]
+        return self.w.train_log()
+
+    def retrain_dir(self, batch: int) -> str:
+        return str(self.w.dir / "data" / "retrain" / f"batch_{batch:02d}")
 
     def test_until_day_given(self):
+        """② 재학습 순서: ④ build → save 로 폴더 → ① run(retrain_dir=폴더) → ④ 기록·기준 → ① gate → promote."""
         jobs.train_flow(day="6")
-        self.assertEqual(self.train_log()[-1][2:], ["random_forest", 6])   # ① 에 정수로 넘긴다
+        folder = self.retrain_dir(6)
+        self.assertEqual(self.train_log()[-1][2:], ["auto", "-", folder])   # 기본 auto (LR·RF 비교), until_day 는 같이 넘기지 않는다
+        steps = [x[0] for x in self.w.read()["log"] if x[0] in ("retrain_build", "retrain_save", "train", "record",
+                                                                  "baseline", "promote")]
+        self.assertEqual(steps, ["retrain_build", "retrain_save", "train", "record", "baseline", "promote"])   # 심사 전에 기록
+        log = self.w.read()["log"]
+        self.assertIn(["record", "4", folder], log)
+        self.assertIn(["baseline", "4", folder], log)
+        self.assertEqual(self.w.read()["champion"], "4")
 
     def test_until_day_from_finished_days(self):
         self.w.add_predictions(T0 - timedelta(hours=1), 100, 3, "3", day=4, ts_format="naive")
         self.w.add_predictions(T0 - timedelta(minutes=30), 100, 3, "3", day=5, ts_format="naive")
         self.w.add_predictions(T0, 100, 3, "3", day=6, span=timedelta(minutes=1), ts_format="naive")   # 송신 중
         jobs.train_flow(now=T0 + timedelta(minutes=2))
-        self.assertEqual(self.train_log()[-1][3], 5)                       # 아직 보내는 6일차는 넣지 않는다
+        self.assertEqual(self.train_log()[-1][4], self.retrain_dir(5))     # 아직 보내는 6배치는 넣지 않는다
 
     def test_until_day_none_calls_like_v1(self):
         jobs.train_flow()                                                   # 판정이 하나도 없으면
-        self.assertEqual(self.train_log()[-1][3], "-")                      # run(model_type) 그대로 (train.csv 만)
+        self.assertEqual(self.train_log()[-1][3:], ["-", None])            # run(model_type) 그대로 (최초 학습 데이터)
+        self.assertNotIn("record", [x[0] for x in self.w.read()["log"]])    # 재학습 폴더가 없으면 ④ 기록도 없음
 
     def test_train_cli_day(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             jobs.main(["train", "--model-type", "logistic_regression", "--day", "3"])
-        self.assertEqual(self.train_log()[-1][2:], ["logistic_regression", 3])
+        self.assertEqual(self.train_log()[-1][2:], ["logistic_regression", "-", self.retrain_dir(3)])
+
+    def test_review_not_ready_waits_then_retries(self):
+        """③ 정답 기다리기: ④ ReviewNotReady 면 실패가 아니라 대기 → 정답이 오면 다시 해서 재학습."""
+        self.w.patch(review_missing=["5"])
+        r = jobs.train_flow(day="5", tag="t1")
+        self.assertEqual(r["waiting"], 5)
+        self.assertEqual(self.train_log(), [])                               # 학습하지 않음
+        msgs = [a["message"] for a in self.w.alerts("pipeline")]
+        self.assertEqual(len(msgs), 1)
+        self.assertTrue(msgs[0].startswith("[재학습 대기] 배치 5 · 검수 정답이 덜 옴"), msgs[0])
+        self.assertIsNone(jobs.wait_review("5", tag="정답 대기 t1"))          # 아직이면 알림은 다시 안 보냄
+        self.assertEqual(len(self.w.alerts("pipeline")), 1)
+        self.w.patch(review_missing=[])
+        plan = jobs.wait_review("5", tag="정답 대기 t1")
+        self.assertEqual(plan, {"batch": 5, "folder": self.retrain_dir(5)})
+        jobs.train_flow(day="5")
+        self.assertEqual(self.train_log()[-1][4], self.retrain_dir(5))
+        self.assertEqual(self.w.read()["champion"], "4")
 
     def test_reload_mismatch_is_error(self):
         self.w.patch(api_down=False)
@@ -677,7 +842,7 @@ class TrainTests(Base):
 
 class DriftTests(Base):
     def test_finished_day_checked_once(self):
-        self.w.write_day_file("5")
+        self.w.write_batch_file("5")
         self.w.add_predictions(T0, 100, 5, "3", day=5, span=timedelta(minutes=1))
         sending = T0 + timedelta(seconds=70)             # 마지막 판정 10초 뒤: 아직 송신 중으로 본다
         self.assertIsNone(jobs.drift_once(now=sending))
@@ -688,25 +853,57 @@ class DriftTests(Base):
         self.assertEqual([x for x in self.w.read()["log"] if x[0] == "train"], [])
 
     def test_drift_batch_triggers_retrain(self):
-        self.w.write_day_file("drift")
+        self.w.write_batch_file("drift")
         self.w.patch(drift_share={"drift": 0.276})
         self.w.add_predictions(T0 - timedelta(hours=1), 100, 3, "3", day=5, ts_format="naive")   # 앞서 보낸 5일차
         r = jobs.drift_once({"day": "drift"}, now=T0)
         self.assertTrue(r["detected"])
         self.assertEqual(r["drift_share"], 0.276)
-        msg = self.w.alerts("drift")[0]["message"]
-        self.assertTrue(msg.startswith("[드리프트] day_drift · 드리프트 열 비율 0.276 ≥ 0.25 → 재학습 시작"), msg)
+        msg = self.w.alerts("drift")[0]["message"]           # ④ 가 drift_items 를 안 남기면 비율만
+        self.assertTrue(msg.startswith("[드리프트] day_drift · 넘은 항목 비율 0.28 → 재학습 시작"), msg)
+        self.assertEqual(r["judged"], [])
         self.assertEqual(self.w.read()["champion"], "4")  # 재학습 → 게이트 통과 → 승격
         self.assertEqual(len(self.w.alerts("model")), 1)
-        train = [x for x in self.w.read()["log"] if x[0] == "train"]
-        self.assertEqual(train[-1][3], 5)                  # 변형 배치 앞 숫자 일차(5)까지 누적 재학습
+        train = self.w.train_log()
+        self.assertEqual(train[-1][4], str(self.w.dir / "data" / "retrain" / "batch_05"))   # 변형 배치 앞 숫자 배치(5)로 재학습 폴더
+
+    def test_drift_items_named_in_alert(self):
+        """④ 가 drift_items 에 항목별 결과를 남기면 알림에 '주요 항목 n/4 넘음 (이름)' 으로 적는다.
+        임계값 없이 거리만 기록한 항목(exceeded NULL)은 판정 항목이 아니라 세지 않는다."""
+        self.w.write_batch_file("5")
+        items = [["쓰기 멈춤", 1], ["복제·여분 삭제", 0], ["삭제 오류", 1], ["삭제 뒤 저장", 0], ["흐름 전체", None]]
+        self.w.patch(drift_share={"5": 0.5}, drift_items={"5": items})
+        r = jobs.drift_once({"day": "5"}, now=T0)
+        self.assertTrue(r["detected"])
+        self.assertEqual(r["judged"], [["쓰기 멈춤", True], ["복제·여분 삭제", False], ["삭제 오류", True],
+                                       ["삭제 뒤 저장", False]])
+        msg = self.w.alerts("drift")[0]["message"]
+        self.assertTrue(msg.startswith("[드리프트] 5일차 · 주요 항목 2/4 넘음 (쓰기 멈춤, 삭제 오류) → 재학습 시작"), msg)
+
+    def test_drift_items_of_older_check_not_mixed(self):
+        """같은 일차를 다시 재면 가장 최근 검사(같은 ts)의 항목만 읽는다."""
+        self.w.write_batch_file("5")
+        con = sqlite3.connect(self.w.db)
+        con.execute("INSERT INTO drift (ts, day, drift_share, detected, report_path) VALUES "
+                    "('2026-12-17 01:00:00', '5', 0.25, 0, 'r.html')")
+        con.commit()
+        con.close()
+        with opsdb.opened(self.w.db) as con:
+            self.assertEqual(opsdb.drift_judged(con, "5", "2026-12-17 01:00:00"), [])   # drift_items 표 없음
+        self.w.patch(drift_share={"5": 0.75}, drift_items={"5": [["쓰기 멈춤", 1], ["삭제 오류", 1], ["삭제 뒤 저장", 1],
+                                                                ["복제·여분 삭제", 0]]})
+        r = jobs.drift_once({"day": "5"}, now=T0)
+        self.assertEqual(sum(over for _, over in r["judged"]), 3)
+        with opsdb.opened(self.w.db) as con:
+            self.assertEqual(opsdb.drift_judged(con, "5", "2026-12-17 01:00:00"), [])   # 예전 검사 ts 에는 항목 없음
+            self.assertEqual(opsdb.drift_judged(con, "5", None), [])
 
     def test_numeric_day_drift_trains_until_that_day(self):
-        self.w.write_day_file("7")
+        self.w.write_batch_file("7")
         self.w.patch(drift_share={"7": 0.31})
         jobs.drift_once({"day": "7"})
-        train = [x for x in self.w.read()["log"] if x[0] == "train"]
-        self.assertEqual(train[-1][3], 7)                  # drift_dag 가 검사한 일차 그대로
+        train = self.w.train_log()
+        self.assertEqual(train[-1][4], str(self.w.dir / "data" / "retrain" / "batch_07"))   # drift_dag 가 검사한 배치 그대로
 
     def test_manual_missing_file(self):
         with self.assertRaises(FileNotFoundError):
@@ -715,8 +912,8 @@ class DriftTests(Base):
     def test_noday_batch_is_drift_batch(self):
         """② 송신기 --file data/day_drift.csv 는 day 없이(NULL) 저장한다 (part2-api 1차 구현).
         시각도 ② 형식("YYYY-MM-DD HH:MM:SS", UTC) 그대로 넣는다."""
-        self.w.write_day_file("drift")
-        self.w.write_day_file("5")
+        self.w.write_batch_file("drift")
+        self.w.write_batch_file("5")
         self.w.patch(drift_share={"drift": 0.276})
         self.w.add_predictions(T0 - timedelta(minutes=30), 200, 9, "3", day=5, ts_format="naive")
         self.w.add_predictions(T0, 150, 0, "3", day=None, span=timedelta(minutes=1), ts_format="naive")
@@ -725,13 +922,13 @@ class DriftTests(Base):
         self.assertEqual((first["day"], first["detected"]), ("5", False))
         r = jobs.drift_once(now=done)                     # day 없는 150건 → "drift" 일차로 검사
         self.assertEqual((r["day"], r["detected"]), ("drift", True))
-        self.assertTrue(r["path"].endswith("day_drift.csv"), r["path"])
+        self.assertTrue(r["path"].endswith("batch_drift.csv"), r["path"])
         self.assertEqual(self.w.read()["champion"], "4")  # 재학습 → 승격
         self.assertIsNone(jobs.drift_once(now=done))      # 한 번만
 
     def test_few_noday_rows_ignored(self):
         """Swagger 로 몇 건 시험한 판정(day 없음)은 변형 배치로 보지 않는다."""
-        self.w.write_day_file("drift")
+        self.w.write_batch_file("drift")
         self.w.add_predictions(T0, 3, 0, "3", day=None, ts_format="naive")
         self.assertIsNone(jobs.drift_once(now=T0 + timedelta(minutes=10)))
 

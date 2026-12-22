@@ -4,7 +4,9 @@
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
+from pathlib import Path
 
 import pandas as pd
 
@@ -20,9 +22,41 @@ def assert_no_leakage(columns: Iterable[str]) -> None:
         raise ValueError(f"특징에 사용할 수 없는 열이 있습니다: {sorted(leaked)}")
 
 
+def to_team_columns(raw: pd.DataFrame, seq_start: int = 0) -> pd.DataFrame:
+    """원본 열(BlockId, Label=Success/Fail, Type) → 팀 열(block_id, seq, label=0/1). Type(정답 누수)은 뺀다.
+
+    seq 는 원본 행 번호(= 시간 순서). 분할 파일이면 seq_start 에 그 파일의 첫 원본 행 번호를 준다.
+    """
+    df = raw.drop(columns=[C.RAW_TYPE_COLUMN], errors="ignore").rename(columns={C.RAW_ID_COLUMN: C.ID_COLUMN})
+    if C.RAW_LABEL_COLUMN in df:
+        label = df.pop(C.RAW_LABEL_COLUMN)
+        if label.isna().any():
+            raise ValueError(f"{C.RAW_LABEL_COLUMN} 열에 빈 값이 있습니다")
+        df[C.LABEL_COLUMN] = (label == C.RAW_ANOMALY_VALUE).astype("int8")
+    if C.SEQ_COLUMN not in df:
+        df.insert(1, C.SEQ_COLUMN, range(seq_start, seq_start + len(df)))
+    return df
+
+
+def _split_row_start(path: Path) -> int:
+    """split_summary.json 이 옆에 있으면 이 파일의 첫 원본 행 번호 (test.csv 는 TRAIN_BLOCKS)."""
+    summary = path.parent / C.SPLIT_SUMMARY_NAME
+    if summary.exists():
+        part = json.loads(summary.read_text(encoding="utf-8")).get(path.stem) or {}
+        if part.get("row_range"):
+            return int(part["row_range"][0])
+    return 0
+
+
 def load_split(path) -> pd.DataFrame:
-    """train.csv / day_XX.csv 를 읽는다. seq(시간 순서)로 정렬해 돌려준다."""
+    """train.csv / test.csv / day_XX.csv 를 읽는다. seq(시간 순서)로 정렬해 돌려준다.
+
+    data_prep/hdfs/split.py 결과처럼 원본 열이면 팀 열로 바꾼다 (to_team_columns).
+    """
+    path = Path(path)
     df = pd.read_csv(path)
+    if C.RAW_ID_COLUMN in df or C.RAW_LABEL_COLUMN in df:
+        df = to_team_columns(df, _split_row_start(path))
     if C.SEQ_COLUMN in df:
         df = df.sort_values(C.SEQ_COLUMN, kind="stable").reset_index(drop=True)
     return df

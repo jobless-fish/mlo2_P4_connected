@@ -11,26 +11,23 @@ from __future__ import annotations
 
 import sqlite3
 
+from monitoring.opsdb import has_table
 from monitoring.settings import DRIFT_DAY
-
-
-def _has(con: sqlite3.Connection, table: str) -> bool:
-    return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is not None
 
 
 def concept_metrics(con: sqlite3.Connection, day) -> dict:
     """{'n', 'recall', 'pred_rate', 'true_rate'}. 표가 없거나 맞춰 볼 행이 없으면 값은 None, n=0."""
     empty = {"n": 0, "recall": None, "pred_rate": None, "true_rate": None}
-    if not (_has(con, "predictions") and _has(con, "labels")):
+    if not (has_table(con, "predictions") and has_table(con, "labels")):
         return empty
     if str(day) == DRIFT_DAY:
         cond_p, cond_l, args = "day IS NULL", "day IS NULL", ()
     else:
         cond_p, cond_l, args = "day = ?", "day = ?", (int(day), int(day))
     q = f"""
-    WITH p AS (SELECT block_id, is_anomaly FROM predictions
+    WITH p AS MATERIALIZED (SELECT block_id, is_anomaly FROM predictions
                WHERE rowid IN (SELECT MAX(rowid) FROM predictions WHERE {cond_p} GROUP BY block_id)),
-         l AS (SELECT block_id, label FROM labels
+         l AS MATERIALIZED (SELECT block_id, label FROM labels
                WHERE rowid IN (SELECT MAX(rowid) FROM labels WHERE {cond_l} GROUP BY block_id))
     SELECT COUNT(*) AS n,
            SUM(CASE WHEN p.is_anomaly=1 THEN 1 ELSE 0 END) AS pred_pos,

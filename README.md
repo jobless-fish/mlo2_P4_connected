@@ -1,3 +1,142 @@
+# HDFS 로그 이상 탐지 MLOps
+
+HDFS 로그를 블록 단위로 읽어 정상인지 이상인지 판정하는 시스템입니다. 데이터의 성격이 달라지면(드리프트) 이를 감지해 모델을 다시 학습하고, 새 모델이 더 나쁘지 않을 때만 교체합니다.
+
+- **데이터:** LogHub HDFS_v1, 블록 575,061개 (원본 로그 약 1,100만 줄)
+- **판정 단위:** 블록 1개 = 데이터 한 줄. 블록에서 일어난 이벤트 29종(E1~E29)의 횟수로 판정합니다.
+- **모델:** 4종을 비교해 가장 좋은 것을 고릅니다. 지금 데이터에서는 Logistic Regression이 뽑힙니다. 이상 확률이 0.4 이상이면 이상으로 판정합니다.
+
+## 전체 시스템
+
+![전체 시스템 구조](docs/images/system_flow.svg)
+
+| 번호 | 하는 일 |
+| --- | --- |
+| 1 | 송신기가 배치 파일을 읽어 이벤트 횟수로 바꾸고, 1,000블록씩 API로 보냅니다. |
+| 2 | API가 운영 모델(champion)로 블록마다 정상·이상을 판정합니다. |
+| 3 | 판정은 `predictions`에 저장합니다. 정답은 판정이 끝난 뒤 송신기가 `labels`에 넣습니다. |
+| 4 | 이상 비율이 4% 이상이고 이상 블록이 10개 이상이면 알림을 보냅니다. 비율이 15% 이상인 상태가 2번 연속되면 직전 모델로 되돌립니다. |
+| 5 | 배치 하나가 다 들어오면 학습 데이터와 비교합니다. 주요 항목 4개 중 2개 이상이 기준을 넘으면 드리프트입니다. |
+| 6 | 드리프트가 감지되면 새 모델을 학습하고 기존 모델과 비교합니다. |
+| 7 | 심사를 통과한 모델만 champion이 되고, API가 새 모델을 불러옵니다. |
+| 8 | 대시보드가 운영 DB와 MLflow를 15초마다 조회해 보여 줍니다. |
+
+## 데이터 흐름
+
+![데이터 흐름](docs/images/data_flow.svg)
+
+전체 블록을 시간 순서대로 나눕니다. 앞쪽 120,000블록은 최초 모델을 만드는 데 쓰고, 나머지는 운영 중에 새로 들어오는 데이터처럼 배치 1부터 4까지 차례로 보냅니다.
+
+| 단계 | 파일 또는 표 | 내용 |
+| --- | --- | --- |
+| 원본 | `data/preprocessed/` | 블록별 이벤트 순서와 이벤트 횟수 |
+| 나누기 | `data/occurrence_split/`, `data/traces_split/` | train 120,000 / test 455,061블록 |
+| 배치 | `data/batches/batch_NN.csv` | 블록 ID와 이벤트 순서 (정답 없음) |
+| 정답 | `data/batches/batch_NN_truth.csv` | 블록 ID와 정답 (따로 보관) |
+| 판정 | `db/ops.db`의 `predictions`, `labels` | 모델 판정과 나중에 들어온 정답 |
+| 재학습 | `data/retrain/batch_NN/` | 학습용 `learn.csv`, 심사용 `val.csv` |
+
+## 드리프트와 재학습
+
+![재학습에 쓰는 데이터와 순서](docs/images/retrain_flow.svg)
+
+- **최초 모델:** Logistic Regression, Random Forest, XGBoost, Isolation Forest를 train의 앞 96,000블록으로 학습하고 뒤 24,000블록으로 비교합니다. API에서 쓸 수 있는 앞의 두 종류 중 비용(놓친 이상 × 10 + 오경보)이 가장 낮은 모델이 champion이 됩니다([비교 결과](training/README.md#최초-모델-고르기)). `learn.csv`와 `val.csv`는 재학습할 때만 씁니다.
+- **재학습 모델:** Logistic Regression과 Random Forest를 재학습 데이터로 다시 비교해 더 좋은 쪽을 고르고, 그 모델을 기존 champion과 비교합니다.
+- **드리프트 비교 항목:** 쓰기 멈춤, 복제·여분 삭제, 삭제 오류, 삭제 뒤 저장. 정답 없이 이벤트 순서만으로 비교합니다.
+- **정답이 늦을 때:** 심사용 정답이 다 들어올 때까지 기다립니다. 24시간이 지나도 부족하면 재학습을 건너뛰고 기존 모델을 유지합니다.
+
+## 현재 상태 (2026-12-21)
+
+배치 1의 120,000블록을 임시 환경에서 실제로 돌린 결과입니다. 최초 모델 고르기를 넣기 전이라 최초 모델은 Random Forest였습니다. 아래 첫 번째 남은 일을 고친 상태로 돌렸고, Airflow 대신 같은 작업 코드를 직접 실행했습니다.
+
+| 확인한 것 | 결과 |
+| --- | --- |
+| 송신 | 판정과 정답 모두 120,000블록 저장, 빠진 블록 0개 (약 30초) |
+| 드리프트 | 주요 항목 4개 중 3개가 기준을 넘어 감지 |
+| 재학습 | 심사 데이터 F1 0.812 → 0.993, 새 모델 승격 |
+| 교체 | API가 새 모델 버전으로 바뀐 것 확인 |
+
+남은 일:
+
+- **성능 계산 SQL:** `monitoring/concept.py`의 SQL이 배치 1에서 5분이 지나도 끝나지 않아, 고치기 전에는 재학습으로 넘어가지 못합니다.
+- **재학습 모델 종류:** ③ 코드가 `random_forest`로 고정되어 있습니다. 두 모델을 비교해 더 좋은 쪽을 쓰려면 `auto`로 바꿔야 합니다. 바꾸기 전에도 재학습은 됩니다.
+- **전체 실행:** Airflow에서 배치 1~4를 이어서 돌리는 시험이 남았습니다.
+- **재학습 정답:** 기존 모델이 잘못 판정한 블록도 그 판정 그대로 학습합니다. 최초 모델을 계속 쓴 채 배치 3에서 재학습해 보니, 이 때문에 F1이 0.279에서 오르지 않았습니다.
+
+## 실행 순서
+
+Python 3.11과 Docker Desktop이 필요합니다. 원본 파일은 `data/preprocessed/`에 두고, 저장소 루트의 PowerShell에서 실행합니다. 가상환경은 [training 설명서](training/README.md)를 따라 만듭니다.
+
+**1. 데이터 준비**
+
+```powershell
+.venv\Scripts\python -m pip install -r monitoring\requirements.txt -r training\requirements-extra.txt
+.venv\Scripts\python -m data_prep.hdfs.split
+.venv\Scripts\python -m data_prep.hdfs.split --raw data\preprocessed\Event_traces.csv --out data\traces_split
+.venv\Scripts\python -m monitoring.batches
+```
+
+**2. 서비스 실행** (MLflow, API, 대시보드)
+
+```powershell
+docker compose up --build -d
+```
+
+**3. 최초 모델과 드리프트 기준 만들기.** 모델 버전이 1이 아니면 `1`을 그 번호로 바꿉니다.
+
+```powershell
+$env:MLFLOW_TRACKING_URI = "http://localhost:5000"
+.venv\Scripts\python -m training.compare --promote
+.venv\Scripts\python -m monitoring.baseline --model-version 1 --out reports\baseline_v1 --mlflow
+.venv\Scripts\python -c "from monitoring import record; record.log_initial(1)"
+Invoke-RestMethod -Method Post http://localhost:8000/reload
+```
+
+**4. 자동화 실행.** 먼저 `.env`에 `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_DB_PASSWORD`, `EVIDENTLY_VERSION=0.7.23`을 넣습니다. 실행한 뒤 Airflow 화면에서 `monitor_dag`, `drift_dag`, `train_dag`를 켭니다.
+
+```powershell
+docker compose --profile automation up --build -d
+```
+
+**5. 배치 보내기**
+
+```powershell
+.venv\Scripts\python streamer\send.py --batch 1
+```
+
+| 화면 | 주소 |
+| --- | --- |
+| 대시보드 | http://localhost:8501 |
+| API 문서 | http://localhost:8000/docs |
+| MLflow | http://localhost:5000 |
+| Airflow | http://localhost:8080 |
+| 알림 메일함 (MailHog) | http://localhost:8025 |
+
+`data/`, `db/`, `reports/`, `mlflow.db`, `mlruns/`, `.env`는 Git에 올리지 않습니다.
+
+## 파트와 폴더
+
+| 파트 | 담당 | 폴더 | 하는 일 |
+| --- | --- | --- | --- |
+| ① 데이터·모델 | 유성원 | [training](training/README.md), `data_prep/` | 데이터 나누기, 학습, 심사, 승격·롤백 |
+| ② API·송신 | 박준범 | [api](api/README.md), `streamer/` | 배치 송신, 판정, 정답 저장 |
+| ③ 자동화 | 이어진 | [dags](dags/README.md) | 감시, 알림, 드리프트 검사·재학습 실행 |
+| ④ 드리프트 | 홍석환 | [monitoring](monitoring/README.md) | 배치 나누기, 드리프트 판정, 재학습 데이터 |
+| ⑤ 대시보드 | 류지예 | [dashboard](dashboard/README.md) | 화면, 통합 실행 구성 |
+
+자세한 설명: [설치](docs/INSTALLATION.md) · [통합 실행](docs/INTEGRATION.md) · [데이터 형식](docs/DATA_FORMATS.md) · [운영](docs/OPERATIONS.md)
+
+<details>
+<summary>추가 실험: 로그 단위 판정 (운영에는 쓰지 않음)</summary>
+
+블록이 끝나기 전에 로그 한 줄마다 판정하는 ①의 실험입니다. 학습과 평가까지 마쳤고, 그림의 ② 수신 단계는 구현하지 않았습니다. 검증 블록 24,000개에서 블록 F1은 0.964, 정상 블록 1,000개당 잘못된 경보는 4.1건입니다. 자세한 내용은 [training 설명서](training/README.md)에 있습니다.
+
+![로그 단위 흐름](docs/images/stream_flow.svg)
+
+</details>
+
+---
+
 # 파트별 데이터 대시보드
 
 공용 운영 DB와 MLflow를 직접 조회하는 Streamlit 대시보드다. 파트별 결과 파일 등록은 보조 기능으로 유지한다.
