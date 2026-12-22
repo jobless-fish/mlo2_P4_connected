@@ -3,28 +3,28 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
 
-from dashboard.charts import prediction_days, probability_histogram, drift_history, read_report
+from dashboard.charts import prediction_batches, probability_histogram, drift_history, read_report
 from dashboard.live import read_evaluation_artifacts
 from dashboard.share_lan import configure
 
 
 class ChartTests(unittest.TestCase):
     def test_unknown_prediction_is_excluded_from_count_and_denominator(self):
-        rows = [{'day': 1, 'is_anomaly': True, 'anomaly_prob': .9},
-                {'day': 1, 'is_anomaly': False, 'anomaly_prob': .1},
-                {'day': 1, 'is_anomaly': 7, 'anomaly_prob': None},
-                {'day': 2, 'is_anomaly': None, 'anomaly_prob': 9}]
-        days = prediction_days(rows)
-        self.assertEqual(days.loc['1', '전체 행'], 3)
-        self.assertEqual(days.loc['1', '판정 확인 행'], 2)
-        self.assertEqual(days.loc['1', '이상 건수'], 1)
-        self.assertTrue(days.loc['2', '이상 건수'] is None or
-                        __import__('pandas').isna(days.loc['2', '이상 건수']))
+        rows = [{'batch': 1, 'is_anomaly': True, 'anomaly_prob': .9},
+                {'batch': 1, 'is_anomaly': False, 'anomaly_prob': .1},
+                {'batch': 1, 'is_anomaly': 7, 'anomaly_prob': None},
+                {'batch': 2, 'is_anomaly': None, 'anomaly_prob': 9}]
+        batches = prediction_batches(rows)
+        self.assertEqual(batches.loc['1', '전체 행'], 3)
+        self.assertEqual(batches.loc['1', '판정 확인 행'], 2)
+        self.assertEqual(batches.loc['1', '이상 건수'], 1)
+        self.assertTrue(batches.loc['2', '이상 건수'] is None or
+                        __import__('pandas').isna(batches.loc['2', '이상 건수']))
         self.assertEqual(probability_histogram(rows).sum(), 2)
 
-    def test_drift_missing_and_duplicate_days_remain_separate(self):
-        rows = [{'day': '5', 'drift_share': None, 'recall': None},
-                {'day': '5', 'drift_share': .4, 'recall': .8}]
+    def test_drift_missing_and_duplicate_batches_remain_separate(self):
+        rows = [{'batch': '5', 'drift_share': None, 'recall': None},
+                {'batch': '5', 'drift_share': .4, 'recall': .8}]
         history = drift_history(rows, .25)
         self.assertEqual(len(history), 2)
         self.assertEqual(history.iloc[0]['드리프트 열 비율'], .4)

@@ -229,11 +229,6 @@ def read_replay_state(path=None):
             return None
         state = {'sending': '보내는 중', 'done': '완료', 'failed': '실패'}.get(value['status'], '상태 미확인')
         text = f"지금: {value['label']} {value['rows']:,}건 ({start:%m-%d %H:%M}~{end:%m-%d %H:%M} KST, {state})"
-        if value.get('next_drift_at'):
-            drift = datetime.fromisoformat(value['next_drift_at'].replace('Z', '+00:00'))
-            if drift.tzinfo is None:
-                return None
-            text += f" · 다음 변형 배치 {drift.astimezone(KST):%m-%d %H:%M} KST"
         return text
     except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         return None

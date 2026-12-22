@@ -7,7 +7,7 @@ API 응답과 운영 DB(predictions·quarantine) 기록을 한 표로 대조한�
 - 정상·실제 이상 블록은 batch_NN.csv 의 실제 블록이다 (정답 Success / Fail).
 - 미지 템플릿은 정상 블록에 학습에 없는 E30 을 더한 것, 깨진 입력은 정상 블록의 E5 를 -1 로 바꾼 것이다.
   실제 HDFS 데이터에는 E1~E29 밖의 템플릿이 없어서 이렇게 만든다.
-- 시연 블록은 block_id 앞에 `demo-` 를 붙이고 day 를 비워 보낸다.
+- 시연 블록은 block_id 앞에 `demo-` 를 붙이고 batch 를 비워 보낸다.
   ④ 재학습 데이터(배치 블록 id 로 찾음)·배치 지표에 섞이지 않는다.
 - 결과: reports/part2/demo_sequence.md·.csv (모델 버전·감시 주기·보낸 시각·응답 시각 포함)
 """

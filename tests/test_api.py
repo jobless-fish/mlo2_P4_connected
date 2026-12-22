@@ -43,12 +43,12 @@ def test_health(client):
 
 
 def test_predict_saves_row(client):
-    r = client.post("/predict", json={"block_id": "blk_1", "counts": {"E20": 4}, "day": 5})
+    r = client.post("/predict", json={"block_id": "blk_1", "counts": {"E20": 4}, "batch": 5})
     assert r.status_code == 200
     body = r.json()
     assert body["is_anomaly"] is True and body["model_version"] == "7" and body["threshold"] == 0.5
     assert body["status"] == "ok"
-    rows = sqlite3.connect(client.db_path).execute("SELECT block_id, day, is_anomaly, model_version FROM predictions").fetchall()
+    rows = sqlite3.connect(client.db_path).execute("SELECT block_id, batch, is_anomaly, model_version FROM predictions").fetchall()
     assert rows == [("blk_1", 5, 1, "7")]
 
 
@@ -79,13 +79,13 @@ def test_bad_input_422_and_quarantined(client, payload):
 
 def test_unknown_template_held_202(client):
     """미지 템플릿: 202 보류 + quarantine(unknown_template), predictions·경보율에 섞이지 않음."""
-    r = client.post("/predict", json={"block_id": "blk_u", "counts": {"E20": 4, "E31": 1, "E30": 2}, "day": 5})
+    r = client.post("/predict", json={"block_id": "blk_u", "counts": {"E20": 4, "E31": 1, "E30": 2}, "batch": 5})
     assert r.status_code == 202
     body = r.json()
     assert body["status"] == "held" and body["reason"] == "unknown_template"
     assert body["unknown_templates"] == ["E30", "E31"] and body["is_anomaly"] is None
     assert 0 <= body["anomaly_prob_known"] <= 1 and body["model_version"] == "7"
-    rows = _rows(client, "SELECT block_id, day, reason, detail, model_version FROM quarantine")
+    rows = _rows(client, "SELECT block_id, batch, reason, detail, model_version FROM quarantine")
     assert rows == [("blk_u", 5, "unknown_template", '{"unknown_templates": {"E30": 2, "E31": 1}}', "7")]
     assert _rows(client, "SELECT COUNT(*) FROM predictions") == [(0,)]
 
@@ -161,3 +161,26 @@ def test_ops_db_env_wins(monkeypatch, tmp_path):
     assert db.db_path() == str(tmp_path / "old.db")
     monkeypatch.setenv("OPS_DB", str(tmp_path / "ops.db"))
     assert db.db_path() == str(tmp_path / "ops.db")
+
+
+def test_old_day_columns_become_batch(tmp_path):
+    """배치 구조로 바꾸기 전 DB: 칸 이름만 batch 로 바뀌고 값은 그대로 남는다. 두 번 해도 같다."""
+    import sqlite3
+
+    from api import db
+    path = str(tmp_path / "ops.db")
+    con = sqlite3.connect(path)
+    con.executescript("""
+    CREATE TABLE predictions (ts TEXT NOT NULL, block_id TEXT NOT NULL, day INTEGER, anomaly_prob REAL NOT NULL,
+      is_anomaly INTEGER NOT NULL, model_version TEXT NOT NULL);
+    CREATE TABLE labels (block_id TEXT NOT NULL, day INTEGER, label INTEGER NOT NULL, arrived_ts TEXT NOT NULL);
+    CREATE TABLE drift (ts TEXT NOT NULL, day TEXT NOT NULL, drift_share REAL, detected INTEGER);
+    INSERT INTO predictions VALUES ('2026-12-21 00:00:00', 'b1', 2, 0.1, 0, '1');
+    INSERT INTO drift VALUES ('2026-12-21 00:00:00', '2', 0.5, 1);""")
+    con.close()
+    db.init_db(path)
+    db.init_db(path)
+    db.save_label("b1", 2, 0, path)
+    assert db.present_ids("predictions", 2, path) == db.present_ids("labels", 2, path) == {"b1"}
+    with db.connect(path) as con:
+        assert con.execute("SELECT batch, detected FROM drift").fetchall() == [("2", 1)]

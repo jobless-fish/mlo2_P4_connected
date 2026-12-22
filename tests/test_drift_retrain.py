@@ -97,7 +97,6 @@ def test_batch_numbers_and_files(world):
     assert batches.batch_file(0) == S.traces_train_file() == batches.truth_file(0)
     assert batches.batch_file(3) == world / "data" / "batches" / "batch_03.csv"
     assert batches.truth_file(3) == world / "data" / "batches" / "batch_03_truth.csv"
-    assert batches.drift_file() == world / "data" / "batches" / "batch_drift.csv"
     assert (batches.name(0), batches.name(2)) == ("train", "test2")
     for bad in (-1, "1", 1.0, True, None):
         with pytest.raises(ValueError, match="배치 번호"):
@@ -149,7 +148,7 @@ def test_split_test_errors_write_nothing(tmp_path, change, message):
 
 def test_leftover_batch_files_are_error(world):
     out = world / "data" / "batches"
-    (out / "batch_drift.csv").write_text("BlockId,Features\n", encoding="utf-8")     # 번호가 아닌 파일은 상관없다
+    (out / "batch_note.csv").write_text("BlockId,Features\n", encoding="utf-8")     # 번호가 아닌 파일은 상관없다
     batches.split_test(size=SIZE)
     (out / "batch_09_truth.csv").write_text("BlockId,Label\n", encoding="utf-8")
     with pytest.raises(ValueError, match="batch_09_truth.csv"):
@@ -304,7 +303,7 @@ def test_save_and_load_and_part1_reader(world):
 def _predictions(path, rows):
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path)
-    con.execute("CREATE TABLE predictions (ts TEXT NOT NULL, block_id TEXT NOT NULL, day INTEGER, "
+    con.execute("CREATE TABLE predictions (ts TEXT NOT NULL, block_id TEXT NOT NULL, batch INTEGER, "
                 "anomaly_prob REAL NOT NULL, is_anomaly INTEGER NOT NULL, model_version TEXT NOT NULL)")
     con.executemany("INSERT INTO predictions VALUES ('2026-12-18 03:00:00', ?, ?, 0.5, ?, '1')", rows)
     con.commit()
@@ -315,8 +314,8 @@ def test_champion_decisions_any_anomaly(world):
     con = _predictions(world / "db" / "ops.db",
                        [("b0", 1, 0), ("b0", 1, 1), ("b0", 1, 0), ("b1", 1, 0), ("b1", 1, 0), ("b2", 2, 1)])
     assert R.champion_decisions(con).to_dict() == {"b0": 1, "b1": 0, "b2": 1}     # 한 번이라도 이상이면 이상
-    assert R.champion_decisions(con, days=[1]).to_dict() == {"b0": 1, "b1": 0}
-    assert R.champion_decisions(con, days=[9]).empty
+    assert R.champion_decisions(con, batches=[1]).to_dict() == {"b0": 1, "b1": 0}
+    assert R.champion_decisions(con, batches=[9]).empty
     con.execute("DROP TABLE predictions")
     with pytest.raises(LookupError, match="predictions 표가 없습니다"):
         R.champion_decisions(con)
@@ -336,7 +335,7 @@ def test_read_decisions_csv(tmp_path):
 
 
 def _labels_table(con, rows):
-    con.execute("CREATE TABLE labels (block_id TEXT NOT NULL, day INTEGER, label INTEGER NOT NULL, arrived_ts TEXT NOT NULL)")
+    con.execute("CREATE TABLE labels (block_id TEXT NOT NULL, batch INTEGER, label INTEGER NOT NULL, arrived_ts TEXT NOT NULL)")
     con.executemany("INSERT INTO labels VALUES (?, 1, ?, ?)", rows)
     con.commit()
 
@@ -435,14 +434,14 @@ def test_first_baseline_records_ranges_and_old_files_still_load(world, tmp_path)
 
 
 def test_run_drift_reads_the_batch_file_by_default(world, monkeypatch):
-    assert D.default_path(2) == batches.batch_file(2) and D.default_path("drift") == batches.drift_file()
+    assert D.default_path(2) == batches.batch_file(2)
     monkeypatch.setenv("DRIFT_BASELINE_DIR", str(B.save(B.build("1", S.traces_train_file(), 8, 2), world / "base")))
     by_default = D.measure(2, save_report=False)
     by_path = D.measure(2, batches.batch_file(2), save_report=False)
     assert by_default["rows"] == 8 and by_default["items"] == by_path["items"]
     assert D.run_drift(2) is by_default["detected"]
     con = sqlite3.connect(world / "db" / "ops.db")
-    assert con.execute("SELECT day, detected FROM drift").fetchall() == [("2", int(by_default["detected"]))]
+    assert con.execute("SELECT batch, detected FROM drift").fetchall() == [("2", int(by_default["detected"]))]
     con.close()
     with pytest.raises(FileNotFoundError):
         D.run_drift(9)                                               # 배치 파일이 없으면 다른 파일로 바꾸지 않는다

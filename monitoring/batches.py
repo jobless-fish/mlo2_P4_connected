@@ -10,7 +10,7 @@
 - 다음 경우에는 오류를 내고 파일을 만들지 않는다: 열이 없음, BlockId 가 겹침, Label 이 Success·Fail 이 아님,
   폴더에 이번에 만들지 않는 번호의 배치 파일이 남아 있음
 
-배치 번호는 ③ 의 일차(day)와 같은 값으로 쓴다 (팀 확인 전).
+배치 번호는 운영 DB 의 batch 칸, ②③ 의 --batch 와 같은 값이다.
 
 명령줄:
     python -m monitoring.batches                            # data/traces_split/test.csv → data/batches/
@@ -56,11 +56,6 @@ def truth_file(batch: int, folder: Path | str | None = None) -> Path:
     """배치의 정답 파일. 배치 0 은 train 파일에 Label 열이 함께 있다."""
     n = number(batch)
     return S.traces_train_file() if n == 0 else Path(folder or S.batches_dir()) / f"batch_{n:02d}_truth.csv"
-
-
-def drift_file(folder: Path | str | None = None) -> Path:
-    """시연용 드리프트 배치의 파일 이름. 이 파일을 만드는 코드는 아직 없다."""
-    return Path(folder or S.batches_dir()) / f"batch_{S.DRIFT_DAY}.csv"
 
 
 def ranges(total: int, size: int | None = None) -> list[tuple[int, int]]:

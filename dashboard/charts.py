@@ -5,14 +5,14 @@ from pathlib import Path, PurePosixPath
 import pandas as pd
 
 
-def prediction_days(rows):
+def prediction_batches(rows):
     frame = pd.DataFrame(rows)
     if frame.empty:
         return pd.DataFrame()
-    frame['day'] = frame['day'].map(lambda value: '일차 미지정' if pd.isna(value) else str(value))
+    frame['batch'] = frame['batch'].map(lambda value: '배치 미지정' if pd.isna(value) else str(value))
     frame['known'] = frame['is_anomaly'].map(lambda value: value if type(value) is bool else None)
-    grouped = frame.groupby('day', sort=False)['known']
-    return pd.DataFrame({'전체 행': frame.groupby('day', sort=False).size(),
+    grouped = frame.groupby('batch', sort=False)['known']
+    return pd.DataFrame({'전체 행': frame.groupby('batch', sort=False).size(),
                          '판정 확인 행': grouped.count(),
                          '이상 건수': grouped.sum(min_count=1)})
 
@@ -35,7 +35,7 @@ def drift_history(rows, threshold):
     frame = pd.DataFrame(list(reversed(rows)))
     if frame.empty:
         return frame
-    # 삽입 순서의 검사를 각각 남기고 같은 일차의 기록도 임의로 합치지 않는다.
+    # 삽입 순서의 검사를 각각 남기고 같은 배치의 기록도 임의로 합치지 않는다.
     result = pd.DataFrame(index=pd.Index(range(1, len(frame) + 1), name='검사 순서'))
     for key, label in [('drift_share', '드리프트 열 비율'), ('recall', '재현율'),
                        ('pred_rate', '예측 이상률'), ('true_rate', '실제 이상률')]:
@@ -46,7 +46,7 @@ def drift_history(rows, threshold):
 
 
 def read_report(stored_path, directory, max_bytes=20 * 1024 * 1024):
-    """공유 reports 아래 drift_<day>.html만 읽고 외부 경로·상위 이동을 거부한다."""
+    """공유 reports 아래 drift_<batch>.html만 읽고 외부 경로·상위 이동을 거부한다."""
     root = Path(directory).resolve()
     raw = str(stored_path).replace('\\', '/')
     parts = PurePosixPath(raw).parts

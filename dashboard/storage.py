@@ -124,6 +124,9 @@ class Registry:
                 mapping TEXT NOT NULL, bool_values TEXT NOT NULL, columns TEXT NOT NULL,
                 encoding TEXT NOT NULL, delimiter TEXT NOT NULL, suffix TEXT NOT NULL,
                 note TEXT NOT NULL, file_key TEXT NOT NULL UNIQUE)''')
+            # 예전에 등록한 자료의 배치 항목 이름(day)을 batch 로 바꾼다. 원본 파일과 원본 열 이름은 그대로다.
+            connection.execute('''UPDATE datasets SET mapping = json_set(json_remove(mapping, '$.day'),
+                '$.batch', json_extract(mapping, '$.day')) WHERE json_extract(mapping, '$.day') IS NOT NULL''')
 
     @contextmanager
     def connect(self):

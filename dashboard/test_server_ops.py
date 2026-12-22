@@ -41,9 +41,8 @@ class ServerTests(unittest.TestCase):
             for content in ('{', 'null', '[]', '{"rows": 0}'):
                 path.write_text(content)
                 self.assertIsNone(read_replay_state(path))
-            state = dict(label='5일차', rows=648, status='sending',
-                         slot_start='2026-12-10T12:00:00Z', slot_end='2026-12-10T13:00:00Z',
-                         next_drift_at='2026-12-10T14:00:00Z')
+            state = dict(label='배치 2', rows=648, status='sending',
+                         slot_start='2026-12-10T12:00:00Z', slot_end='2026-12-10T13:00:00Z')
             for status, translated in [('sending', '보내는 중'), ('done', '완료'),
                                        ('failed', '실패'), ('unknown', '상태 미확인')]:
                 state['status'] = status
@@ -51,7 +50,6 @@ class ServerTests(unittest.TestCase):
                 text = read_replay_state(path)
                 self.assertIn(translated, text)
                 self.assertIn('648건', text)
-                self.assertIn('다음 변형 배치 12-10 23:00 KST', text)
             state['rows'] = None
             path.write_text(json.dumps(state), encoding='utf-8')
             self.assertIsNone(read_replay_state(path))

@@ -12,10 +12,8 @@ ALWAYS_ON=1 이면 24시간 운영 서버(k3s 한 대 + Airflow compose)용 값�
 - 재시도 3회, 지수 백오프 30 → 60 → 120초. 재시도를 다 쓴 뒤에만 실패 알림.
 - 알림: 구간 이상 비율 ≥ 4% 그리고 이상 10건 이상 (WBS 3.4 수정안: 5% → 4%).
 - 롤백: 경보 비율 ≥ 15% 가 2주기 연속이면 champion 을 previous 로.
-- 기준값은 Day 4 에 실제 결과를 보고 조정한다 → 코드 대신 .env 만 고치면 된다.
-- ② 송신기는 --file 로 보낸 변형 배치(data/day_drift.csv)를 day 없이(NULL) 저장한다 (part2-api 1차 구현).
-  day 없는 판정이 NODAY_MIN_ROWS 건 이상 모이면 그 묶음을 NODAY_AS 일차("drift")로 보고 드리프트 검사한다.
-  Swagger 로 몇 건 시험한 판정은 이 수에 못 미쳐서 검사 대상이 되지 않는다.
+- 기준값은 실제 결과를 보고 조정한다 → 코드 대신 .env 만 고치면 된다.
+- batch 가 빈 판정(샘플 --file 송신, Swagger 시험)은 배치가 아니므로 드리프트 검사·재학습에 쓰지 않는다.
 - 운영 DB 경로는 OPS_DB(③) → DB_PATH(②) → db/ops.db 순서로 찾는다 (팀 공통 명세서 12장·16장 #7).
 - 태스크 시간 제한(Airflow execution_timeout): 멈춘 작업도 실패로 바꿔 재시도·실패 알림이 가게 한다.
   monitor_dag 는 MONITOR_TIMEOUT_SEC(평소 300초, 시연 60초, 24시간 120초), 나머지 DAG 는 TASK_TIMEOUT_SEC(1800초). 0 이면 없음.
@@ -24,11 +22,11 @@ ALWAYS_ON=1 이면 24시간 운영 서버(k3s 한 대 + Airflow compose)용 값�
   비밀번호는 .env 에만 두고 로그·요약·기록에 남기지 않는다.
 
 24시간 운영 (ALWAYS_ON=1, 팀 합의 12.10: k3s 한 대, 적은 데이터로 하루 종일 도는 시연)
-- 재생: k3s CronJob 이 매시 정각 dags/common/replay.py 를 부른다. 1시간 = 1칸, 칸마다 1~10일차와 변형 배치(drift)를
-  차례로 ② 송신기로 5초에 1건(REPLAY_RATE=0.2) 보낸다. 칸이 돌 때마다 일차 파일의 다음 조각을 보낸다.
+- 재생: k3s CronJob 이 매시 정각 dags/common/replay.py 를 부른다. 1시간 = 1칸, 칸마다 배치 1~4 를
+  차례로 ② 송신기로 5초에 1건(REPLAY_RATE=0.2) 보낸다. 칸이 돌 때마다 배치 파일의 다음 조각을 보낸다.
 - 감시 1분마다: 정상 판정(이상 3~5%)은 1분 12건으로는 알림 기준(이상 10건)에 닿지 않고,
   나쁜 모델(모든 블록 경보)은 2분 안에 롤백된다. 같은 알림은 30분에 한 번.
-- 같은 일차가 다음 바퀴에 다시 들어오면(새 판정 DRIFT_RECHECK_MIN_ROWS 건 이상) 드리프트를 다시 잰다.
+- 같은 배치가 다음 바퀴에 다시 들어오면(새 판정 DRIFT_RECHECK_MIN_ROWS 건 이상) 드리프트를 다시 잰다.
 - 정리(cleanup_dag, 매일 03:30 KST): predictions·labels 는 KEEP_DAYS(7)일, Airflow 로그는 AIRFLOW_LOG_KEEP_DAYS(3)일.
   alerts·drift 는 작아서 지우지 않는다.
 - D1 요약(export_dag, 10분마다): CF_ACCOUNT_ID·D1_DATABASE_ID·CF_API_TOKEN 이 있을 때만. 토큰은 비밀이라 .env 에만.
@@ -140,8 +138,6 @@ class Settings:
     drift_every: timedelta | None
     drift_quiet: timedelta
     drift_threshold: float   # ③ 은 쓰지 않는다: 감지는 ④ 가 정함 (주요 묶음 4개 중 2개 이상). ⑤ 화면 기준선·예전 .env 호환용
-    noday_as: str        # day 없이 들어온 판정 묶음을 이 일차로 본다 ("" 이면 보지 않음)
-    noday_min: int       # 그 묶음이 이 건수 이상일 때만
     # 알림 보낼 곳
     slack_alerts: str
     slack_pipeline: str
@@ -161,7 +157,7 @@ class Settings:
     log_keep_days: int = 3          # Airflow 작업 로그를 남기는 날 수 (0 이면 지우지 않음)
     airflow_log_dir: Path = Path("/opt/airflow/logs")
     airflow_db_clean: bool = True   # cleanup_dag 가 'airflow db clean' 으로 Airflow 메타DB 의 옛 실행 기록도 지운다
-    recheck_min: int = 100          # 이미 잰 일차에 새 판정이 이만큼 쌓이면 드리프트를 다시 잰다
+    recheck_min: int = 100          # 이미 잰 배치에 새 판정이 이만큼 쌓이면 드리프트를 다시 잰다
     keep_batches: int = 3           # 정리할 때 날짜와 상관없이 남기는 최근 배치 수 (④ 재학습이 최근 3배치의 판정·정답을 읽는다)
     # 재학습 검수 정답 기다리기 (④ ReviewNotReady → 실패가 아니라 나중에 다시)
     review_wait: timedelta = timedelta(minutes=10)    # 다시 확인하는 간격
@@ -180,7 +176,7 @@ class Settings:
     replay_slot: timedelta = timedelta(hours=1)
     replay_rate: float = 0.2
     replay_fill: float = 0.9        # 칸 길이의 이만큼만 보낸다 (다음 칸 전에 끝나도록)
-    replay_items: tuple[str, ...] = tuple(str(i) for i in range(1, 11)) + ("drift",)
+    replay_items: tuple[str, ...] = ("1", "2", "3", "4")
     replay_label_delay: float = 60.0
 
     @property
@@ -251,21 +247,18 @@ class Settings:
 
 
 def replay_items(text: str) -> tuple[str, ...]:
-    """"1-10,drift" → ("1", …, "10", "drift"). 숫자 범위와 이름을 쉼표로 섞어 쓴다."""
+    """"1-4" → ("1", "2", "3", "4"). 배치 번호와 범위를 쉼표로 섞어 쓴다."""
     out: list[str] = []
     for part in (x.strip() for x in text.split(",")):
         if not part:
             continue
         a, sep, b = part.partition("-")
-        if sep and a.strip().isdigit() and b.strip().isdigit():
-            lo, hi = int(a), int(b)
-            if lo > hi:
-                raise ValueError(f"REPLAY_ITEMS 범위가 거꾸로입니다: {part!r}")
-            out.extend(str(i) for i in range(lo, hi + 1))
-        elif part.isdigit() or part.replace("_", "").isalnum():
-            out.append(str(int(part)) if part.isdigit() else part)
-        else:
-            raise ValueError(f"REPLAY_ITEMS 는 1-10,drift 처럼 씁니다: {part!r}")
+        if not a.strip().isdigit() or (sep and not b.strip().isdigit()):
+            raise ValueError(f"REPLAY_ITEMS 는 1-4 처럼 배치 번호로 씁니다: {part!r}")
+        lo, hi = int(a), int(b) if sep else int(a)
+        if lo > hi:
+            raise ValueError(f"REPLAY_ITEMS 범위가 거꾸로입니다: {part!r}")
+        out.extend(str(i) for i in range(lo, hi + 1))
     if not out:
         raise ValueError("REPLAY_ITEMS 가 비었습니다")
     return tuple(out)
@@ -287,7 +280,7 @@ def load() -> Settings:
         #   재시도는 짧게 2번 (다음 감시가 1분 뒤라 오래 기다리지 않는다)
         # [이상] 은 최근 50분(0.2건/초 × 50분 = 600블록, ① 운영 평가의 판정 창)을 세고,
         #   조건이 30분 안에 다시 채워지면 같은 장애로 묶어 4시간마다 '[이상 지속]' 만 보낸다
-        #   (① 평가 5일차: 50분 창마다 알리면 24시간 27.8건 → 묶음 6.0건, 예산 12건. docs/evidence/part3_alert_budget.md)
+        #   (배치 3: 쿨다운만 쓰면 24시간 22.8건 → 묶음 4.3건, 예산 12건. docs/evidence/part3_alert_budget.md)
         d = dict(every=60, cooldown=1800, retries=2, retry_delay=15, retry_max=30, drift_every=600, quiet=300,
                  monitor_timeout=120, review_wait=600, window=3000, group=1800, remind=14400)
     else:
@@ -322,8 +315,6 @@ def load() -> Settings:
         drift_every=timedelta(seconds=drift_every) if drift_every > 0 else None,
         drift_quiet=_sec("DRIFT_QUIET_SEC", d["quiet"]),
         drift_threshold=_num("DRIFT_SHARE_THRESHOLD", 0.25),
-        noday_as="" if _text("NODAY_AS", "drift").lower() in ("off", "none", "-") else _text("NODAY_AS", "drift"),
-        noday_min=_int("NODAY_MIN_ROWS", 100),
         slack_alerts=_text("SLACK_WEBHOOK_ALERTS") or shared_hook,
         slack_pipeline=_text("SLACK_WEBHOOK_PIPELINE") or shared_hook,
         smtp_host="" if _text("SMTP_HOST", "mailhog").lower() in ("-", "none", "off") else _text("SMTP_HOST", "mailhog"),
@@ -341,7 +332,7 @@ def load() -> Settings:
         log_keep_days=_int("AIRFLOW_LOG_KEEP_DAYS", 3),
         airflow_log_dir=Path(_text("AIRFLOW_LOG_DIR", "/opt/airflow/logs")),
         airflow_db_clean=_flag("AIRFLOW_DB_CLEAN", True),
-        recheck_min=_int("DRIFT_RECHECK_MIN_ROWS", _int("NODAY_MIN_ROWS", 100)),
+        recheck_min=_int("DRIFT_RECHECK_MIN_ROWS", 100),
         keep_batches=_int("KEEP_BATCHES", 3),
         review_wait=_sec("REVIEW_WAIT_SEC", d["review_wait"]),
         review_timeout=_sec("REVIEW_TIMEOUT_SEC", 86400),
@@ -356,7 +347,7 @@ def load() -> Settings:
         replay_slot=_sec("REPLAY_SLOT_SEC", 3600),
         replay_rate=_num("REPLAY_RATE", 0.2),
         replay_fill=_num("REPLAY_FILL", 0.9),
-        replay_items=replay_items(_text("REPLAY_ITEMS", "1-10,drift")),
+        replay_items=replay_items(_text("REPLAY_ITEMS", "1-4")),
         replay_label_delay=_num("REPLAY_LABEL_DELAY_SEC", 60),
     )
     for name, value in (("ALERT_RATE", s.alert_rate), ("ROLLBACK_RATE", s.rollback_rate),
@@ -373,8 +364,8 @@ def load() -> Settings:
         raise ValueError("ALERT_GROUP_GAP_SEC·ALERT_REMIND_SEC 는 0(끔) 이상이어야 합니다")
     if s.alert_group_gap and s.alert_group_gap < s.monitor_every:
         raise ValueError("ALERT_GROUP_GAP_SEC 는 0(끔) 또는 MONITOR_EVERY_SEC 이상이어야 합니다")
-    if s.rollback_cycles < 1 or s.retries < 0 or s.alert_min < 1 or s.noday_min < 1:
-        raise ValueError("ROLLBACK_CYCLES·ALERT_MIN_ANOMALIES·NODAY_MIN_ROWS 는 1 이상, TASK_RETRIES 는 0 이상이어야 합니다")
+    if s.rollback_cycles < 1 or s.retries < 0 or s.alert_min < 1:
+        raise ValueError("ROLLBACK_CYCLES·ALERT_MIN_ANOMALIES 는 1 이상, TASK_RETRIES 는 0 이상이어야 합니다")
     if s.keep_days < 0 or s.log_keep_days < 0 or s.recheck_min < 1 or s.keep_batches < 0:
         raise ValueError("KEEP_DAYS·AIRFLOW_LOG_KEEP_DAYS·KEEP_BATCHES 는 0 이상, DRIFT_RECHECK_MIN_ROWS 는 1 이상이어야 합니다")
     if s.review_wait.total_seconds() < 10 or s.review_timeout < s.review_wait:

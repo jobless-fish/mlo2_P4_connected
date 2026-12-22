@@ -25,7 +25,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS predictions (
     ts            TEXT    NOT NULL,
     block_id      TEXT    NOT NULL,
-    day           INTEGER,
+    batch           INTEGER,
     anomaly_prob  REAL    NOT NULL,
     is_anomaly    INTEGER NOT NULL,
     model_version TEXT    NOT NULL
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS predictions (
 CREATE INDEX IF NOT EXISTS idx_predictions_ts ON predictions(ts);
 CREATE TABLE IF NOT EXISTS labels (
     block_id   TEXT    NOT NULL,
-    day        INTEGER,
+    batch        INTEGER,
     label      INTEGER NOT NULL,
     arrived_ts TEXT    NOT NULL
 );
@@ -41,7 +41,7 @@ CREATE INDEX IF NOT EXISTS idx_labels_block ON labels(block_id);
 CREATE TABLE IF NOT EXISTS quarantine (
     ts            TEXT NOT NULL,
     block_id      TEXT,
-    day           INTEGER,
+    batch           INTEGER,
     reason        TEXT NOT NULL,
     detail        TEXT,
     model_version TEXT
@@ -72,51 +72,64 @@ def connect(path: str | None = None):
         conn.close()
 
 
+def rename_day_columns(conn: sqlite3.Connection) -> list[str]:
+    """배치 번호 칸의 옛 이름(day)을 batch 로 바꾼다. 값은 그대로 둔다. 바꾼 표 이름을 돌려준다.
+    ④ 의 drift·drift_items 도 같은 파일에 있어 여기서 함께 바꾼다. 이미 바꾼 DB 에는 아무 일도 하지 않는다."""
+    done = []
+    for table in ("predictions", "labels", "quarantine", "drift", "drift_items"):
+        cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+        if "day" in cols and "batch" not in cols:
+            conn.execute(f"ALTER TABLE {table} RENAME COLUMN day TO batch")
+            done.append(table)
+    return done
+
+
 def init_db(path: str | None = None) -> None:
     with connect(path) as conn:
+        rename_day_columns(conn)
         conn.executescript(SCHEMA)
 
 
 def save_predictions(rows: list[tuple], path: str | None = None) -> None:
-    """rows: [(block_id, day, anomaly_prob, is_anomaly, model_version), ...]"""
+    """rows: [(block_id, batch, anomaly_prob, is_anomaly, model_version), ...]"""
     ts = now_utc()
     with connect(path) as conn:
         conn.executemany(
-            "INSERT INTO predictions (ts, block_id, day, anomaly_prob, is_anomaly, model_version)"
+            "INSERT INTO predictions (ts, block_id, batch, anomaly_prob, is_anomaly, model_version)"
             " VALUES (?, ?, ?, ?, ?, ?)",
             [(ts, b, d, p, int(a), v) for b, d, p, a, v in rows],
         )
 
 
-def save_label(block_id: str, day: int | None, label: int, path: str | None = None) -> None:
+def save_label(block_id: str, batch: int | None, label: int, path: str | None = None) -> None:
     with connect(path) as conn:
         conn.execute(
-            "INSERT INTO labels (block_id, day, label, arrived_ts) VALUES (?, ?, ?, ?)",
-            (block_id, day, int(label), now_utc()),
+            "INSERT INTO labels (block_id, batch, label, arrived_ts) VALUES (?, ?, ?, ?)",
+            (block_id, batch, int(label), now_utc()),
         )
 
 
 def save_labels(rows: list[tuple], path: str | None = None) -> None:
-    """rows: [(block_id, day, label), ...] 를 한 번에 넣는다 (배치 송신용). arrived_ts 는 넣는 시각(UTC)."""
+    """rows: [(block_id, batch, label), ...] 를 한 번에 넣는다 (배치 송신용). arrived_ts 는 넣는 시각(UTC)."""
     ts = now_utc()
     with connect(path) as conn:
-        conn.executemany("INSERT INTO labels (block_id, day, label, arrived_ts) VALUES (?, ?, ?, ?)",
+        conn.executemany("INSERT INTO labels (block_id, batch, label, arrived_ts) VALUES (?, ?, ?, ?)",
                          [(b, d, int(lab), ts) for b, d, lab in rows])
 
 
-def present_ids(table: str, day: int, path: str | None = None) -> set[str]:
-    """predictions·labels·quarantine 표에서 그 일차(배치 번호)에 기록된 block_id 집합."""
+def present_ids(table: str, batch: int, path: str | None = None) -> set[str]:
+    """predictions·labels·quarantine 표에서 그 배치에 기록된 block_id 집합."""
     if table not in ("predictions", "labels", "quarantine"):
         raise ValueError(f"모르는 표: {table}")
     with connect(path) as conn:
-        return {r[0] for r in conn.execute(f"SELECT DISTINCT block_id FROM {table} WHERE day = ?", (day,))}
+        return {r[0] for r in conn.execute(f"SELECT DISTINCT block_id FROM {table} WHERE batch = ?", (batch,))}
 
 
 def save_quarantine(rows: list[tuple], path: str | None = None) -> None:
-    """rows: [(block_id, day, reason, detail_json, model_version), ...]  reason: unknown_template | invalid_input"""
+    """rows: [(block_id, batch, reason, detail_json, model_version), ...]  reason: unknown_template | invalid_input"""
     ts = now_utc()
     with connect(path) as conn:
         conn.executemany(
-            "INSERT INTO quarantine (ts, block_id, day, reason, detail, model_version) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO quarantine (ts, block_id, batch, reason, detail, model_version) VALUES (?, ?, ?, ?, ?, ?)",
             [(ts, b, d, r, det, v) for b, d, r, det, v in rows],
         )

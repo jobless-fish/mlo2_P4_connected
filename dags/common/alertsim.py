@@ -1,12 +1,12 @@
-"""[이상] 알림 수 모의 계산 (피드백 1: 장애가 몰린 5일차의 첫 알림 지연과 최종 알림 수).
+"""[이상] 알림 수 모의 계산 (피드백 1: 첫 알림 지연과 최종 알림 수).
 
-일차 파일 한 개를 운영 속도(기본 0.2건/초)로 들어온다고 보고, monitor_dag 와 **같은 판단 코드**
+배치 파일 한 개를 운영 속도(기본 0.2건/초)로 들어온다고 보고, monitor_dag 와 **같은 판단 코드**
 (checks.decide_alert · checks.incident)로 감시 주기마다 알림을 정한다. Airflow·API 없이 돈다.
 
-    python dags/common/alertsim.py data/day_05.csv                       # 방식 여러 개 비교 (표)
-    python dags/common/alertsim.py data/day_0*.csv --only 24h --markdown # 24시간 모드 설정으로 일차별
+    python dags/common/alertsim.py data/batches/batch_01_truth.csv          # 방식 여러 개 비교 (표)
+    python dags/common/alertsim.py data/batches/batch_0*_truth.csv --only 24h --markdown   # 24시간 모드 설정으로 배치별
 
-판정 열은 --column (기본 label: 정답. ① 운영 평가에서 기준값 0.4 모델 판정과 알림 창 수가 같았다).
+판정 열은 --column (기본 Label: ④ 배치 정답 파일의 정답. ① 운영 평가에서 기준값 0.4 모델 판정과 알림 창 수가 같았다).
 '장애 시작' 은 ① 운영 평가와 같은 정의: 600블록 창 안에서 처음으로 이상 ≥ 10건·비율 ≥ 4% 를 채운 블록의 도착 시각.
 쿨다운은 모의 시각으로 잰다 (운영의 notify 는 실제 시계 — 운영에서는 둘이 같다).
 """
@@ -26,7 +26,6 @@ from common import settings as cfg  # noqa: E402
 from common.opsdb import Bucket, as_bool  # noqa: E402
 
 T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
-DAY = timedelta(hours=24)
 
 # (이름, 감시 주기, 판정 창, 쿨다운, 묶음 간격, 지속 알림 간격) — 초
 VARIANTS = {
@@ -110,7 +109,7 @@ def report(flags: list[bool], rate: float, keys: list[str]) -> list[dict]:
         name, *args = VARIANTS[key]
         r = simulate(flags, rate, *args)
         sent, hours = r["sent"], r["end"] / 3600
-        # 첫 알림 지연 = 그날 첫 알림 − ① 정의 첫 장애 시작 (음수면 50분 창이 ① 창보다 먼저 잡음)
+        # 첫 알림 지연 = 그 배치의 첫 알림 − ① 정의 첫 장애 시작 (음수면 50분 창이 ① 창보다 먼저 잡음)
         first = (sent[0][0] - starts[0]) / 60 if sent and starts else None
         # 장애마다 시작 뒤 50분 안에 알림 조건을 채웠는지 (묶음으로 안 보낸 감시도 감지로 센다)
         caught = sum(1 for st in starts if any(st <= m <= st + 3000 for m in r["met"]))
@@ -142,7 +141,7 @@ def markdown(rows: list[dict], label: str, budget: float) -> str:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("files", nargs="+", type=Path)
-    p.add_argument("--column", default="label")
+    p.add_argument("--column", default="Label")
     p.add_argument("--rate", type=float, default=0.2, help="초당 블록 (운영 0.2)")
     p.add_argument("--only", default=",".join(VARIANTS), help="비교할 방식: " + ",".join(VARIANTS))
     p.add_argument("--budget", type=float, default=12)
