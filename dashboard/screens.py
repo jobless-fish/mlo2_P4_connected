@@ -711,21 +711,20 @@ def record_table(checks, unit):
     return f"<table class='dz-table rec'>{head}{body}</table>"
 
 
-def trend_table(checks):
+def trend_table(checks, unit='배치'):
     """배치별 추이: 열 = 검사, 행 = 넘은 패턴 수 막대 · 판정 · 패턴별 초과 · 기준 모델."""
     names = []
     for check in checks:
         if not check['items'].empty:
             names += [n for n in check['items']['name'] if n not in names]
-    head = ''.join(f"<th>{html.escape(str(c['batch']))}</th>" for c in checks)
+    head = ''.join(f"<th>{unit} {html.escape(str(c['batch']))}</th>" for c in checks)
     bars = ''
     for c in checks:
         height = 0 if c['count'] is None else c['count'] / max(c['judged'], 1) * 100
         color = ANOMALY if (c['count'] or 0) >= DRIFT_MIN_EXCEEDED else NORMAL
-        bars += (f"<td class='col'><div class='colbox'><em style='bottom:{DRIFT_MIN_EXCEEDED / 4 * 100:.0f}%'></em>"
-                 f"<i style='height:{height:.0f}%;background:{color}'></i></div>"
-                 f"<b>{'—' if c['count'] is None else c['count']}</b></td>")
-    rows = [f"<tr><th class='rh'>배치</th>{head}</tr>",
+        bars += (f"<td class='col'><b>{'—' if c['count'] is None else c['count']}</b><div class='colbox'><em style='bottom:{DRIFT_MIN_EXCEEDED / 4 * 100:.0f}%'></em>"
+                 f"<i style='height:{height:.0f}%;background:{color}'></i></div></td>")
+    rows = [f"<tr><th class='rh'></th>{head}</tr>",
             f"<tr><td class='rh'>넘은 패턴 수<small>점선 = 감지 기준 2개</small></td>{bars}</tr>",
             "<tr><td class='rh'>판정</td>" + ''.join('<td>' + _verdict(c['detected']) + '</td>' for c in checks) + '</tr>']
     for name in names:
@@ -794,29 +793,31 @@ DRIFT_CSS = """<style>
 .dz { font-weight: 600; white-space: nowrap; } .dz.hit { color: #e03131; } .dz.ok { color: #1c7ed6; } .dz.unk { color: #868e96; }
 .dz-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
 .dz-table th { font-size: .72rem; color: #868e96; font-weight: 600; text-align: left; padding: 4px 6px; border-bottom: 1px solid #dee2e6; }
-.dz-table td { padding: 3px 6px; border-bottom: 1px solid #f1f3f5; vertical-align: middle; }
+.dz-table td { padding: 7px 6px; border-bottom: 1px solid #f1f3f5; vertical-align: middle; }
 .dz-table td small { display: block; color: #868e96; font-size: .66rem; line-height: 1.2; max-width: 230px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dz-table .n { text-align: right; white-space: nowrap; }
 .dz-table td.bar { min-width: 160px; } .dz-table td.bar span { font-size: .74rem; }
 .dz-table .track { position: relative; display: inline-block; width: calc(100% - 44px); height: 12px; vertical-align: middle; }
 .dz-table .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; }
 .dz-table .track em { position: absolute; top: -4px; bottom: -4px; border-left: 1px dashed #495057; }
-.dz-table.small { font-size: .74rem; } .dz-table.small td { padding: 2px 4px; }
-.dz-sum { padding: 6px 10px; border: 1px solid #dee2e6; border-radius: 6px; font-size: .8rem; line-height: 1.35; }
+.dz-table.small { font-size: .78rem; margin-top: 8px; } .dz-table.small td { padding: 4px 6px; }
+.st-key-panel-drift-evidence .dz-sum { margin-top: 4px; }
+.st-key-kpi-drift [data-testid='stMetricValue'] { font-weight: 700; font-size: 1.6rem; }
+.dz-sum { padding: 8px 12px; border: 1px solid #dee2e6; border-radius: 6px; font-size: .8rem; line-height: 1.35; }
 .dz-sum span { color: #868e96; font-size: .74rem; }
 .dz-foot { color: #868e96; font-size: .7rem; margin-top: 4px; }
-.dz-table.rec td { padding: 3px 6px; } .dz-table.rec th { padding: 3px 6px; }
-.dz-trend { width: 100%; border-collapse: collapse; font-size: .75rem; table-layout: fixed; line-height: 1.25; }
-.dz-trend th, .dz-trend td { text-align: center; padding: 2px 4px; border-bottom: 1px solid #f1f3f5; }
+.dz-table.rec td { padding: 6px 6px; } .dz-table.rec th { padding: 5px 6px; }
+.dz-trend { width: 100%; border-collapse: collapse; font-size: .78rem; table-layout: fixed; line-height: 1.3; }
+.dz-trend th, .dz-trend td { text-align: center; padding: 4px 4px; border-bottom: 1px solid #f1f3f5; }
 .dz-trend th { font-size: .74rem; color: #495057; }
 .dz-trend .rh { text-align: left; width: 26%; color: #495057; font-weight: 500; }
 .dz-trend .rh small { display: block; color: #868e96; font-size: .66rem; }
 .dz-trend td.hit { font-weight: 700; color: #212529; } .dz-trend td.dim { color: #adb5bd; }
-.dz-trend .colbox { position: relative; height: 38px; width: 22px; margin: 0 auto; }
+.dz-trend .colbox { position: relative; height: 56px; width: 22px; margin: 0 auto; }
 .dz-trend .colbox i { position: absolute; bottom: 0; left: 0; right: 0; border-radius: 2px 2px 0 0; }
 .dz-trend .colbox em { position: absolute; left: -40px; right: -40px; border-top: 1px dashed #868e96; }
 .dz-link { margin-bottom: 8px; } .dz-link small { color: #868e96; font-size: .72rem; }
-.chip { display: inline-block; border: 1px solid #ced4da; border-radius: 6px; padding: 0 6px; font-size: .72rem; margin: 2px 0; white-space: nowrap; }
+.chip { display: inline-block; border: 1px solid #ced4da; border-radius: 6px; padding: 1px 8px; font-size: .76rem; margin: 2px 0; white-space: nowrap; }
 .chip.wait { border-style: dashed; color: #868e96; }
 </style>"""
 
@@ -861,23 +862,25 @@ def drift_tab():
     with st.container(key='main-drift'):
         left, right = st.columns([1.75, 1])
         with left:
-            with panel('drift-evidence', '패턴별 근거', '주요 패턴 4개의 블록 비율을 기준 모델이 학습한 블록과 비교 · 거리 = Jensen-Shannon · 자료: drift_items 표',
-                       height=L.main):
-                labels = {c['order']: f"검사 {c['order']} · {unit} {c['batch']} · {kst(c['ts'])}" for c in checks}
-                say, choose = st.columns([2.3, 1], vertical_alignment='center')
+            with st.container(border=True, key='panel-drift-evidence', height=L.main, gap='xxsmall'):
+                labels = {c['order']: f"검사: {unit} {c['batch']} · {kst(c['ts'])}" for c in checks}
+                head, choose = st.columns([2.6, 1], vertical_alignment='top')
+                head.markdown("<div class='panel-head' style='height:38px'><div class='panel-title'>패턴별 근거</div>"
+                              "<div class='panel-note'>주요 패턴 4개의 블록 비율을 기준 모델이 학습한 블록과 비교 · 거리는 Jensen-Shannon 거리 · "
+                              "자료: drift_items 표</div></div>", unsafe_allow_html=True)
                 pick = choose.selectbox('검사', list(labels)[::-1], format_func=labels.get, label_visibility='collapsed', key='drift_pick')
                 check = next(c for c in checks if c['order'] == pick)
-                say.markdown(evidence_summary(check), unsafe_allow_html=True)
-                with st.container(height=max(80, _inner[0] - 52), border=False):
+                with st.container(height=max(80, L.main - 128), border=False):
                     if check['items'].empty:
                         empty('이 검사의 패턴별 결과(drift_items)가 없습니다.')
                     else:
                         st.markdown(evidence_table(check), unsafe_allow_html=True)
+                st.markdown(evidence_summary(check), unsafe_allow_html=True)
         with right:
             with panel('drift-trend', f'{unit}별 추이', '검사마다 넘은 패턴 수와 패턴별 초과 여부 · 자료: drift, drift_items 표', height=L.main):
                 with st.container(height=_inner[0], border=False):
-                    st.markdown(trend_table(checks[-6:]), unsafe_allow_html=True)
-    sub = max(MIN_SUB - 40, L.sub - REF_ROW)
+                    st.markdown(trend_table(checks[-6:], unit), unsafe_allow_html=True)
+    sub = max(DRIFT_SUB, L.sub - REF_ROW)   # 검사 기록 4줄 · 재학습 칩 · 임계값 표가 잘리지 않는 높이 (창이 낮으면 아래로 내려 봄)
     with st.container(key='sub-drift'):
         a, b = st.columns([1.75, 1])
         with a:
@@ -886,21 +889,19 @@ def drift_tab():
                     st.markdown(record_table(checks, unit), unsafe_allow_html=True)
         with b:
             with panel('drift-retrain', '재학습 연결', '감지된 뒤 일어난 일 · 자료: retrain_runs 표, 임계값은 drift_items', height=sub):
-                links, limits = st.columns([1.45, 1])
-                with links.container(height=_inner[0], border=False):
-                    st.markdown(retrain_links(checks, retrains or []), unsafe_allow_html=True)
-                with limits.container(height=_inner[0], border=False):
-                    st.markdown(threshold_table(checks), unsafe_allow_html=True)
+                with st.container(height=_inner[0], border=False):
+                    st.markdown(retrain_links(checks, retrains or []) + threshold_table(checks), unsafe_allow_html=True)
     with st.container(key='ref-drift'):
         reference_popover(rows, unit, checks)
 
 
-REF_ROW = 52     # 드리프트 탭 맨 아래 '참고 자료' 버튼 줄
+REF_ROW = 52     # 드리프트 탭 맨 아래 '참고 자료' 줄
+DRIFT_SUB = 360
 
 
 def reference_popover(rows, unit, checks):
     """판정에 쓰지 않는 참고 자료: Evidently 리포트 내려받기 · 성능 관측(재현율·예측/실제 이상률)."""
-    with st.popover('참고 자료 · 판정에 쓰지 않는 값 · Evidently 리포트 · 성능 관측(재현율, 예측 이상률, 실제 이상률)', width='stretch'):
+    with st.expander('**참고 자료** · 판정에 쓰지 않는 값 · Evidently 리포트 · 성능 관측(재현율, 예측 이상률, 실제 이상률)', expanded=False):
         perf = pd.DataFrame([{unit: c['batch'], '검사 시각': kst(c['ts']), '재현율': c['recall'],
                               '예측 이상률': c['pred_rate'], '실제 이상률': c['true_rate']} for c in checks[::-1]])
         for key in ('재현율', '예측 이상률', '실제 이상률'):
