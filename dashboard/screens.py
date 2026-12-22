@@ -281,11 +281,15 @@ def cumulative_tab():
                     empty('누적 판정이 없습니다.')
                 else:
                     frame['rate'] = frame.apply(lambda r: r['anomalies'] / r['known'] if r['known'] else None, axis=1)
-                    base = alt.Chart(frame).encode(x=alt.X('date:O', title=None, axis=alt.Axis(labelAngle=0)))
-                    bars = base.mark_bar(color=NORMAL, opacity=.45).encode(y=alt.Y('total:Q', title='판정 수'),
-                                                                          tooltip=['date', 'total', 'anomalies', alt.Tooltip('rate:Q', format='.1%')])
-                    line = base.mark_line(color=ANOMALY, point=True).encode(y=alt.Y('rate:Q', title='이상 판정률', axis=alt.Axis(format='%')))
-                    chart(alt.layer(bars, line).resolve_scale(y='independent'), key='cum_date')
+                    # 눈금이 다른 두 값을 한 그래프에 겹치지 않고 위아래 두 그래프로 (12/22 어진 제안)
+                    tip = ['date', 'total', 'anomalies', alt.Tooltip('rate:Q', format='.1%')]
+                    base = alt.Chart(frame).encode(x=alt.X('date:O', title=None, axis=alt.Axis(labelAngle=0)), tooltip=tip)
+                    whole = _inner[0]
+                    _inner[0] = whole // 2 + 14
+                    chart(base.mark_bar(color=NORMAL, opacity=.6).encode(y=alt.Y('total:Q', title='판정 수')), key='cum_date_total')
+                    chart(base.mark_line(color=ANOMALY, point=True).encode(
+                        y=alt.Y('rate:Q', title='이상 판정률', axis=alt.Axis(format='%'))), key='cum_date_rate')
+                    _inner[0] = whole
         with right:
             with panel('cum-conf', '혼동행렬 (정답 도착 블록)',
                        f"연결 {num(conf['matched'])}블록 · 정답 {num(labels['blocks'])}블록" if conf else 'labels 표 없음', height=L.main):

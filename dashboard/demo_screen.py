@@ -204,6 +204,14 @@ def demo_tab():
         with left:
             with st.container(horizontal=True, vertical_alignment='center', gap='small'):
                 for name, label, kind in BUTTONS:
+                    if name == 'reset':     # 시연 서버가 DB 기록과 재학습 자료를 지우므로 한 번 더 묻는다 (12/22 어진 제안)
+                        with st.popover(label, disabled=not live or busy, key='demo-reset-ask'):
+                            st.markdown('**시연 기록을 모두 지우고 처음으로 돌아갑니다.**  \n'
+                                        '시연 서버의 판정·정답·알림 기록과 재학습 자료가 지워지고 되돌릴 수 없습니다.')
+                            if st.button('지우고 처음으로', key='demo-reset', type='primary'):
+                                ok, why = run(name)
+                                (st.toast if ok else st.warning)(why)
+                        continue
                     if st.button(label, key=f'demo-{name}', type=kind, disabled=not live or busy):
                         ok, why = run(name)
                         (st.toast if ok else st.warning)(why)
