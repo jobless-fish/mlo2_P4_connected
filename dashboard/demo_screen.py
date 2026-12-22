@@ -37,7 +37,7 @@ CSS = """
 .stage-grid th { font-size: .74rem; color: #495057; font-weight: 600; text-align: left; padding: 0 4px; white-space: nowrap; overflow: hidden; }
 .stage-grid td { border-radius: 6px; padding: 3px 5px; vertical-align: top; overflow: hidden; }
 .stage-grid td b { display: block; font-size: .72rem; }
-.stage-grid td span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: .66rem; line-height: 1.2; overflow: hidden; }
+.stage-grid td span { display: -webkit-box; -webkit-line-clamp: var(--lines, 2); -webkit-box-orient: vertical; font-size: .66rem; line-height: 1.2; overflow: hidden; }
 .stage-grid td.row-head { background: none; font-size: .8rem; font-weight: 700; color: #212529; width: 58px; white-space: nowrap; }
 .demo-list { font-size: .78rem; line-height: 1.35; }
 .demo-list div { border-bottom: 1px solid #f1f3f5; padding: 4px 0; }
@@ -194,7 +194,9 @@ def demo_tab():
         left, right = st.columns([1.55, 1])
         with left:
             with S.panel('demo-stages', '지금 어디까지 왔나', '배치마다 9단계 · 초록 완료 · 주황 눈여겨볼 것 · 회색 필요 없음', height=L.main):
-                st.markdown(stage_grid(cycles, bad), unsafe_allow_html=True)
+                rows = len(cycles) + (1 if bad.get('start') else 0)
+                lines = 2 if rows and (L.main - 80) / rows >= 52 else 1     # 창이 낮으면 설명을 한 줄로 줄여 다 보이게
+                st.markdown(stage_grid(cycles, bad, lines), unsafe_allow_html=True)
         with right:
             with S.panel('demo-rate', '이상으로 판정한 비율', '5초 단위(100건 이상) · 세로선 = 모델이 바뀐 곳 · 점선 = 롤백 기준', height=L.main):
                 rate_chart(state.get('bins'))
@@ -265,7 +267,7 @@ def _cell(stage):
             f"<b>{html.escape(str(stage.get('n') or ''))}</b><span>{html.escape(str(stage.get('t') or ''))}</span></td>")
 
 
-def stage_grid(cycles, bad):
+def stage_grid(cycles, bad, lines=2):
     if not cycles:
         return "<div class='demo-list'>아직 보낸 배치가 없습니다.</div>"
     width = max(len(c.get('stages') or []) for c in cycles) or 1
@@ -282,7 +284,7 @@ def stage_grid(cycles, bad):
         span = max(1, width // 4)
         cells = ''.join(_cell(s).replace('<td ', f"<td colspan='{span}' ", 1) for s in steps)
         rows.append(f"<tr><td class='row-head'>롤백 실험</td>{cells}</tr>")
-    return f"<table class='stage-grid'>{''.join(rows)}</table>"
+    return f"<table class='stage-grid' style='--lines:{lines}'>{''.join(rows)}</table>"
 
 
 def rate_chart(bins):
