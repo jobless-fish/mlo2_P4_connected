@@ -150,3 +150,4 @@ class CumulativeCacheTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute('DROP TABLE alerts')
         self.assertIsNone(monitor.alert_counts(self.path))
+
