@@ -116,29 +116,33 @@ def version(value):
 
 
 def batch_results(cm):
+    """배치별 결과. 새 배치가 막 시작해 결과가 아직 없으면(None) 그 줄은 '집계 중'으로 둔다."""
     rows = []
     for day, c in sorted((cm or {}).items(), key=lambda item: int(item[0]) if str(item[0]).isdigit() else 999):
-        tp, fp, fn, tn = (c.get(k) for k in ('tp', 'fp', 'fn', 'tn'))
+        if not isinstance(c, dict):
+            rows.append({'배치': f'배치 {day} · 집계 중', '판정': None, '잡은 이상': None, '오경보': None, '놓침': None,
+                         '정밀도': None, '재현율': None, 'F1': None})
+            continue
+        tp, fp, fn = (c.get(k) for k in ('tp', 'fp', 'fn'))
         known = None not in (tp, fp, fn)
         precision = tp / (tp + fp) if known and tp + fp else None
         recall = tp / (tp + fn) if known and tp + fn else None
         f1 = 2 * precision * recall / (precision + recall) if precision and recall else None
-        judged = c.get('judged')
-        rows.append({'배치': f'배치 {day}', '판정': judged,
+        rows.append({'배치': f'배치 {day}', '판정': c.get('judged'),
                      '잡은 이상': tp, '오경보': fp, '놓침': fn, '정밀도': precision, '재현율': recall, 'F1': f1})
     if len(rows) > 1:
         rows.append(_total_row(rows, cm))
     frame = pd.DataFrame(rows)
     for key in ('정밀도', '재현율'):
         if key in frame:
-            frame[key] = frame[key] * 100
+            frame[key] = pd.to_numeric(frame[key]) * 100
     return frame
 
 
 def _total_row(rows, cm):
     """지금까지 끝난 배치의 합계. 한 칸이라도 모르는 값이 있으면 그 칸 합계도 모름으로 둔다."""
     def total(key):
-        values = [r[key] for r in rows]
+        values = [r[key] for r in rows]          # 집계 중인 배치가 있으면 합계도 모름
         return None if any(v is None for v in values) else sum(values)
     tp, fp, fn = total('잡은 이상'), total('오경보'), total('놓침')
     known = None not in (tp, fp, fn)
@@ -187,7 +191,7 @@ def demo_tab():
     # 위 카드 줄(KPI)을 없애고 버튼 줄 오른쪽에 작은 카드 2개(지금 모델·드리프트 감지)만 둔다 (12/22 요청).
     # 남는 높이는 아래 패널들에 나눠 준다.
     top_h = 70
-    spare = L.main + L.sub + L.kpi - top_h
+    spare = L.main + L.sub + L.kpi_total - top_h
     L.main = int(spare * .52)
     L.sub = spare - L.main
     st.markdown(CSS, unsafe_allow_html=True)
@@ -200,6 +204,14 @@ def demo_tab():
         with left:
             with st.container(horizontal=True, vertical_alignment='center', gap='small'):
                 for name, label, kind in BUTTONS:
+                    if name == 'reset':     # 시연 서버가 DB 기록과 재학습 자료를 지우므로 한 번 더 묻는다 (12/22 어진 제안)
+                        with st.popover(label, disabled=not live or busy, key='demo-reset-ask'):
+                            st.markdown('**시연 기록을 모두 지우고 처음으로 돌아갑니다.**  \n'
+                                        '시연 서버의 판정·정답·알림 기록과 재학습 자료가 지워지고 되돌릴 수 없습니다.')
+                            if st.button('지우고 처음으로', key='demo-reset', type='primary'):
+                                ok, why = run(name)
+                                (st.toast if ok else st.warning)(why)
+                        continue
                     if st.button(label, key=f'demo-{name}', type=kind, disabled=not live or busy):
                         ok, why = run(name)
                         (st.toast if ok else st.warning)(why)

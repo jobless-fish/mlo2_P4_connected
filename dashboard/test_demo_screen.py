@@ -42,6 +42,12 @@ class DemoScreenTest(unittest.TestCase):
         self.assertEqual((total['배치'], total['판정'], total['잡은 이상'], total['오경보'], total['놓침']), ('누계', 240000, 5641, 1784, 4))
         self.assertAlmostEqual(total['F1'], 2 * 5641 / (2 * 5641 + 1784 + 4))
 
+    def test_batch_without_result_yet_shows_counting(self):
+        frame = D.batch_results({'1': {'tp': 1, 'fp': 0, 'fn': 0, 'judged': 5}, '2': None})
+        self.assertEqual(list(frame['배치']), ['배치 1', '배치 2 · 집계 중', '누계'])
+        self.assertTrue(pd.isna(frame.loc[1, '판정']))
+        self.assertTrue(pd.isna(frame.loc[2, '판정']))    # 집계 중인 배치가 있으면 합계도 모름
+
     def test_drift_matrix_uses_only_judged_patterns_and_two_of_four_rule(self):
         values, over = D.drift_matrix(STATE['cycles'])
         self.assertNotIn('E5', values.columns)
