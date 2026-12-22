@@ -301,6 +301,8 @@ def status_text(state, source, error):
 
 
 def rollback_text(bad):
+    """롤백 소요 시간 (12/22 2차 피드백 2): 나쁜 모델이 API 에 반영된 때(시연 서버 bad.in)
+    → API 가 이전 버전으로 돌아온 것을 확인한 때(bad.end). 감시 주기 2번이 들어가므로 실행마다 다르다."""
     try:
         start = datetime.fromisoformat(bad['in'].replace('Z', '+00:00'))
         end = datetime.fromisoformat(bad['end'].replace('Z', '+00:00'))
@@ -328,7 +330,7 @@ def stage_grid(cycles, bad, lines=2):
         steps = [{'n': '나쁜 모델 투입', 's': 'done', 't': f"{version(bad.get('from'))} → {version(bad.get('bad'))}"},
                  {'n': '이상 판정 급증', 's': 'warn' if bad.get('end') else 'run', 't': '롤백 기준을 두 번 연속 넘음' if bad.get('end') else '감시 중'},
                  {'n': '자동 롤백', 's': 'done' if bad.get('back') else 'todo', 't': f"{version(bad.get('bad'))} → {version(bad.get('back'))}" if bad.get('back') else '대기'},
-                 {'n': 'API 복귀 확인', 's': 'done' if bad.get('end') else 'todo', 't': f"API {version(bad.get('back'))} · {rollback_text(bad)}" if bad.get('end') else '대기'}]
+                 {'n': 'API 복귀 확인', 's': 'done' if bad.get('end') else 'todo', 't': f"API {version(bad.get('back'))} · 반영→복귀 {rollback_text(bad)}" if bad.get('end') else '대기'}]
         span = max(1, width // 4)
         cells = ''.join(_cell(s).replace('<td ', f"<td colspan='{span}' ", 1) for s in steps)
         rows.append(f"<tr><td class='row-head'>롤백 실험</td>{cells}</tr>")
