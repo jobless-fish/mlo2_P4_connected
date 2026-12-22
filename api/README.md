@@ -167,3 +167,20 @@ python streamer/demo_sequence.py            # 배치 1에서 단계마다 3블�
 - 기대: 정상·실제 이상 → 200 ok + predictions / 깨진 입력(E5=-1) → 422 + quarantine invalid_input. 가짜 템플릿(E30·E31)은 쓰지 않는다 (팀 결정 12/22)
 - 시연 블록은 `demo-` id, batch 없음으로 보내서 ④ 재학습·배치 지표에 섞이지 않는다.
 - 결과 파일: reports/part2/demo_sequence.md·.csv.
+
+## 요청 기록 `api_requests` (12/22, 대시보드 API·송신 탭)
+
+판정 요청(`/predict`, `/predict/batch`)마다 한 줄을 남긴다. `/health` 같은 점검 요청은 남기지 않는다.
+
+| 칸 | 뜻 |
+| --- | --- |
+| ts | 받은 시각 (UTC) |
+| path | `/predict` 또는 `/predict/batch` |
+| status | 200 판정 · 202 보류 · 422 거절 · 503 모델 없음 · 500 오류 |
+| ms | 받은 뒤 DB 에 쓰고 응답할 때까지 걸린 시간 |
+| items | 요청에 든 블록 수 (`/predict` 는 1, 422 는 비어 있음) |
+| held | 그중 보류(202)된 블록 수 |
+| model_version · served_by | 판정한 모델 버전 · 응답한 서버(파드) 이름 |
+
+- 끄기: `API_REQUEST_LOG=0`. 기록이 실패해도 응답은 그대로 나간다.
+- 로컬 실측 (12/22 14:44, 시연 모델): 배치 1 120,000블록 + 한 건씩 600건 + 시연 대조 → 요청 726번. `/predict` p95 30ms, `/predict/batch`(1,000블록) p95 209ms. 판정 120,606 · 거절 3 · 보류 0 · 실패 0.
