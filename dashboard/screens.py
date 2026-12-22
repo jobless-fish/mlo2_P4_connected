@@ -582,100 +582,288 @@ def drift_patterns(items):
     return frame
 
 
+PATTERN_NOTES = {'쓰기 멈춤': '이벤트 종류가 E22·E5 뿐', '복제·여분 삭제': 'E25·E18·E16·E6 있음, 또는 E21 4번 이상·E23 보다 먼저',
+                 '삭제 오류': 'E20 있음', '삭제 뒤 저장': 'E28 있음'}     # ④ monitoring/blocks.py 설명과 같은 말
+
+
+def _ratio_text(value):
+    if value is None or pd.isna(value):
+        return '—'
+    return f'{value:.2%}' if 0 <= value <= 1 else f'{value:.4g}'
+
+
+def _baseline_at(ts, retrains):
+    """그 검사 때의 기준 모델 = 검사 전 마지막 재학습 기록의 champion. 기록이 없으면 모름(None)."""
+    when = pd.to_datetime(ts, errors='coerce', utc=True)
+    best = None
+    for row in retrains:
+        done = pd.to_datetime(row.get('checked_at'), errors='coerce', utc=True)
+        if row.get('champion') and not pd.isna(done) and not pd.isna(when) and done < when and (best is None or done > best[0]):
+            best = (done, str(row['champion']))
+    return best[1] if best else None
+
+
+def drift_checks(rows, patterns, retrains):
+    """검사(drift 한 행)마다 넘은 패턴 수·이름·판정·기준 모델을 한 줄로. 오래된 것부터."""
+    checks = []
+    for order, row in enumerate(reversed(rows), 1):
+        items = patterns[(patterns['ts'] == row['ts']) & (patterns['batch'].astype(str) == str(row['batch']))] if not patterns.empty else pd.DataFrame()
+        judged = len(items) if not items.empty else None
+        over = _ordered(items)[items['exceeded'].eq(True)]['name'].tolist() if not items.empty else None
+        share = pd.to_numeric(row.get('drift_share'), errors='coerce')
+        count = len(over) if over is not None else (None if pd.isna(share) else int(round(share * 4)))
+        detected = row.get('detected')
+        detected = None if detected is None or pd.isna(detected) else bool(int(detected))
+        checks.append({'order': order, 'batch': row.get('batch'), 'ts': row.get('ts'), 'judged': judged or 4, 'count': count,
+                       'names': over, 'detected': detected, 'items': _ordered(items) if not items.empty else items, 'baseline': _baseline_at(row.get('ts'), retrains),
+                       'report_path': row.get('report_path'), 'recall': row.get('recall'),
+                       'pred_rate': row.get('pred_rate'), 'true_rate': row.get('true_rate')})
+    return checks
+
+
+def _flag(value):
+    """초과 여부를 True/False/None 으로 (numpy bool·0/1 도 받는다). 모르면 None."""
+    if value is None or (not isinstance(value, (bool, str)) and pd.isna(value)):
+        return None
+    return bool(value)
+
+
+def _ordered(items):
+    """패턴을 늘 같은 순서로 (④ 설명 순서, 모르는 이름은 뒤에)."""
+    order = {name: i for i, name in enumerate(PATTERN_NOTES)}
+    return items.assign(_o=items['name'].map(lambda n: order.get(n, 99))).sort_values('_o').drop(columns='_o')
+
+
+def _verdict(detected):
+    if detected is None:
+        return "<span class='dz unk'>● 알 수 없음</span>"
+    return "<span class='dz hit'>● 드리프트</span>" if detected else "<span class='dz ok'>● 정상</span>"
+
+
+def evidence_table(check):
+    """패턴별 근거: 기준 비율 · 이번 배치 · 거리 · 임계값 · 거리÷임계값 막대(1.0배 선) · 초과 여부."""
+    items = check['items']
+    top = max(2.0, float((items['distance'] / items['threshold']).max() or 0) * 1.1)
+    rows = []
+    for _, item in items.iterrows():
+        ratio = item['distance'] / item['threshold'] if item['threshold'] else None
+        over = _flag(item['exceeded'])
+        width = 0 if ratio is None or pd.isna(ratio) else min(100, ratio / top * 100)
+        color = ANOMALY if over else NORMAL
+        state = "<span class='dz hit'>● 초과</span>" if over is True else ("<span class='dz ok'>● 이내</span>" if over is False else '—')
+        rows.append(f"<tr><td title='{html.escape(PATTERN_NOTES.get(item['name'], ''))}'><b>{html.escape(str(item['name']))}</b>"
+                    f"<small>{html.escape(PATTERN_NOTES.get(item['name'], ''))}</small></td>"
+                    f"<td class='n'>{_ratio_text(item['ref_value'])}</td><td class='n'>{_ratio_text(item['cur_value'])}</td>"
+                    f"<td class='n'>{item['distance']:.4f}</td><td class='n'>{item['threshold']:.4f}</td>"
+                    f"<td class='bar'><div class='track'><i style='width:{width:.1f}%;background:{color}'></i>"
+                    f"<em style='left:{100 / top:.1f}%'></em></div><span>{'—' if ratio is None or pd.isna(ratio) else f'{ratio:.1f}배'}</span></td>"
+                    f"<td>{state}</td></tr>")
+    head = ("<tr><th>패턴</th><th class='n'>기준 비율</th><th class='n'>이번 배치</th><th class='n'>거리</th><th class='n'>임계값</th>"
+            "<th>거리 ÷ 임계값 (세로선 = 1.0배)</th><th>초과 여부</th></tr>")
+    count, judged = check['count'], check['judged']
+    if count is None:
+        summary = '넘은 패턴 수를 알 수 없습니다.'
+    else:
+        verdict = '감지 기준(2개 이상)을 채움 → <b>드리프트</b>' if count >= DRIFT_MIN_EXCEEDED else '감지 기준(2개 이상)에 못 미침 → <b>정상</b>'
+        summary = f'{judged}개 중 <b>{count}개 초과</b> → {verdict}. 임계값은 패턴마다 다릅니다.'
+    return f"<table class='dz-table'>{head}{''.join(rows)}</table><div class='dz-sum'>{summary}</div>"
+
+
+def trend_table(checks):
+    """배치별 추이: 열 = 검사, 행 = 넘은 패턴 수 막대 · 판정 · 패턴별 초과 · 기준 모델."""
+    names = []
+    for check in checks:
+        if not check['items'].empty:
+            names += [n for n in check['items']['name'] if n not in names]
+    head = ''.join(f"<th>{html.escape(str(c['batch']))}</th>" for c in checks)
+    bars = ''
+    for c in checks:
+        height = 0 if c['count'] is None else c['count'] / max(c['judged'], 1) * 100
+        color = ANOMALY if (c['count'] or 0) >= DRIFT_MIN_EXCEEDED else NORMAL
+        bars += (f"<td class='col'><div class='colbox'><em style='bottom:{DRIFT_MIN_EXCEEDED / 4 * 100:.0f}%'></em>"
+                 f"<i style='height:{height:.0f}%;background:{color}'></i></div>"
+                 f"<b>{'—' if c['count'] is None else c['count']}</b></td>")
+    rows = [f"<tr><th class='rh'>배치</th>{head}</tr>",
+            f"<tr><td class='rh'>넘은 패턴 수<small>점선 = 감지 기준 2개</small></td>{bars}</tr>",
+            "<tr><td class='rh'>판정</td>" + ''.join('<td>' + _verdict(c['detected']) + '</td>' for c in checks) + '</tr>']
+    for name in names:
+        cells = ''
+        for c in checks:
+            hit = c['items'][c['items']['name'] == name]['exceeded'] if not c['items'].empty else pd.Series(dtype=object)
+            value = _flag(hit.iloc[0]) if len(hit) else None
+            cells += "<td class='hit'>초과</td>" if value is True else ("<td class='dim'>–</td>" if value is False else "<td class='dim'>?</td>")
+        rows.append(f"<tr><td class='rh'>{html.escape(str(name))}</td>{cells}</tr>")
+    rows.append("<tr><td class='rh'>기준 모델</td>" + ''.join('<td>' + version(c['baseline']) + '</td>' for c in checks) + '</tr>')
+    return f"<table class='dz-trend'>{''.join(rows)}</table>"
+
+
+def version(value):
+    return '—' if value in (None, '') else f'v{value}'
+
+
+DECISIONS = {'promoted': '승격', 'promote': '승격', 'rejected': '거부', 'reject': '거부', 'kept': '유지', 'keep': '유지',
+             'skipped': '건너뜀', 'failed': '실패'}
+
+
+def retrain_links(checks, retrains):
+    """감지된 검사마다 그 뒤 재학습이 어떻게 됐는지 칩으로 잇는다 (retrain_runs.batch 로 연결)."""
+    out = []
+    for c in [c for c in checks if c['detected']][::-1][:4]:
+        runs = [r for r in retrains if str(r.get('batch')) == str(c['batch'])]
+        chips = [f"배치 {html.escape(str(c['batch']))} 감지"]
+        if runs:
+            run = sorted(runs, key=lambda r: str(r.get('checked_at')))[-1]
+            if run.get('candidate'):
+                chips.append(f"후보 {version(run['candidate'])}")
+            if run.get('decision'):
+                chips.append(html.escape(DECISIONS.get(str(run['decision']), str(run['decision']))))
+            api = {1: ' · API 확인', 0: ' · API 불일치'}.get(run.get('api_ok'), '')
+            if run.get('champion'):
+                chips.append(f"운영 {version(run['champion'])}{api}")
+            tail = ''
+        else:
+            tail = "<span class='chip wait'>재학습 기록 없음</span>"
+        line = ' → '.join(f"<span class='chip'>{chip}</span>" for chip in chips) + (f' → {tail}' if tail else '')
+        out.append(f"<div class='dz-link'><small>배치 {html.escape(str(c['batch']))} · {kst(c['ts'])}</small><div>{line}</div></div>")
+    return ''.join(out) or "<div class='dz-link'><small>감지된 검사가 없습니다.</small></div>"
+
+
+def threshold_table(checks):
+    """기준 모델별 패턴 임계값 (같은 기준 모델의 검사에서 기록된 값)."""
+    by_model = {}
+    for c in checks:
+        if c['items'].empty:
+            continue
+        key = version(c['baseline'])
+        for _, item in c['items'].iterrows():
+            by_model.setdefault(key, {})[item['name']] = item['threshold']
+    if not by_model:
+        return ''
+    models = list(by_model)
+    names = list(dict.fromkeys(n for m in models for n in by_model[m]))
+    head = ''.join(f"<th class='n'>{html.escape(m)}</th>" for m in models)
+    body = ''.join(f"<tr><td>{html.escape(n)}</td>" + ''.join(
+        f"<td class='n'>{'—' if by_model[m].get(n) is None else f'{by_model[m][n]:.4f}'}</td>" for m in models) + '</tr>' for n in names)
+    return f"<table class='dz-table small'><tr><th>패턴별 임계값 (기준 모델)</th>{head}</tr>{body}</table>"
+
+
+DRIFT_CSS = """<style>
+.dz { font-weight: 600; white-space: nowrap; } .dz.hit { color: #e03131; } .dz.ok { color: #1c7ed6; } .dz.unk { color: #868e96; }
+.dz-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+.dz-table th { font-size: .72rem; color: #868e96; font-weight: 600; text-align: left; padding: 4px 6px; border-bottom: 1px solid #dee2e6; }
+.dz-table td { padding: 3px 6px; border-bottom: 1px solid #f1f3f5; vertical-align: middle; }
+.dz-table td small { display: block; color: #868e96; font-size: .66rem; line-height: 1.2; max-width: 230px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dz-table .n { text-align: right; white-space: nowrap; }
+.dz-table td.bar { min-width: 160px; } .dz-table td.bar span { font-size: .74rem; }
+.dz-table .track { position: relative; display: inline-block; width: calc(100% - 44px); height: 12px; vertical-align: middle; }
+.dz-table .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; }
+.dz-table .track em { position: absolute; top: -4px; bottom: -4px; border-left: 1px dashed #495057; }
+.dz-table.small { font-size: .76rem; margin-top: 6px; }
+.dz-sum { margin-top: 8px; padding: 6px 10px; border: 1px solid #dee2e6; border-radius: 6px; font-size: .8rem; }
+.dz-trend { width: 100%; border-collapse: collapse; font-size: .78rem; table-layout: fixed; }
+.dz-trend th, .dz-trend td { text-align: center; padding: 3px 4px; border-bottom: 1px solid #f1f3f5; }
+.dz-trend th { font-size: .74rem; color: #495057; }
+.dz-trend .rh { text-align: left; width: 26%; color: #495057; font-weight: 500; }
+.dz-trend .rh small { display: block; color: #868e96; font-size: .66rem; }
+.dz-trend td.hit { font-weight: 700; color: #212529; } .dz-trend td.dim { color: #adb5bd; }
+.dz-trend .colbox { position: relative; height: 54px; width: 22px; margin: 0 auto; }
+.dz-trend .colbox i { position: absolute; bottom: 0; left: 0; right: 0; border-radius: 2px 2px 0 0; }
+.dz-trend .colbox em { position: absolute; left: -40px; right: -40px; border-top: 1px dashed #868e96; }
+.dz-link { margin-bottom: 8px; } .dz-link small { color: #868e96; font-size: .72rem; }
+.chip { display: inline-block; border: 1px solid #ced4da; border-radius: 6px; padding: 1px 8px; font-size: .76rem; margin: 2px 0; }
+.chip.wait { border-style: dashed; color: #868e96; }
+</style>"""
+
+
 def drift_tab():
+    """드리프트 탭 (12/22 시안): 카드 5개 → 패턴별 근거 · 배치별 추이 → 검사 기록 · 재학습 연결."""
     L = layout()
     try:
         total, rows = live.read_table(db_path(), 'drift', 1000)
         _, item_rows = live.read_optional(db_path(), 'drift_items', 5000)
+        _, retrains = live.read_optional(db_path(), 'retrain_runs', 200)
     except Exception as error:      # noqa: BLE001
         db_error(error)
         return
-    patterns = drift_patterns(item_rows)
-    frame = pd.DataFrame(list(reversed(rows)))
+    st.markdown(DRIFT_CSS, unsafe_allow_html=True)
     unit = '배치'
-    if 'batch' not in frame and 'day' in frame:      # 12/22 이전 일차 DB: 배치와 다른 값이라 "일차"로 적는다  day-ok
-        frame, unit = frame.rename(columns={'day': 'batch'}), '일차'  # day-ok: 12/22 이전 일차 DB 를 "일차"로 읽기만 함
-        rows = [{**row, 'batch': row.get('day')} for row in rows]  # day-ok: 12/22 이전 일차 DB 를 "일차"로 읽기만 함
-    if not frame.empty:
-        frame['검사 순서'] = range(1, len(frame) + 1)
-        for key in ('drift_share', 'recall', 'pred_rate', 'true_rate'):
-            frame[key] = pd.to_numeric(frame.get(key), errors='coerce').where(lambda s: s.between(0, 1))
-    last = frame.iloc[-1] if not frame.empty else None
-    last_items = pd.DataFrame()
-    if last is not None and not patterns.empty:
-        last_items = patterns[(patterns['ts'] == last['ts']) & (patterns['batch'].astype(str) == str(last['batch']))]
-    judged = len(last_items) if not last_items.empty else 4
-    threshold = DRIFT_MIN_EXCEEDED / judged
-    exceeded = int(last_items['exceeded'].eq(True).sum()) if not last_items.empty else (
-        None if last is None or pd.isna(last['drift_share']) else int(round(last['drift_share'] * judged)))
+    if rows and 'batch' not in rows[0] and 'day' in rows[0]:      # 12/22 이전 일차 DB: 배치와 다른 값이라 "일차"로 적는다  day-ok
+        rows, unit = [{**row, 'batch': row.get('day')} for row in rows], '일차'  # day-ok: 12/22 이전 일차 DB 를 "일차"로 읽기만 함
+    patterns = drift_patterns(item_rows)
+    checks = drift_checks(rows, patterns, retrains)
+    last = checks[-1] if checks else None
     with st.container(key='kpi-drift'):
         cols = st.columns(5)
-        cols[0].metric('마지막 검사 초과 패턴', '—' if exceeded is None else f'{exceeded} / {judged}', border=True, height=L.kpi,
-                       help=f'핵심 패턴 {judged}개 중 {DRIFT_MIN_EXCEEDED}개 이상이 임계값을 넘으면 드리프트')
-        detected = None if last is None or pd.isna(last.get('detected')) else bool(last['detected'])
-        cols[1].metric('마지막 판정', '—' if detected is None else ('드리프트' if detected else '정상'), border=True, height=L.kpi,
-                       delta=f"{unit} {last['batch']} · {kst(last['ts'])}" if last is not None else None, delta_color='off', delta_arrow='off')
-        cols[2].metric('검사 횟수', num(total), border=True, height=L.kpi)
-        hits = int(frame['detected'].eq(True).sum()) if not frame.empty and 'detected' in frame else None
-        cols[3].metric('드리프트 감지', num(hits), border=True, height=L.kpi)
-        cols[4].metric('마지막 검사 재현율', score(last['recall']) if last is not None else '—', border=True, height=L.kpi)
+        verdict = None if last is None or last['detected'] is None else ('● 드리프트' if last['detected'] else '● 정상')
+        cols[0].metric('마지막 판정', verdict or '—', border=True, height=L.kpi,
+                       delta=f"{unit} {last['batch']} · {kst(last['ts'])}" if last else None, delta_color='off', delta_arrow='off')
+        cols[1].metric('넘은 패턴', '—' if not last or last['count'] is None else f"{last['count']} / {last['judged']}", border=True,
+                       height=L.kpi, delta=f'{DRIFT_MIN_EXCEEDED}개 이상이면 드리프트', delta_color='off', delta_arrow='off')
+        names = last['names'] if last else None
+        cols[2].metric('넘은 패턴 이름', '—' if names is None else (' · '.join(names) or '없음'), border=True, height=L.kpi,
+                       delta='마지막 검사 기준' if last else None, delta_color='off', delta_arrow='off')
+        batches = [str(c['batch']) for c in checks]
+        cols[3].metric('검사 횟수', num(total), border=True, height=L.kpi,
+                       delta=f'{unit} {batches[0]} ~ {batches[-1]}' if batches else None, delta_color='off', delta_arrow='off')
+        hits = [c for c in checks if c['detected']]
+        cols[4].metric('드리프트 감지', num(len(hits)) if checks else '—', border=True, height=L.kpi,
+                       delta=', '.join(f"{unit} {c['batch']}" for c in hits) or None, delta_color='off', delta_arrow='off')
+    if not checks:
+        with st.container(key='main-drift'):
+            empty('드리프트 검사 기록이 없습니다.')
+        return
     with st.container(key='main-drift'):
-        left, right = st.columns([1.5, 1])
+        left, right = st.columns([1.75, 1])
         with left:
-            with panel('drift-share', '검사별 초과 패턴 비율', f'점선 = 기준({DRIFT_MIN_EXCEEDED}/{judged}) · 빨간 점 = 감지', height=L.main):
-                if frame.empty or frame['drift_share'].isna().all():
-                    empty('드리프트 검사 기록이 없습니다.')
-                else:
-                    base = alt.Chart(frame).encode(x=alt.X('검사 순서:Q', axis=alt.Axis(tickMinStep=1)))
-                    layers = [base.mark_line(color=NORMAL).encode(y=alt.Y('drift_share:Q', scale=alt.Scale(domain=[0, 1]), title='초과 비율', axis=alt.Axis(format='%'))),
-                              base.mark_circle(size=70).encode(y='drift_share:Q',
-                                  color=alt.condition('datum.detected == true', alt.value(ANOMALY), alt.value(NORMAL)),
-                                  tooltip=['검사 순서', alt.Tooltip('batch:N', title=unit), 'ts', alt.Tooltip('drift_share:Q', format='.0%'), 'detected']),
-                              alt.Chart(pd.DataFrame({'y': [threshold]})).mark_rule(strokeDash=[4, 3], color=ANOMALY).encode(y='y:Q')]
-                    chart(alt.layer(*layers), key='drift_share')
+            with panel('drift-evidence', '패턴별 근거', '주요 패턴 4개의 블록 비율을 기준 모델이 학습한 블록과 비교 · 거리 = Jensen-Shannon · 자료: drift_items 표',
+                       height=L.main):
+                labels = {c['order']: f"검사 {c['order']} · {unit} {c['batch']} · {kst(c['ts'])}" for c in checks}
+                pick = st.selectbox('검사', list(labels)[::-1], format_func=labels.get, label_visibility='collapsed', key='drift_pick')
+                check = next(c for c in checks if c['order'] == pick)
+                with st.container(height=max(80, _inner[0] - 48), border=False):
+                    if check['items'].empty:
+                        empty('이 검사의 패턴별 결과(drift_items)가 없습니다.')
+                    else:
+                        st.markdown(evidence_table(check), unsafe_allow_html=True)
         with right:
-            with panel('drift-items', '마지막 검사의 핵심 패턴', '막대 = 기준과의 거리 · 눈금 = 임계값 · 빨강 = 초과', height=L.main):
-                if last_items.empty:
-                    empty('항목별 결과(drift_items)가 없습니다.' if patterns.empty else '마지막 검사의 항목별 결과가 없습니다.')
-                else:
-                    view = last_items.assign(초과=last_items['exceeded'].map({True: '초과', False: '정상'}).fillna('알 수 없음'))
-                    bars = alt.Chart(view).mark_bar().encode(
-                        y=alt.Y('name:N', title=None, sort=None), x=alt.X('distance:Q', title='거리(JS)'),
-                        color=alt.Color('초과:N', legend=None, scale=alt.Scale(domain=['초과', '정상', '알 수 없음'], range=[ANOMALY, NORMAL, '#9aa0a6'])),
-                        tooltip=['name', alt.Tooltip('ref_value:Q', title='기준', format='.2f'), alt.Tooltip('cur_value:Q', title='배치', format='.2f'),
-                                 alt.Tooltip('distance:Q', format='.3f'), alt.Tooltip('threshold:Q', format='.3f'), '초과'])
-                    ticks = alt.Chart(view).mark_tick(color='#202124', thickness=2, size=22).encode(y=alt.Y('name:N', sort=None), x='threshold:Q')
-                    chart(alt.layer(bars, ticks), key='drift_items')
+            with panel('drift-trend', f'{unit}별 추이', '검사마다 넘은 패턴 수와 패턴별 초과 여부 · 자료: drift, drift_items 표', height=L.main):
+                with st.container(height=_inner[0], border=False):
+                    st.markdown(trend_table(checks[-6:]), unsafe_allow_html=True)
     with st.container(key='sub-drift'):
-        a, b = st.columns([1.5, 1])
+        a, b = st.columns([1.75, 1])
         with a:
-            with panel('drift-table', '검사 기록', '최신순 · 최대 1,000건', height=L.sub):
-                if frame.empty:
-                    empty('검사 기록이 없습니다.')
-                else:
-                    view = frame.iloc[::-1][['검사 순서', 'batch', 'ts', 'drift_share', 'detected', 'recall', 'pred_rate', 'true_rate']].copy()
-                    view['ts'] = view['ts'].map(kst)
-                    view['detected'] = view['detected'].map(lambda v: '감지' if v in (1, True, '1') else ('없음' if v in (0, False, '0') else '알 수 없음'))
-                    table(view, 'drift_table',
-                          {'batch': st.column_config.TextColumn(unit), 'ts': st.column_config.TextColumn('검사 시각'),
-                           'drift_share': st.column_config.NumberColumn('초과 비율', format='percent'),
-                           'detected': st.column_config.TextColumn('판정'),
-                           'recall': st.column_config.NumberColumn('재현율', format='percent'),
-                           'pred_rate': st.column_config.NumberColumn('예측 이상률', format='percent'),
-                           'true_rate': st.column_config.NumberColumn('실제 이상률', format='percent')})
+            with panel('drift-table', '검사 기록', '최신순 · 넘은 패턴 = drift_items(없으면 drift_share × 4) · 최대 1,000건', height=L.sub):
+                view = pd.DataFrame([{'검사 순서': c['order'], unit: c['batch'], '검사 시각': kst(c['ts']), '기준 모델': version(c['baseline']),
+                                      '넘은 패턴': '—' if c['count'] is None else f"{c['count']} / {c['judged']}",
+                                      '판정': {True: '드리프트', False: '정상', None: '알 수 없음'}[c['detected']],
+                                      '넘은 패턴 이름': '—' if c['names'] is None else (', '.join(c['names']) or '없음')} for c in checks[::-1]])
+                table(view, 'drift_table')
         with b:
-            with panel('drift-report', 'Evidently 리포트', '공유 reports 폴더의 HTML', height=L.sub):
-                reports = {row['report_path']: row for row in rows if row.get('report_path')}
-                if not reports:
-                    empty('리포트 경로가 기록된 검사가 없습니다.')
-                else:
-                    chosen = st.selectbox('리포트', list(reports), label_visibility='collapsed', key='drift_report_pick',
-                                          format_func=lambda key: f"{unit} {reports[key]['batch']} · {kst(reports[key].get('ts'))}")
-                    directory = os.getenv('DASHBOARD_REPORTS_DIR', str(Path(__file__).resolve().parents[1] / 'reports'))
-                    try:
-                        html = read_report(chosen, directory)
-                        st.download_button('HTML 리포트 내려받기', html, file_name=Path(chosen.replace('\\', '/')).name,
-                                           mime='text/html', key='drift_report_download', width='stretch')
-                        st.caption('리포트는 내려받아 브라우저에서 엽니다.')
-                    except (ValueError, OSError, UnicodeError) as error:
-                        st.warning(f'리포트를 읽지 못했습니다 ({type(error).__name__}).')
+            with panel('drift-retrain', '재학습 연결', '감지된 뒤 일어난 일 · 자료: retrain_runs 표, 임계값은 drift_items', height=L.sub):
+                with st.container(height=max(80, _inner[0] - 40), border=False):
+                    st.markdown(retrain_links(checks, retrains or []) + threshold_table(checks), unsafe_allow_html=True)
+                reference_popover(rows, unit, checks)
+
+
+def reference_popover(rows, unit, checks):
+    """판정에 쓰지 않는 참고 자료: Evidently 리포트 내려받기 · 성능 관측(재현율·예측/실제 이상률)."""
+    with st.popover('참고 자료 · Evidently 리포트 · 성능 관측', width='stretch'):
+        perf = pd.DataFrame([{unit: c['batch'], '검사 시각': kst(c['ts']), '재현율': c['recall'],
+                              '예측 이상률': c['pred_rate'], '실제 이상률': c['true_rate']} for c in checks[::-1]])
+        for key in ('재현율', '예측 이상률', '실제 이상률'):
+            perf[key] = pd.to_numeric(perf[key], errors='coerce').where(lambda s: s.between(0, 1))
+        st.dataframe(perf, hide_index=True, width='stretch', column_config={
+            key: st.column_config.NumberColumn(format='percent') for key in ('재현율', '예측 이상률', '실제 이상률')})
+        reports = {row['report_path']: row for row in rows if row.get('report_path')}
+        if not reports:
+            st.caption('리포트 경로가 기록된 검사가 없습니다.')
+            return
+        chosen = st.selectbox('리포트', list(reports), key='drift_report_pick',
+                              format_func=lambda key: f"{unit} {reports[key]['batch']} · {kst(reports[key].get('ts'))}")
+        directory = os.getenv('DASHBOARD_REPORTS_DIR', str(Path(__file__).resolve().parents[1] / 'reports'))
+        try:
+            page = read_report(chosen, directory)
+            st.download_button('HTML 리포트 내려받기', page, file_name=Path(chosen.replace('\\', '/')).name,
+                               mime='text/html', key='drift_report_download', width='stretch')
+        except (ValueError, OSError, UnicodeError) as error:
+            st.warning(f'리포트를 읽지 못했습니다 ({type(error).__name__}).')
