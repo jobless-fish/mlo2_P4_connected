@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HDFS 이상 탐지 시연</title>
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--ink:#17202e;--sub:#5d6b7e;--line:#dde3eb;--blue:#2459d6;--blue2:#e6edfd;--green:#1a7f4b;--green2:#e2f4ea;--red:#c5303a;--red2:#fdeaea;--amber:#8f5a00;--amber2:#fff2d6;--log:#101826}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Pretendard","Malgun Gothic",system-ui,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:10px 18px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+h1{font-size:17px;margin:0 10px 0 0}h2{font-size:14px;margin:0 0 10px}h2 small{font-weight:400;color:var(--sub);margin-left:6px}
+button{font:600 13px/1 inherit;font-family:inherit;padding:10px 13px;border-radius:7px;border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer}
+button:hover:not(:disabled){border-color:var(--blue)}button:focus-visible{outline:3px solid #9db9f7}button:disabled{opacity:.42;cursor:not-allowed}
+button.main{background:var(--blue);border-color:var(--blue);color:#fff}button.bad{color:var(--red)}.sp{flex:1}
+main{max-width:1500px;margin:0 auto;padding:14px 18px 40px;display:grid;gap:14px}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+#say{font-weight:600}#say.err{color:var(--red)}
+.top{display:grid;grid-template-columns:210px 1fr;gap:14px}.ver b{display:block;font-size:46px;line-height:1.1;font-variant-numeric:tabular-nums}.ver.flash{animation:f 2.5s}@keyframes f{0%,60%{background:#fff3b8}}
+.row{display:grid;grid-template-columns:92px 1fr;gap:10px;align-items:stretch;padding:7px 0;border-top:1px solid var(--line)}.row:first-of-type{border:0}.row>b{align-self:center}
+.st{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:6px}.st.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+.s{border-radius:7px;padding:7px 8px;background:#eef1f5;color:var(--sub);min-height:60px;font-size:12px;overflow-wrap:anywhere;line-height:1.35}.s b{display:block;font-size:12.5px;margin-bottom:2px}
+.s.done{background:var(--green2);color:var(--green)}.s.run{background:var(--blue);color:#fff;animation:p 1.4s infinite}.s.wait{background:var(--blue2);color:var(--blue)}.s.warn{background:var(--amber2);color:var(--amber)}.s.fail{background:var(--red2);color:var(--red)}.s.skip{opacity:.55}
+@keyframes p{50%{opacity:.72}}@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+#feed{background:var(--log);color:#c9d5e6;border-radius:8px;height:390px;overflow:hidden;padding:10px;font:12px/1.5 Consolas,"D2Coding",monospace}
+.blk{border-left:3px solid #3c4b61;padding:0 0 0 9px;margin-bottom:10px}.blk.a{border-color:#ff6b73}.blk .h{display:flex;gap:8px;flex-wrap:wrap}.tag{border-radius:4px;padding:0 6px;font-weight:700}.tag.n{background:#1d5b3b;color:#c9f5dc}.tag.a{background:#a4222c;color:#fff}
+.l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#8fa0b8}
+svg{width:100%;display:block}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{padding:6px 7px;border-bottom:1px solid var(--line);text-align:right;font-size:13px}th{color:var(--sub);font-weight:600}th:first-child,td:first-child{text-align:left}.scroll{overflow-x:auto}
+.al{border-bottom:1px solid var(--line);padding:7px 0;overflow-wrap:anywhere}.al small{color:var(--sub);display:block}#alerts{max-height:360px;overflow:auto}
+.pill{display:inline-block;border-radius:5px;padding:1px 7px;font-size:12px;font-weight:700;background:#eef1f5;color:var(--sub)}.pill.g{background:var(--green2);color:var(--green)}.pill.r{background:var(--red2);color:var(--red)}.pill.b{background:var(--blue2);color:var(--blue)}.pill.y{background:var(--amber2);color:var(--amber)}
+.m{border-bottom:1px solid var(--line);padding:8px 0}.m p{margin:3px 0 0;color:var(--sub);font-size:12.5px;overflow-wrap:anywhere}.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.smp{border:1px solid var(--line);border-radius:8px;padding:10px;min-width:0}.smp pre{background:var(--log);color:#c9d5e6;padding:8px;border-radius:6px;font:11.5px/1.5 Consolas,monospace;overflow:auto;height:112px;margin:7px 0}
+.empty{color:var(--sub);padding:10px 0}a{color:var(--blue)}
+@media(max-width:1000px){.top,.two,.three{grid-template-columns:1fr}.st{grid-template-columns:repeat(3,1fr)}.row{grid-template-columns:1fr}}
+</style></head><body>
+<header><h1>HDFS 이상 탐지 시연</h1><button class="main" id="b-auto" onclick="go('auto')">▶ 전체 자동 실행</button><button id="b-samples" onclick="go('samples')">로그 3종 비교</button><button id="b-batch" onclick="go('batch')">배치 보내기</button><button class="bad" id="b-bad" onclick="go('bad')">나쁜 모델 넣기</button><span class="sp"></span><button id="b-reset" onclick="confirm('시연 기록을 지우고 최초 모델로 되돌릴까요? 이 시연 환경에만 적용됩니다.')&&go('reset')">처음으로</button></header>
+<main>
+<div class="card" id="say" role="status">연결하는 중…</div>
+<div class="top"><div class="card ver" id="ver"><h2>지금 판정하는 모델</h2><b>–</b><span id="vt"></span></div>
+<div class="card"><h2>이상으로 판정한 비율<small>5초마다(100건 이상일 때) · 모델이 바뀐 곳은 세로선</small></h2><div id="chart"></div></div></div>
+<div class="card"><h2>지금 어디까지 왔나</h2><div id="flow"></div></div>
+<div class="two"><div class="card"><h2>들어오는 로그<small>실제 HDFS 로그 · 일부 블록만 골라서 표시</small></h2><div id="feed"></div></div>
+<div class="card"><h2>알림<small>보낸 곳마다 도착 여부 표시</small></h2><div id="alerts"></div></div></div>
+<div class="card"><h2>배치별 결과<small>정답과 비교</small></h2><div class="scroll" id="cm"></div></div>
+<div class="two"><div class="card"><h2>모델 기록</h2><div id="models"></div></div><div class="card"><h2>드리프트 검사<small>기준과 달라진 정도 / 한도</small></h2><div class="scroll" id="drift"></div></div></div>
+<div class="card"><h2>로그 3종 비교<small>API 응답과 저장된 기록 대조</small></h2><div id="samples"></div></div>
+<div style="color:var(--sub)">자세히 보기: <a href="http://localhost:8081" target="_blank" rel="noopener">Airflow</a> · <a href="http://localhost:8026" target="_blank" rel="noopener">메일함</a> · <a href="http://localhost:5000" target="_blank" rel="noopener">MLflow</a> · <a href="http://localhost:8000/docs" target="_blank" rel="noopener">API</a></div>
+</main>
+<script>
+const $=i=>document.getElementById(i),E=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),N=x=>x==null?'–':Number(x).toLocaleString(),P=(a,b)=>b?(a/b*100).toFixed(1)+'%':'–';
+const T=t=>new Date(/[Z+]/.test(t.slice(10))?t:t.replace(' ','T')+'Z').toLocaleTimeString('ko-KR',{hour12:false}),TY={logreg:'Logistic Regression',random_forest:'Random Forest',xgboost:'XGBoost',isolation_forest:'Isolation Forest'};
+let last=0,queue=[],ver=null,drawn={};
+function set(id,h){if(drawn[id]!==h){drawn[id]=h;$(id).innerHTML=h}}
+async function go(n){let r=await fetch('/run/'+n,{method:'POST',headers:{'X-Demo':'1'}});let j=await r.json();if(j.why)alert(j.why);if(n==='reset'){queue=[];$('feed').innerHTML=''}tick()}
+const box=s=>`<div class="s ${s.s}"><b>${E(s.n)}</b>${E(s.t)}</div>`;
+function chart(b){b=b.filter(p=>p.n>=100);if(!b.length)return'<div class="empty">배치를 보내면 그려집니다</div>';const W=900,H=170,L=38,B=20,x=i=>L+(b.length<2?0:i*(W-L-8)/(b.length-1)),y=v=>8+(1-Math.sqrt(v))*(H-B-8);let g='';
+for(const v of[0,.05,.15,.5,1])g+=`<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="${v==.15?'#c5303a':'#e3e8ef'}" ${v==.15?'stroke-dasharray="5 4"':''}/><text x="${L-5}" y="${y(v)+4}" text-anchor="end" font-size="11" fill="#5d6b7e">${v*100}%</text>`;
+g+=`<text x="${L+4}" y="${y(.15)-4}" font-size="11" fill="#c5303a">롤백 기준 15%</text>`;let pv=null,pd;
+b.forEach((p,i)=>{if(p.v!==pv){g+=`<line x1="${x(i)}" x2="${x(i)}" y1="8" y2="${H-B}" stroke="#2459d6"/><text x="${Math.min(x(i)+3,W-26)}" y="18" font-size="12" font-weight="700" fill="#2459d6">v${E(p.v)}</text>`;pv=p.v}if(p.d!==pd){g+=`<text x="${Math.min(x(i),W-60)}" y="${H-4}" font-size="11" fill="#5d6b7e">${p.d==null?'추가 송신':'배치 '+p.d}</text>`;pd=p.d}});
+g+=`<polyline fill="none" stroke="#17202e" stroke-width="2" points="${b.map((p,i)=>x(i)+','+y(p.k/p.n)).join(' ')}"/>`;return`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="이상 판정 비율">${g}</svg>`}
+function flow(d){let h=d.cycles.map(c=>`<div class="row"><b>배치 ${c.batch}</b><div class="st">${c.stages.map(box).join('')}</div></div>`).join('');
+if(d.bad){const b=d.bad,run=d.busy&&!b.end;h+=`<div class="row"><b>나쁜 모델<br>실험</b><div class="st four">${[{n:'나쁜 모델 투입',s:b.in?'done':run?'run':'fail',t:b.in?`v${b.from} → v${b.bad}`:''},{n:'이상 판정 급증',s:b.end?'warn':b.in&&run?'run':'todo',t:b.end?'15% 이상이 두 번 연속':b.in?'두 번 연속 15% 이상인지 확인 중':''},{n:'자동 롤백',s:b.end?'done':b.in&&run?'wait':'todo',t:b.end?`v${b.bad} → v${b.back}`:''},{n:'API 복귀 확인',s:b.end?'done':'todo',t:b.end?`API v${b.back} · ${Math.round((new Date(b.end)-new Date(b.in))/1000)}초 걸림`:''}].map(box).join('')}</div></div>`}
+return h||'<div class="empty">아직 시작하지 않았습니다. <b>전체 자동 실행</b>을 누르거나 <b>배치 1 보내기</b>부터 하나씩 눌러보세요.</div>'}
+function cm(d){const k=Object.keys(d.cm).filter(k=>d.cm[k]);if(!k.length)return'<div class="empty">아직 결과가 없습니다</div>';return`<table><tr><th>배치</th><th>판정</th><th>이상 비율</th><th>맞게 잡은 이상</th><th>잘못된 경보</th><th>놓친 이상</th><th>맞게 넘긴 정상</th><th>정밀도</th><th>재현율</th><th>F1</th></tr>${k.map(i=>{const c=d.cm[i],f=2*c.tp+c.fp+c.fn;return`<tr><td>배치 ${i}</td><td>${N(c.judged)}</td><td>${P(c.flag,c.judged)}</td><td>${N(c.tp)}</td><td>${N(c.fp)}</td><td>${N(c.fn)}</td><td>${N(c.tn)}</td><td>${P(c.tp,c.tp+c.fp)}</td><td>${P(c.tp,c.tp+c.fn)}</td><td><b>${f?(2*c.tp/f).toFixed(3):'–'}</b></td></tr>`}).join('')}</table>`}
+function models(d){return d.models.map(m=>{const s=m.v===String(d.version)?['지금 사용 중','g']:m.status==='rejected'?['거부','y']:m.status==='rolled_back'?['롤백됨','r']:m.alias.includes('previous')?['이전 모델','b']:m.alias.includes('challenger')?['심사 중','b']:['보관',''];return`<div class="m"><b>v${m.v}</b> ${E(TY[m.type]||m.type)} <span class="pill ${s[1]}">${s[0]}</span>${m.bad?' <span class="pill r">일부러 넣은 나쁜 모델</span>':m.f1!=null?` · 검증 F1 ${m.f1.toFixed(3)}`:''}${m.reason?`<p>${E(m.reason)}</p>`:''}${m.gate?`<p>심사: ${E(m.gate)}</p>`:''}</div>`}).reverse().join('')||'<div class="empty">불러오는 중</div>'}
+function drift(d){const c=d.cycles.filter(c=>c.drift_items.length);if(!c.length)return'<div class="empty">배치를 다 보내면 검사합니다</div>';const n=[...new Set(c.flatMap(x=>x.drift_items.map(i=>i.name)))];return`<table><tr><th>항목</th>${c.map(x=>`<th>배치 ${x.batch}</th>`).join('')}</tr>${n.map(k=>`<tr><td>${E(k)}</td>${c.map(x=>{const i=x.drift_items.find(i=>i.name===k);return i?`<td><span class="pill ${i.exceeded?'y':'g'}">${i.distance.toFixed(3)} / ${i.threshold.toFixed(3)}</span></td>`:'<td>–</td>'}).join('')}</tr>`).join('')}</table>`}
+function samples(d){return d.samples.length?`<div class="three">${d.samples.map(s=>{const r=s.res,held=s.code===202;return`<div class="smp"><b>${E(s.name)}</b> <span class="pill ${held?'y':r.is_anomaly?'r':'g'}">${held?'판정 보류':r.is_anomaly?'이상':'정상'}</span><pre>${E(s.lines.join('\n'))}</pre><div>API 응답 <b>${s.code}</b> · 모델 v${E(r.model_version)}${held?` · 처음 보는 형식 ${E((r.unknown_templates||[]).join(', '))}`:` · 이상 확률 ${(+r.anomaly_prob).toFixed(3)}`}</div><div>${s.quarantine?`격리 기록 ✅ ${E(s.quarantine.reason)} · ${T(s.quarantine.ts)}`:s.saved?`판정 기록 ✅ ${T(s.saved.ts)} · 격리 없음`:'저장된 기록 없음'}</div></div>`}).join('')}</div>`:'<div class="empty">위의 <b>로그 3종 비교</b>를 누르면 정상 → 이상 → 처음 보는 로그를 차례로 보냅니다.</div>'}
+function alerts(d){return d.alerts.map(a=>`<div class="al">${E(a.message.split(' · 실행 ')[0])}<small>${T(a.ts)} · ${a.delivery.length?a.delivery.map(x=>`${x.channel==='email'?'메일':E(x.channel)} ${x.status==='delivered'?'도착 '+T(x.at):x.status==='failed'?'실패':'받을 곳 없음'}`).join(' · '):E(a.sent_to)}</small></div>`).join('')||'<div class="empty">아직 알림이 없습니다</div>'}
+let fails=0;
+async function tick(){let d;try{const r=await fetch('/state?after='+last);d=await r.json();if(d.error)throw Error(d.error);fails=0}catch(e){if(++fails>2){$('say').textContent='시연 서버에 연결하지 못했습니다';$('say').className='card err'}return}
+if(d.feed.length){last=Math.max(...d.feed.map(f=>f.id));queue.push(...d.feed);if(queue.length>24)queue=queue.slice(-24)}
+const bad=Object.entries(d.errors).map(([k,v])=>`${k} 연결 확인 필요 (${v})`).join(' · ');
+$('say').className='card'+(d.err?' err':'');$('say').textContent=d.err?'⚠ '+d.err:d.busy?`${d.auto?'전체 자동 실행 · ':''}${d.busy} 진행 중`:d.why?d.why:d.next?`준비됨 · 다음은 배치 ${d.next}`:'배치 4개를 모두 마쳤습니다';if(bad&&!d.err)$('say').textContent+=' · '+bad;
+$('b-batch').textContent=d.next?`배치 ${d.next} 보내기`:'배치 완료';for(const b of['auto','batch','bad'])$('b-'+b).disabled=!!d.busy||!!d.why||(b!=='bad'&&!d.next);$('b-samples').disabled=$('b-reset').disabled=!!d.busy;
+if(ver!==d.version){$('ver').querySelector('b').textContent=d.version?'v'+d.version:'–';if(ver){$('ver').classList.remove('flash');void $('ver').offsetWidth;$('ver').classList.add('flash')}ver=d.version}
+const m=d.models.find(m=>m.v===String(d.version));$('vt').textContent=(m?(m.bad?'일부러 넣은 나쁜 모델':TY[m.type]||m.type):'')+` · 판정 ${N(d.total)}건`;
+set('chart',chart(d.bins));set('flow',flow(d));set('cm',cm(d));set('models',models(d));set('drift',drift(d));set('samples',samples(d));set('alerts',alerts(d))}
+setInterval(tick,1000);tick();
+setInterval(()=>{const f=queue.shift();if(!f)return;const e=document.createElement('div');e.className='blk'+(f.flag?' a':'');e.innerHTML=`<div class="h"><span class="tag ${f.flag?'a':'n'}">${f.flag?'이상':'정상'}</span><span>${E(f.block)}</span><span>배치 ${f.batch} · v${E(f.v)} · 확률 ${f.prob.toFixed(3)} · 로그 ${f.count}줄</span></div>${f.lines.slice(0,4).map(l=>`<div class="l">${E(l)}</div>`).join('')}`;$('feed').prepend(e);while($('feed').children.length>8)$('feed').lastChild.remove()},350);
+</script></body></html>
