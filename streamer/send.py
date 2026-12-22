@@ -39,6 +39,8 @@ RETRY_WAITS = (1, 2, 4)
 
 
 def load_rows(path: Path, limit: int | None) -> pd.DataFrame:
+    if re.fullmatch(r"day_(\d+|drift)\.csv", Path(path).name):   # day-ok: 옛 일차 파일은 보내지 않는다
+        raise SystemExit(f"{path} 는 옛 일차 파일이라 보내지 않습니다. 배치로 보내세요: python streamer/send.py --batch 1")
     df = pd.read_csv(path)
     if "block_id" not in df.columns and "BlockId" in df.columns:
         df = df.rename(columns={"BlockId": "block_id"})

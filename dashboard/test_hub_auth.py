@@ -56,7 +56,7 @@ class LoginTests(unittest.TestCase):
         app = self.run_app(token())
         self.assertFalse(app.exception)
         self.assertFalse(any(t.label == '팀 접속 비밀번호' for t in app.text_input))
-        self.assertTrue(app.sidebar.radio)
+        self.assertTrue(app.tabs)
 
 
 if __name__ == '__main__':

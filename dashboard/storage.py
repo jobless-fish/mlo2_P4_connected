@@ -15,8 +15,16 @@ from dashboard.catalog import KINDS
 
 MAX_BYTES = int(os.getenv('DASHBOARD_MAX_UPLOAD_MB', '20')) * 1024 * 1024
 MAX_ROWS = int(os.getenv('DASHBOARD_MAX_ROWS', '100000'))
-NUMERIC = {'anomaly_prob', 'drift_share', 'f1', 'precision', 'recall', 'pr_auc', 'pred_rate', 'true_rate', 'alerts_per_1k'}
-BOOLEAN = {'is_anomaly', 'label', 'detected'}
+NUMERIC = {'anomaly_prob', 'drift_share', 'f1', 'precision', 'recall', 'pr_auc', 'pred_rate', 'true_rate', 'alerts_per_1k',
+           'threshold', 'block_f1', 'block_recall', 'block_precision', 'prob',
+           'false_alerts_per_1k_normal', 'detect_delay_logs_p50', 'detect_delay_sec_p50', 'alerts_per_day', 'cost',
+           'blocks', 'detected_blocks', 'delay_logs_p50', 'delay_sec_p50', 'by_rule', 'by_model', 'by_silence', 'decision_n_events'}
+# 숫자 항목의 상한. 표에 없는 항목은 0~1, None 은 0 이상이면 된다(개수·초·비용).
+UPPER = {'alerts_per_1k': 1000, 'false_alerts_per_1k_normal': 1000,
+         **{key: None for key in ('detect_delay_logs_p50', 'detect_delay_sec_p50', 'alerts_per_day', 'cost', 'blocks', 'detected_blocks',
+                                  'delay_logs_p50', 'delay_sec_p50', 'by_rule', 'by_model', 'by_silence',
+                                  'decision_n_events')}}
+BOOLEAN = {'is_anomaly', 'label', 'detected', 'within_budget'}
 
 
 def parse_table(raw, suffix, encoding='utf-8-sig', delimiter=','):
@@ -91,9 +99,10 @@ def normalize(records, mapping, bool_values):
                     value = float(value)
                 except (ValueError, TypeError) as error:
                     raise ValueError(f'{number}행 {column}: 숫자가 필요합니다.') from error
-                upper = 1000 if field == 'alerts_per_1k' else 1
-                if not math.isfinite(value) or not 0 <= value <= upper:
-                    raise ValueError(f'{number}행 {column}: 0~{upper} 사이의 값이 필요합니다.')
+                upper = UPPER.get(field, 1)
+                if not math.isfinite(value) or value < 0 or (upper is not None and value > upper):
+                    raise ValueError(f'{number}행 {column}: ' + (f'0~{upper} 사이의 값이 필요합니다.' if upper is not None
+                                                                 else '0 이상의 값이 필요합니다.'))
             elif field in BOOLEAN:
                 token = str(value).strip().casefold()
                 pair = bool_values[field]

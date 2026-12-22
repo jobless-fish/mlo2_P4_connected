@@ -94,6 +94,15 @@ Compose는 프로젝트 이름에 따라 실제 볼륨 이름에 접두사를 �
 2. `db/ops.db` 와 같은 폴더의 `ops.db-wal`, `ops.db-shm` 을 다른 폴더로 옮긴다.
 3. 다시 켜면 배치 구조의 새 DB 가 만들어진다.
 
+2번은 스크립트로 할 수 있다. 옛 DB 와 `data/` 의 `day_*.csv` 를 찾아 저장소 옆 `old_day_data_<시각>/` 폴더로 옮긴다. 지우지 않고, 배치 파일과 배치 구조 DB 는 건드리지 않는다.
+
+```bash
+python dev/retire_day_data.py            # 무엇을 옮길지 보기만
+python dev/retire_day_data.py --apply    # 실제로 옮기기
+```
+
+옛 일차 구조가 코드에 다시 들어오면 PR 의 "day 구조 검사" 가 실패한다. 직접 볼 때는 `python dev/check_no_day.py` 를 쓴다.
+
 ## 6. 현재 지원 범위
 
 - CSV/JSON 등록, 열 연결·형식 검증, 원본·설정 저장, 목록·표·일부 그래프 조회.

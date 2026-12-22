@@ -16,6 +16,18 @@ KINDS = {
     'alerts': ('알림 이력', 'automation', ['kind', 'message'], ['ts', 'sent_to']),
     'dag_runs': ('DAG 실행 상태', 'automation', ['dag_id', 'state'], ['run_id', 'ts', 'try_number', 'reason']),
     'drift': ('드리프트·성능 관측', 'drift', ['batch', 'drift_share'], ['ts', 'detected', 'recall', 'pred_rate', 'true_rate', 'report_path']),
+    # ① 로그 단위 평가 결과 (training.stream_compare → reports/part1/stream/)
+    'stream_comparison': ('로그 단위 구성 비교 (comparison.csv)', 'model', ['config'],
+                          ['model_type', 'threshold', 'block_f1', 'block_recall', 'block_precision',
+                           'false_alerts_per_1k_normal', 'detect_delay_logs_p50', 'detect_delay_sec_p50',
+                           'alerts_per_day', 'cost', 'within_budget']),
+    'stream_thresholds': ('로그 단위 임계값별 비교 (thresholds.csv)', 'model', ['config', 'threshold'],
+                          ['block_f1', 'block_recall', 'block_precision', 'false_alerts_per_1k_normal',
+                           'detect_delay_logs_p50', 'cost']),
+    'stream_types': ('이상 Type별 탐지 (types.csv)', 'model', ['type', 'blocks'],
+                     ['detected_blocks', 'recall', 'delay_logs_p50', 'delay_sec_p50', 'by_rule', 'by_model', 'by_silence']),
+    'stream_error_cases': ('오탐·미탐 사례 (error_cases.csv)', 'model', ['case_kind', 'block_id'],
+                           ['group', 'type', 'decision', 'decision_n_events', 'prob', 'close_reason', 'cause', 'impact']),
 }
 
 FIELD_LABELS = {
@@ -30,4 +42,17 @@ FIELD_LABELS = {
     'run_id': '실행 ID', 'try_number': '시도 횟수', 'drift_share': '드리프트 열 비율',
     'detected': '드리프트 판정', 'pred_rate': '예측 이상 비율',
     'true_rate': '실제 이상 비율', 'report_path': '리포트 경로(표시 전용)',
+    'config': '구성', 'model_type': '모델 종류', 'threshold': '임계값',
+    'block_f1': '블록 F1', 'block_recall': '블록 재현율', 'block_precision': '블록 정밀도',
+    'false_alerts_per_1k_normal': '정상 1,000개당 오경보', 'detect_delay_logs_p50': '탐지 지연 중앙값(로그 수)',
+    'detect_delay_sec_p50': '탐지 지연 중앙값(초)', 'alerts_per_day': '하루 경보 수', 'cost': '비용(미탐×10+오탐)',
+    'within_budget': '경보 예산 안', 'type': '이상 Type', 'blocks': '블록 수', 'detected_blocks': '탐지 블록 수',
+    'delay_logs_p50': '지연 중앙값(로그 수)', 'delay_sec_p50': '지연 중앙값(초)',
+    'by_rule': '규칙으로 탐지', 'by_model': '모델로 탐지', 'by_silence': '무로그로 탐지',
+    'case_kind': '사례 종류(오탐·미탐)', 'group': '묶음', 'decision': '판정 근거',
+    'decision_n_events': '판정 시점(n번째 로그)', 'prob': '이상 확률', 'close_reason': '종료 사유',
+    'cause': '원인 추정', 'impact': '영향',
 }
+
+# 파일 열 이름이 화면 항목 이름과 다를 때 자동 연결에 쓰는 별칭 (① 결과 파일의 원래 열 이름)
+FIELD_ALIASES = {'detected_blocks': ['detected'], 'case_kind': ['kind']}

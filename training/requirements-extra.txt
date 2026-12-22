@@ -1,2 +1,2 @@
-# 비교 실험 전용 (팀 공용 이미지에는 넣지 않음). python -m training.compare 에서 xgboost 비교할 때만 설치
+# 모델 4종 비교에 필요. 모델을 만드는 쪽(①, Airflow 이미지)과 불러오는 쪽(② API)이 같은 버전이어야 한다
 xgboost==3.2.0

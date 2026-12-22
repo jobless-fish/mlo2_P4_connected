@@ -212,7 +212,7 @@ def _log_mlflow(comparison: pd.DataFrame, thresholds: pd.DataFrame, out_dir: Pat
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--snapshot", default=None, help="기본: data/snapshots 의 가장 최근")
-    p.add_argument("--models", nargs="*", default=list(CANDIDATE_TYPES), choices=C.SERVING_MODEL_TYPES)
+    p.add_argument("--models", nargs="*", default=list(CANDIDATE_TYPES), choices=C.STREAM_MODEL_TYPES)
     p.add_argument("--out", default=None, help="기본 reports/part1/stream/")
     p.add_argument("--mlflow", action="store_true", help="MLflow 에 구성별 run 기록 (모델 등록은 안 함)")
     args = p.parse_args(argv)

@@ -192,8 +192,8 @@ class Part1ContractTest(unittest.TestCase):
         def row(name, fn, fp, f1, serving):
             return {"model_type": name, "fn": fn, "fp": fp, "cost": fn * C.COST_FN_WEIGHT + fp, "f1": f1, "pr_auc": 0.9,
                     "serving": serving}
-        # 비용이 우선 (F1 은 logreg 가 높아도 미탐이 많으면 진다). 서빙 못 하는 xgboost 는 1등이어도 고르지 않는다
-        table = pd.DataFrame([row("xgboost", 0, 0, 1.0, False), row("logreg", 3, 0, 0.99, True),
+        # 비용이 우선 (F1 은 logreg 가 높아도 미탐이 많으면 진다). 서빙 못 하는 isolation_forest 는 1등이어도 고르지 않는다
+        table = pd.DataFrame([row("isolation_forest", 0, 0, 1.0, False), row("logreg", 3, 0, 0.99, True),
                               row("random_forest", 0, 20, 0.95, True)])
         chosen, why = M.pick(table)
         self.assertEqual(chosen, "random_forest")
@@ -205,7 +205,7 @@ class Part1ContractTest(unittest.TestCase):
 
         # 실제 흐름: 비교 → 고른 종류로 등록 → 비교 실행과 버전이 서로 이어진다
         client = registry.get_client()
-        with mock.patch.object(C, "MODEL_TYPES", C.SERVING_MODEL_TYPES):
+        with mock.patch.object(C, "MODEL_TYPES", ("logreg", "random_forest")):
             res = M.select_initial(promote=True, out_dir=_TMP / "reports")
         run_ = client.get_run(res["selected_from"])
         self.assertEqual(run_.data.tags["selected_model"], res["model_type"])
@@ -221,7 +221,7 @@ class Part1ContractTest(unittest.TestCase):
         for best, other in (("random_forest", "logreg"), ("logreg", "random_forest")):
             registry.promote(run(other))
             table = pd.DataFrame([row(best, 0, 1, 0.99, True), row(other, 1, 0, 0.98, True)])
-            with mock.patch("training.train.compare_serving", return_value=table) as cmp:
+            with mock.patch("training.train.compare_candidates", return_value=table) as cmp:
                 ver = run(C.MODEL_TYPE_AUTO, retrain_dir=folder)
             self.assertEqual((len(cmp.call_args.args[0]), len(cmp.call_args.args[2])), (4000, 2000))   # learn / val
             mv = client.get_model_version(C.MODEL_NAME, ver)
@@ -230,11 +230,35 @@ class Part1ContractTest(unittest.TestCase):
             files = [f.path for f in client.list_artifacts(mv.run_id, "evaluation")]
             self.assertIn("evaluation/model_candidates.csv", files)
 
-        from training.train import compare_serving
+        from training.train import build_model, compare_candidates
         X, y = to_xy(pd.read_csv(C.TRAIN_FILE))
-        real = compare_serving(X[:4000], y[:4000], X[4000:], y[4000:])
-        self.assertEqual(sorted(real["model_type"]), sorted(C.SERVING_MODEL_TYPES))
+        def no_xgboost(name, *a):
+            if name == "xgboost":
+                raise ImportError("xgboost 가 없습니다")
+            return build_model(name, *a)
+        with mock.patch("training.train.build_model", side_effect=no_xgboost):   # 없으면 빼고 비교, 재학습은 계속
+            real = compare_candidates(X[:4000], y[:4000], X[4000:], y[4000:])
+            ver = run(C.MODEL_TYPE_AUTO, retrain_dir=folder)
+        self.assertEqual((sorted(real["model_type"]), real.attrs["skipped"]),
+                         (["isolation_forest", "logreg", "random_forest"], ["xgboost"]))
+        self.assertEqual(list(real[~real["serving"]]["model_type"]), ["isolation_forest"])
+        self.assertIn("비교하지 못함: xgboost", client.get_model_version(C.MODEL_NAME, ver).tags[C.TAG_VERSION_REASON])
         self.assertTrue((real["cost"] == real["fn"] * C.COST_FN_WEIGHT + real["fp"]).all())
+
+    def test_8_xgboost_can_serve(self):
+        """xgboost 가 뽑히면 등록 → 심사 → 승격 → 불러오기 → 나쁜 모델 → 롤백까지 다른 종류와 똑같이 된다."""
+        try:
+            import xgboost  # noqa: F401
+        except ImportError:
+            self.skipTest("xgboost 가 설치되어 있지 않음")
+        ver = run("xgboost", retrain_dir=self._retrain_folder("retrain/batch_08"))
+        self.assertNotIn("서빙 미지원", registry.gate_detail(ver)["reason"])
+        registry.promote(ver)
+        model, version, threshold = registry.load_champion()
+        X, _ = to_xy(pd.read_csv(C.TRAIN_FILE).head(50))
+        self.assertEqual((version, model.predict_proba(X).shape), (ver, (50, 2)))
+        registry.make_bad_model()
+        self.assertEqual(registry.rollback(), ver)
 
     def test_5_retrain_dir_errors(self):
         from training.dataset import load_retrain
