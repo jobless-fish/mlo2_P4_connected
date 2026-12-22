@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import io
 import os
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import altair as alt
@@ -312,10 +314,25 @@ def realtime_tab(minutes, bucket):
 def cumulative_tab():
     L = layout()
     try:
-        data = monitor.cumulative(db_path())
+        data, computed, running = monitor.cumulative_cached(db_path())
     except Exception as error:      # noqa: BLE001
         db_error(error)
         return
+    if data is None:
+        # 처음 한 번은 판정 전체를 집계하느라 시간이 걸린다. 빈 화면 대신 안내를 보여 주고 끝나면 자동으로 채운다
+        with st.container(key='full-cum-wait'):
+            st.info('누적 집계 중입니다. 판정이 많으면 처음 한 번은 수십 초 걸릴 수 있어요. 끝나면 이 화면이 자동으로 채워집니다.',
+                    icon=':material/hourglass_top:')
+        for _ in range(60):                       # 다 되면 바로 다시 그린다 (자동 갱신 15초를 기다리지 않게)
+            time.sleep(1)
+            if monitor.cumulative_cached(db_path())[0] is not None:
+                st.rerun()
+        return
+    if data.get('error'):
+        db_error(RuntimeError(data['error']))
+        return
+    asof = (f" · 집계 {kst(datetime.fromtimestamp(computed, timezone.utc).isoformat())[6:]} 기준"
+            + (' (새 판정 다시 집계 중)' if running else '')) if computed else ''
     t, conf, labels = data['totals'], data['confusion'], data['labels']
     with st.container(key='kpi-cum'):
         cols = st.columns(6)
@@ -332,7 +349,7 @@ def cumulative_tab():
     with st.container(key='main-cum'):
         left, right = st.columns([2.1, 1])
         with left:
-            with panel('cum-date', '날짜별 판정 수와 이상 판정률', '판정 시각의 KST 날짜 기준 · 표 전체 집계', height=L.main):
+            with panel('cum-date', '날짜별 판정 수와 이상 판정률', '판정 시각의 KST 날짜 기준 · 표 전체 집계' + asof, height=L.main):
                 frame = pd.DataFrame(data['by_date'])
                 if frame.empty:
                     empty('누적 판정이 없습니다.')
@@ -635,7 +652,10 @@ def automation_tab():
         with right:
             with panel('auto-alerts', '알림 종류별 누적', 'alerts 표 전체', height=L.main):
                 try:
-                    kinds = pd.DataFrame(monitor.cumulative(db_path())['alerts_by_kind'])
+                    counts = monitor.alert_counts(db_path())       # 누적 탭의 전체 집계를 부르지 않는 가벼운 조회
+                    kinds = None if counts is None else pd.DataFrame(counts)
+                    if counts is None:
+                        empty('alerts 표가 없습니다.')
                 except Exception as error:      # noqa: BLE001
                     db_error(error)
                     kinds = None

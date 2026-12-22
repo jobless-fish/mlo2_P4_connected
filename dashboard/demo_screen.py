@@ -116,29 +116,33 @@ def version(value):
 
 
 def batch_results(cm):
+    """배치별 결과. 새 배치가 막 시작해 결과가 아직 없으면(None) 그 줄은 '집계 중'으로 둔다."""
     rows = []
     for day, c in sorted((cm or {}).items(), key=lambda item: int(item[0]) if str(item[0]).isdigit() else 999):
-        tp, fp, fn, tn = (c.get(k) for k in ('tp', 'fp', 'fn', 'tn'))
+        if not isinstance(c, dict):
+            rows.append({'배치': f'배치 {day} · 집계 중', '판정': None, '잡은 이상': None, '오경보': None, '놓침': None,
+                         '정밀도': None, '재현율': None, 'F1': None})
+            continue
+        tp, fp, fn = (c.get(k) for k in ('tp', 'fp', 'fn'))
         known = None not in (tp, fp, fn)
         precision = tp / (tp + fp) if known and tp + fp else None
         recall = tp / (tp + fn) if known and tp + fn else None
         f1 = 2 * precision * recall / (precision + recall) if precision and recall else None
-        judged = c.get('judged')
-        rows.append({'배치': f'배치 {day}', '판정': judged,
+        rows.append({'배치': f'배치 {day}', '판정': c.get('judged'),
                      '잡은 이상': tp, '오경보': fp, '놓침': fn, '정밀도': precision, '재현율': recall, 'F1': f1})
     if len(rows) > 1:
         rows.append(_total_row(rows, cm))
     frame = pd.DataFrame(rows)
     for key in ('정밀도', '재현율'):
         if key in frame:
-            frame[key] = frame[key] * 100
+            frame[key] = pd.to_numeric(frame[key]) * 100
     return frame
 
 
 def _total_row(rows, cm):
     """지금까지 끝난 배치의 합계. 한 칸이라도 모르는 값이 있으면 그 칸 합계도 모름으로 둔다."""
     def total(key):
-        values = [r[key] for r in rows]
+        values = [r[key] for r in rows]          # 집계 중인 배치가 있으면 합계도 모름
         return None if any(v is None for v in values) else sum(values)
     tp, fp, fn = total('잡은 이상'), total('오경보'), total('놓침')
     known = None not in (tp, fp, fn)
