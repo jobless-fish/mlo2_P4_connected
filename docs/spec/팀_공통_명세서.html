@@ -48,7 +48,7 @@
     <tr><td>기준 코드</td><td>
       <code>part2-api@06e9cc9</code> (API·송신), <code>part3-automation@9b70307</code> (자동화), <code>part5-dashboard@b0e12b3</code> (대시보드),
       <code>part1-model</code> (① v1.1 계약 반영), ④ 드리프트 미착수. 기획서: 파트별 상세기획서 v1</td></tr>
-    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.3: Python 전부 3.11 로 통일 (① 3.11.18 검증). 12/10: 16장 #6·#7 반영 표시, 14장 pandas 확정 (② fde1433), 16장 #12 나쁜 모델 기본값 threshold 0.0 으로 변경(합의). 2-2 폴더 구조에 ② <code>k8s/</code> 추가 (② fe3b952). 12/11: <code>k8s/</code> 는 ⑤ 운영본 기준, ② kind 시연은 <code>k8s/kind/</code> 로 분리 (api.yaml 충돌 정리). 16장 #11 대시보드 방식(실시간 조회 기본·파일 등록 보조), #13 MLflow 서버(⑤ compose, PR #8) 반영 표시. 16장 #9·9-3 알림 기준 4%·10건 확정 표시 (② Day 4 실측). 5장·16장 #15: ① 비교 모델(XGBoost·IsolationForest)·MCC·버전 사유 태그·평가 그림 추가. 16장 #16 재학습 데이터 범위 안건 (① 실측 첨부). 12/14: #16 합의 반영 — 6-1 <code>run(model_type, until_day=None)</code> (training_funcs v2), 16장 #13 PR #8 머지 완료 표시. 16장 #8 시각 형식 반영(저장 UTC · 화면 KST, 허브 결정 #14), 8-1 에 ③ <code>alert_timing</code> 표 추가. 16장 #17 기준값 0.4·#18 일일 알림 예산 안건 (① 실측, <code>training.ops_eval</code>). #17·#18 합의 반영: ① 기본 threshold 0.4, 5-2 태그·부록 A 갱신. 16장 #16 ③ 반영 완료 표시 (PR #25·#28)</td></tr>
+    <tr><td>작성</td><td>① 데이터·모델 파트 초안. 팀 검토 후 확정. v1.1: ① 항목(6-1, 6-2, 5-3, 폴더, 버전) 반영. v1.3: Python 전부 3.11 로 통일 (① 3.11.18 검증). 12/10: 16장 #6·#7 반영 표시, 14장 pandas 확정 (② fde1433), 16장 #12 나쁜 모델 기본값 threshold 0.0 으로 변경(합의). 2-2 폴더 구조에 ② <code>k8s/</code> 추가 (② fe3b952). 12/11: <code>k8s/</code> 는 ⑤ 운영본 기준, ② kind 시연은 <code>k8s/kind/</code> 로 분리 (api.yaml 충돌 정리). 16장 #11 대시보드 방식(실시간 조회 기본·파일 등록 보조), #13 MLflow 서버(⑤ compose, PR #8) 반영 표시. 16장 #9·9-3 알림 기준 4%·10건 확정 표시 (② 배치 실측). 5장·16장 #15: ① 비교 모델(XGBoost·IsolationForest)·MCC·버전 사유 태그·평가 그림 추가. 16장 #16 재학습 데이터 범위 안건 (① 실측 첨부). 12/14: #16 합의 반영 — 16장 #13 PR #8 머지 완료 표시. 16장 #8 시각 형식 반영(저장 UTC · 화면 KST, 허브 결정 #14), 8-1 에 ③ <code>alert_timing</code> 표 추가. 16장 #17 기준값 0.4·#18 일일 알림 예산 안건 (① 실측, <code>training.ops_eval</code>). #17·#18 합의 반영: ① 기본 threshold 0.4, 5-2 태그·부록 A 갱신. 16장 #16 ③ 반영 완료 표시 (PR #25·#28). <b>12/22: 운영 데이터를 배치 4개로 통일</b> — 배치 번호 이름은 <code>batch</code> 하나(DB 칸·API·송신기·DAG conf·대시보드), 4장 분할·6-1 <code>run(model_type, retrain_dir=None)</code>(training_funcs v3)·6-3·7-1·10장·16장 #9·#12·#16~#18·부록 A 갱신</td></tr>
     <tr><td>상태 표시</td><td>
       <span class="tag ok">확정</span> 구현과 문서가 일치, 모든 파트가 따름 &nbsp;
       <span class="tag todo">수정 예정</span> 명세가 정답이며 해당 파트가 코드를 맞출 예정 &nbsp;
@@ -88,13 +88,14 @@
 
   <h2 style="margin-top:14px">1. 시스템 개요와 흐름</h2>
   <p>HDFS 블록(파일 조각) 하나의 이벤트 횟수 E1~E29를 보고 장애(이상) 여부를 판정합니다. 운영 데이터를 1건씩 흘려보내는 <b>준실시간</b> 구조이며, 모델 승격·감시·알림·롤백·드리프트 재학습을 자동화합니다.</p>
-<pre>[①] 원본 CSV ─split→ data/train.csv, data/day_01~10.csv
+<pre>[①] 원본 CSV ─split→ data/occurrence_split · data/traces_split (train 120,000블록 / test 455,061블록)
+[④] test ─batches→ data/batches/batch_01~04.csv + 정답 batch_01~04_truth.csv
 [①] train.csv ─학습→ MLflow 기록 ─등록→ hdfs-anomaly vN @challenger ─게이트→ @champion
-[②] streamer/send.py : day_XX.csv 를 1건씩 POST /predict  (정답은 labels 표에 따로, 늦게)
+[②] streamer/send.py : 배치 파일을 1,000건씩 POST /predict/batch  (정답은 labels 표에 따로, 늦게)
 [②] api : champion 으로 판정 → db/ops.db predictions 표에 저장
 [③] monitor_dag(5분) : /health → 구간 집계 → 알림(Slack·메일) → 급증 시 ①rollback() + ②/reload
 [③] train_dag       : ①run() → ①gate() → ①promote()/reject() → ②/reload → 알림
-[③] drift_dag       : ④run_drift(day, path) → 감지 시 알림 + train_dag 실행
+[③] drift_dag       : ④run_drift(batch, path) → 감지 시 알림 + train_dag 실행
 [⑤] dashboard       : 각 파트가 내보낸 CSV/JSON 을 등록해 조회 (현재 방식, 16장 참고)</pre>
 
   <table>
@@ -102,7 +103,7 @@
     <tr><td>① 데이터·모델</td><td><code>part1-model</code></td><td>데이터 분할, 학습·평가, MLflow 기록, 레지스트리(게이트·승격·거부·롤백·시연용 나쁜 모델)</td><td>pandas, scikit-learn, MLflow</td></tr>
     <tr><td>② API·송신</td><td><code>part2-api</code></td><td>예측 API 5개, 송신기, predictions·labels 기록, CSV 내보내기</td><td>FastAPI, Pydantic, SQLite</td></tr>
     <tr><td>③ 자동화</td><td><code>part3-automation</code></td><td>DAG 3개, 재시도·실패 알림, Slack·메일, 자동 롤백, alerts 기록</td><td>Airflow 2.10.5, MailHog</td></tr>
-    <tr><td>④ 드리프트</td><td><code>part4-drift</code></td><td>데이터·개념 드리프트 검사, 리포트, drift 기록, 드리프트 배치</td><td>Evidently</td></tr>
+    <tr><td>④ 드리프트</td><td><code>part4-drift</code></td><td>배치 나누기, 데이터·개념 드리프트 검사, 리포트, drift 기록, 재학습 데이터</td><td>Evidently</td></tr>
     <tr><td>⑤ 대시보드·통합</td><td><code>part5-dashboard</code></td><td>대시보드, compose 통합, 설치 안내, 표 생성 스크립트</td><td>Streamlit, Docker</td></tr>
   </table>
 </section>
@@ -119,18 +120,18 @@
   <h3>2-2. 저장소 최상위 구조 (모든 파트가 루트 기준 경로를 씀) <span class="tag ok">확정</span></h3>
 <pre>mlo2_P4_connected/
 ├─ training/            ① 학습·레지스트리 (config.py, features.py, train.py, registry.py, demo.py)
-├─ data_prep/           ① split.py
+├─ data_prep/hdfs/      ① split.py
 ├─ api/                 ② FastAPI (main.py, schemas.py, model_loader.py, db.py, features.py, Dockerfile)
 ├─ streamer/            ② send.py, export_csv.py
-├─ dev/                 ② 임시 데이터·모델 스크립트 (①의 결과가 나오면 사용 중지)
+├─ dev/                 ② 임시 모델·미지 템플릿 샘플 스크립트
 ├─ k8s/                 ⑤ k3s 24시간 운영 (kustomization, namespace, mlflow, api, dashboard, replay-cronjob). 필수 기능은 compose
 │  └─ kind/             ② API kind 시연 (api.yaml, kind-config.yaml, README.md)
 ├─ dags/                ③ monitor_dag.py, train_dag.py, drift_dag.py, common/(settings, jobs, notify, opsdb, api, checks, export)
-├─ monitoring/          ④ drift.py 등 (미착수)
+├─ monitoring/          ④ batches.py, drift.py, baseline.py, retrain_data.py 등
 ├─ dashboard/           ⑤ Streamlit 앱, Dockerfile, examples/
 ├─ docs/                ⑤ 설치·데이터 형식·운영 문서
 ├─ tests/               각 파트 테스트 (test_api.py, test_automation*.py, test_dashboard_storage.py ...)
-├─ data/                생성물: train.csv, day_XX.csv, day_drift.csv, analysis/   (깃 제외)
+├─ data/                생성물: occurrence_split/, traces_split/, batches/, retrain/   (깃 제외)
 ├─ db/ops.db            운영 DB (깃 제외)
 ├─ reports/             드리프트 리포트, 내보낸 CSV (깃 제외)
 ├─ mlruns/ mlartifacts/ MLflow 저장소 (깃 제외)
@@ -163,7 +164,7 @@
     <tr><th style="width:150px">뜻</th><th style="width:105px">이름</th><th style="width:105px">타입</th><th>쓰지 말 것</th></tr>
     <tr><td>블록 식별자</td><td><code>block_id</code></td><td>str <code>blk_...</code></td><td>BlockId, blockId, id</td></tr>
     <tr><td>시간 순서(원본 행 번호)</td><td><code>seq</code></td><td>int</td><td>idx, row, order</td></tr>
-    <tr><td>운영 일차</td><td><code>day</code></td><td>int 1~10, 드리프트 배치는 <code>"drift"</code></td><td>day_no, date</td></tr>
+    <tr><td>운영 배치 번호</td><td><code>batch</code></td><td>int 1~4 (배치에 속하지 않는 샘플은 비움)</td><td>batch_no, date</td></tr>
     <tr><td>이벤트 특징</td><td><code>E1</code>~<code>E29</code></td><td>int(발생 횟수, ≥0)</td><td>e1, event_1</td></tr>
     <tr><td><b>정답</b>(실제 이상)</td><td><code>label</code></td><td>int 0/1</td><td>y, target, Label, is_fail</td></tr>
     <tr><td><b>모델 확률</b></td><td><code>anomaly_prob</code></td><td>float 0~1</td><td>score, proba</td></tr>
@@ -186,29 +187,30 @@
     <tr><td><code>HDFS_v1/preprocessed/Event_occurrence_matrix.csv</code></td><td>575,061행 × 32열: <code>BlockId, Label(Success/Fail), Type, E1..E29</code>. 이상 16,838건(2.93%). 행 순서 = 블록 첫 등장 시간 순서</td><td><b>주 데이터</b></td></tr>
     <tr><td><code>anomaly_label.csv</code></td><td>BlockId, Label(Normal/Anomaly). 위 파일과 행 순서 동일</td><td>확인용</td></tr>
     <tr><td><code>HDFS.log_templates.csv</code></td><td>E1~E29 로그 문장 템플릿</td><td>해석용</td></tr>
-    <tr><td><code>Event_traces.csv</code>, <code>HDFS.npz</code></td><td>이벤트 순서. npz 는 블록 ID 가 없고 행 순서가 다름</td><td><b>사용 안 함</b></td></tr>
+    <tr><td><code>Event_traces.csv</code></td><td>블록별 이벤트 순서(<code>Features</code>). 행 순서는 위 파일과 같음</td><td><b>배치·드리프트</b></td></tr>
+    <tr><td><code>HDFS.npz</code></td><td>블록 ID 가 없고 행 순서가 다름</td><td><b>사용 안 함</b></td></tr>
   </table>
   <div class="box warn">
     <b>정답 누수 금지:</b> <code>Type</code> 열은 이상 블록에만 값(유형 번호 26종)이 있어 정답과 1:1입니다. 특징으로 쓰면 안 됩니다.
-    특징 금지 목록: <code>Type, Label, BlockId, block_id, seq, label, day, anomaly_type</code>. ①의 <code>assert_no_leakage()</code>가 검사합니다.
+    특징 금지 목록: <code>Type, Label, BlockId, block_id, seq, label, batch, anomaly_type</code>. ①의 <code>assert_no_leakage()</code>가 검사합니다.
     <br><b>섞지 않기:</b> 행 순서가 시간이므로 무작위 셔플 분할 금지(미래 정보 누설).
   </div>
 
-  <h3>4-2. 분할 파일 (① <code>python -m data_prep.split</code>) <span class="tag ok">확정</span></h3>
+  <h3>4-2. 분할 파일 (① <code>python -m data_prep.hdfs.split</code>, ④ <code>python -m monitoring.batches</code>) <span class="tag ok">확정</span></h3>
   <table>
-    <tr><th style="width:170px">파일</th><th style="width:120px">행</th><th style="width:90px">이상 비율</th><th>열 (순서 고정)</th></tr>
-    <tr><td><code>data/train.csv</code></td><td>345,036 (앞 60%)</td><td>3.23%</td><td><code>block_id, seq, E1..E29, label</code></td></tr>
-    <tr><td><code>data/day_01.csv</code>~<code>day_10.csv</code></td><td>23,002~23,003</td><td>표 아래</td><td><code>block_id, seq, E1..E29, label, day</code></td></tr>
-    <tr><td><code>data/day_drift.csv</code> (④ 생성)</td><td>day_06 과 같은 행</td><td>2.14%</td><td>day 파일과 같은 열, <code>day="drift"</code></td></tr>
-    <tr><td><code>data/analysis/anomaly_type.csv</code></td><td>16,838</td><td>–</td><td><code>block_id, anomaly_type</code> (<b>분석 전용</b>)</td></tr>
-    <tr><td><code>data/split_summary.json</code></td><td>–</td><td>–</td><td>구간별 행 수·이상 비율</td></tr>
+    <tr><th style="width:200px">파일</th><th style="width:130px">블록</th><th style="width:80px">이상 비율</th><th>열</th></tr>
+    <tr><td><code>data/occurrence_split/train.csv</code></td><td>120,000 (맨 앞)</td><td>4.88%</td><td><code>BlockId, Label, Type, E1..E29</code> — ① 최초 학습</td></tr>
+    <tr><td><code>data/traces_split/train.csv</code></td><td>같은 120,000</td><td>4.88%</td><td><code>BlockId, Label, Type, Features, …</code> — ④ 드리프트 기준</td></tr>
+    <tr><td><code>data/batches/batch_01~03.csv</code></td><td>120,000 씩</td><td>표 아래</td><td><code>BlockId, Features</code> (정답 없음) — ② 송신, ④ 드리프트 검사</td></tr>
+    <tr><td><code>data/batches/batch_04.csv</code></td><td>95,061</td><td>1.27%</td><td>위와 같음</td></tr>
+    <tr><td><code>data/batches/batch_NN_truth.csv</code></td><td>배치와 같음</td><td>–</td><td><code>BlockId, Label</code> — ② 가 labels 표에 늦게 넣는 정답</td></tr>
+    <tr><td><code>data/retrain/batch_NN/</code></td><td>배치마다 다름</td><td>–</td><td><code>learn.csv, val.csv, summary.json</code> — ④ 가 드리프트 뒤 생성, ① 재학습·심사</td></tr>
   </table>
-  <p>일차별 이상 비율(%): 1: 3.97 · 2: 3.63 · 3: 1.50 · 4: 2.97 · 5: <b>5.32</b> · 6: 2.14 · 7: 1.21 · 8: <b>0.90</b> · 9: 1.32 · 10: 1.73 (실측)</p>
+  <p>배치별 이상 비율(%): 1: 2.78 · 2: 1.92 · 3: <b>3.44</b> · 4: <b>1.27</b> (실측)</p>
   <ul>
-    <li>나누는 방법: 앞 60%는 학습, 나머지 40%를 순서대로 10등분(경계 = <code>linspace(0, n, 11)</code> 반올림).</li>
-    <li>학습 구간 안 검증: 시간순 8:2 (앞 276,028 학습 / 뒤 69,008 검증, 검증 이상 비율 1.73%).</li>
+    <li>나누는 방법: 시간순으로 앞 120,000블록은 학습, 나머지 455,061블록을 120,000블록씩 잘라 배치 1~4 (마지막은 95,061). 섞지 않음.</li>
+    <li>학습 구간 안 검증: 시간순 8:2 (앞 96,000 학습 / 뒤 24,000 검증).</li>
     <li><code>RANDOM_STATE = 42</code>. 정답 <code>label</code> = 원본 <code>Label == "Fail"</code> → 1.</li>
-    <li>②의 <code>dev/make_dev_data.py</code>는 같은 규칙의 임시 스크립트이며, ①의 split.py 결과로 대체합니다.</li>
   </ul>
 
   <h2 style="margin-top:14px">5. 모델·MLflow 명세</h2>
@@ -242,7 +244,7 @@
     <tr><td><code>copied_from</code></td><td>원본 champion 버전</td><td>① (나쁜 모델) / ⑤</td></tr>
     <tr><td><code>version_reason</code></td><td>이 버전이 생긴 이유 한 줄 (예: 새 데이터로 재학습 / 모델 종류 비교 / 같은 데이터·같은 모델 재학습 / 게이트 시험 / 시연용 나쁜 모델)</td><td>① (12/11 추가) / ⑤ 표시 예정</td></tr>
     <tr><td><code>trigger</code></td><td><code>manual</code> / <code>airflow:&lt;dag_id&gt;</code> / <code>demo</code></td><td>① (12/11 추가) / ⑤</td></tr>
-    <tr><td><code>data_version</code></td><td>학습 파일 지문 "행수rows-해시8" (예: <code>345036rows-42765d49</code>)</td><td>① (12/11 추가) / ⑤</td></tr>
+    <tr><td><code>data_version</code></td><td>학습 파일 지문 "행수rows-해시8" (예: <code>120000rows-c757e13d</code>)</td><td>① (12/11 추가) / ⑤</td></tr>
     <tr><td><code>base_champion</code></td><td>학습할 때의 champion 버전 (없으면 <code>none</code>)</td><td>① (12/11 추가) / ⑤</td></tr>
   </table>
   <p>버전을 나누는 기준: <b>학습·등록을 한 번 할 때마다 새 버전 번호</b>가 생깁니다 (MLflow 규칙). 같은 모델 종류라도 데이터(<code>data_version</code>)·설정·목적이 다르면 다른 버전이고, 그 이유를 <code>version_reason</code> 태그와 버전 설명(description)에 남깁니다.</p>
@@ -286,8 +288,8 @@
     <tr><td>make_bad_model()</td><td>나쁜 버전을 게이트 없이 promote(<code>gate_result=forced, bad_model=true</code>) → 기존 champion 은 previous 가 되므로 롤백하면 원래 champion 으로 복귀</td></tr>
   </table>
   <div class="box">
-    <b>시연용 나쁜 모델 방식 변경:</b> 기획서는 "threshold 0.02" 였으나, RF 는 블록의 약 95%에 확률을 정확히 0 으로 주어 기준을 낮춰도 경보가 거의 늘지 않습니다(5일차 5.31% → 5.32%).
-    그래서 기준값을 <b>0.0</b> 으로 낮춰(<code>probability &gt;= 0.0</code>) 모든 블록을 경보로 만드는 방식을 기본으로 합니다 — 1~10일차 모두 경보 100%, 롤백 기준 15% 초과. 정답 섞은 LR 은 확률이 0.5 근처라 일차별 경보율이 1~99%로 들쭉날쭉해서 <code>mode="shuffled"</code> 로만 남김 (16장 #12, 12/10 합의).
+    <b>시연용 나쁜 모델 방식 변경:</b> 기획서는 "threshold 0.02" 였으나, RF 는 블록의 약 95%에 확률을 정확히 0 으로 주어 기준을 낮춰도 경보가 거의 늘지 않습니다.
+    그래서 기준값을 <b>0.0</b> 으로 낮춰(<code>probability &gt;= 0.0</code>) 모든 블록을 경보로 만드는 방식을 기본으로 합니다 — 어느 배치든 경보 100%, 롤백 기준 15% 초과. 정답 섞은 LR 은 확률이 0.5 근처라 구간마다 경보율이 들쭉날쭉해서 <code>mode="shuffled"</code> 로만 남김 (16장 #12, 12/10 합의).
     ②의 시험처럼 threshold 0.0 버전도 모든 블록을 이상으로 판정하므로 대안으로 쓸 수 있습니다.
   </div>
 </section>
@@ -300,7 +302,7 @@
   <p>③은 아래 형태로 구현·시험(가짜 ① 모듈) 완료. ①은 이 계약대로 구현했고 <code>tests/test_part1_contract.py</code>로 반환 타입·별칭 이동을 확인했습니다.</p>
   <table>
     <tr><th style="width:230px">함수</th><th style="width:190px">반환</th><th>규칙</th></tr>
-    <tr><td><code>training.train.run(model_type="random_forest", until_day=None)</code> <span class="tag ok">v2</span></td><td><code>str</code> 새 버전 번호</td><td>학습·기록·등록 후 <code>challenger</code> 지정. 실패 시 예외. 빈 값 반환 금지. <code>until_day</code>(12/14 추가, 16장 #16): <code>None</code> → <code>train.csv</code> 만 (v1 과 같음) / <code>5</code>·<code>"05"</code> → <code>train.csv</code> + <code>day_01~05</code>(그 일차 포함). 1~10 밖·숫자 아님 → <code>ValueError</code>, 파일 없음 → <code>FileNotFoundError</code>. 넣은 범위는 버전 태그 <code>train_until_day</code>, <code>gate()</code> 는 같은 범위의 뒤 20% 로 채점</td></tr>
+    <tr><td><code>training.train.run(model_type="random_forest", retrain_dir=None)</code> <span class="tag ok">v3</span></td><td><code>str</code> 새 버전 번호</td><td>학습·기록·등록 후 <code>challenger</code> 지정. 실패 시 예외. 빈 값 반환 금지. <code>retrain_dir</code>: <code>None</code> → 최초 학습 데이터(<code>data/occurrence_split/train.csv</code>, 시간순 8:2) / 폴더 → ④ 가 만든 <code>data/retrain/batch_NN/</code> 의 <code>learn.csv</code> 로 학습하고 <code>gate()</code> 는 <code>val.csv</code> 로 채점. 파일 없음 → <code>FileNotFoundError</code>. <code>model_type="auto"</code> 면 LR·RF 를 비교해 고름</td></tr>
     <tr><td><code>training.registry.gate(version)</code></td><td><code>"promote"</code> | <code>"reject"</code></td><td>별칭을 바꾸지 않음. 판단 근거를 태그 <code>gate_reason</code>에 기록 (③ 은 bool·튜플도 받지만 문자열로 통일)</td></tr>
     <tr><td><code>training.registry.promote(version)</code></td><td>무시됨(None 허용)</td><td>5-6 규칙. 사유 인자 선택(<code>reason=None</code>)</td></tr>
     <tr><td><code>training.registry.reject(version)</code></td><td>무시됨</td><td><b>인자 1개로 호출 가능</b>해야 함(<code>reason=None</code>이면 gate 가 남긴 <code>gate_reason</code> 유지)</td></tr>
@@ -319,10 +321,10 @@
     <tr><td><code>training.registry.load_champion()</code></td><td><code>(model, model_version: str, threshold: float)</code>, champion 없으면 <code>LookupError</code> (④ 개념 드리프트용. ②는 자체 로더 사용)</td></tr>
   </table>
 
-  <h3>6-3. ④ → ③ (drift_dag) <span class="tag todo">④ 구현 예정</span></h3>
+  <h3>6-3. ④ → ③ (drift_dag) <span class="tag ok">④ 반영</span></h3>
   <table>
     <tr><th style="width:250px">함수</th><th>규칙</th></tr>
-    <tr><td><code>monitoring.drift.run_drift(day, current_path)</code></td><td><code>day</code>: int(1~10) 또는 <code>"drift"</code>, <code>current_path</code>: 검사할 CSV 경로. 반환 <code>bool</code>(감지 여부). <b>리포트 저장과 <code>drift</code> 표 1행 기록은 ④가 함</b>. ③은 실행 뒤 drift 표에서 같은 day 의 최신 행(drift_share, report_path)을 읽음</td></tr>
+    <tr><td><code>monitoring.drift.run_drift(batch, current_path)</code></td><td><code>batch</code>: 배치 번호 int, <code>current_path</code>: 검사할 CSV 경로(생략하면 <code>data/batches/batch_NN.csv</code>). 반환 <code>bool</code>(감지 여부). <b>리포트 저장과 <code>drift</code> 표 1행 기록은 ④가 함</b>. ③은 실행 뒤 drift 표에서 같은 batch 의 최신 행(drift_share, report_path)을 읽음</td></tr>
   </table>
 
   <h3>6-4. ③ → ② (HTTP) <span class="tag ok">확정</span></h3>
@@ -342,11 +344,12 @@
 <pre><code>POST /predict
 요청  {"block_id": "blk_-1608999687919862906",
        "counts": {"E3": 203, "E5": 10, "E6": 7, ...},     // 없는 이벤트는 0
-       "day": 5}                                           // 선택, 정수 ≥ 1
+       "batch": 1}                                         // 선택, 배치 번호 정수 ≥ 1
 응답  {"block_id": "blk_-1608999687919862906", "anomaly_prob": 0.031,
        "is_anomaly": false, "model_version": "3", "threshold": 0.5}
 헤더  X-Process-Time-ms: 15.20</code></pre>
   <ul>
+    <li><code>batch</code> 를 비우면 드리프트 검사·재학습에 쓰이지 않음. 예전 이름 <code>day</code> 는 422.</li>
     <li><code>counts</code>는 E1~E29 필드만 허용(<code>extra="forbid"</code>), 값은 정수 ≥ 0. 다른 키·음수·<code>label</code> 포함 시 422.</li>
     <li><code>is_anomaly = anomaly_prob ≥ threshold</code>, threshold 는 버전 태그. 판정 도중 모델이 교체돼도 한 요청은 같은 모델로 끝까지 판정.</li>
     <li>개발용: <code>LOCAL_MODEL_PATH</code>(joblib)를 주면 MLflow 없이 동작(운영 금지).</li>
@@ -354,29 +357,32 @@
   <h3>7-1. 송신기 <code>streamer/send.py</code></h3>
   <table>
     <tr><th style="width:150px">옵션</th><th>기본</th><th>뜻</th></tr>
-    <tr><td><code>--day N</code> / <code>--file 경로</code></td><td>필수(둘 중 하나)</td><td><code>data/day_NN.csv</code> 또는 직접 지정(예: <code>data/day_drift.csv</code>)</td></tr>
-    <tr><td><code>--rate</code></td><td>20</td><td>초당 전송 건수</td></tr>
+    <tr><td><code>--batch N</code> / <code>--file 경로</code></td><td>필수(둘 중 하나)</td><td>배치 N 과 그 정답 파일 / 샘플 파일(예: <code>data/unknown_samples.csv</code>, <code>batch</code> 칸 비움)</td></tr>
+    <tr><td><code>--single</code></td><td>–</td><td><code>--batch</code> 를 묶지 않고 <code>/predict</code> 로 1건씩</td></tr>
+    <tr><td><code>--offset</code></td><td>0</td><td>배치의 이 번째 블록부터. 끝에 닿으면 처음으로</td></tr>
+    <tr><td><code>--only-missing</code></td><td>–</td><td>이미 보낸 배치에서 빠진 블록만 다시</td></tr>
+    <tr><td><code>--rate</code></td><td>1건씩 20, 묶음 제한 없음</td><td>초당 전송 건수</td></tr>
     <tr><td><code>--limit</code></td><td>없음</td><td>앞에서부터 N건만</td></tr>
     <tr><td><code>--api</code></td><td><code>http://localhost:8000</code></td><td>API 주소</td></tr>
     <tr><td><code>--timeout</code></td><td>3.0초</td><td>요청 제한 시간</td></tr>
     <tr><td><code>--label-delay</code></td><td>0초</td><td>정답을 늦게 labels 에 기록(지연 라벨)</td></tr>
-    <tr><td><code>--no-labels</code></td><td>–</td><td>정답 기록 안 함</td></tr>
+    <tr><td><code>--no-labels</code></td><td>–</td><td>1건씩 보낼 때 정답 기록 안 함</td></tr>
   </table>
   <p>실패 시 1→2→4초 간격 재시도, 그래도 실패하면 건너뛰고 계속. 정답(<code>label</code>)은 API 로 보내지 않고 <code>labels</code> 표에 직접 기록. 종료 시 p50/p95 응답시간 출력.</p>
 
   <h2 style="margin-top:14px">8. 운영 DB 명세 (SQLite <code>db/ops.db</code>)</h2>
   <h3>8-1. 표 정의 <span class="tag ok">확정</span></h3>
 <pre><code>CREATE TABLE IF NOT EXISTS predictions (       -- ② 씀 → ③ 집계, ④·⑤ 읽음
-  ts TEXT NOT NULL, block_id TEXT NOT NULL, day INTEGER,
+  ts TEXT NOT NULL, block_id TEXT NOT NULL, batch INTEGER,
   anomaly_prob REAL NOT NULL, is_anomaly INTEGER NOT NULL, model_version TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_predictions_ts ON predictions(ts);
 CREATE TABLE IF NOT EXISTS labels (            -- ② 송신기 씀 → ④ 개념 드리프트
-  block_id TEXT NOT NULL, day INTEGER, label INTEGER NOT NULL, arrived_ts TEXT NOT NULL);
+  block_id TEXT NOT NULL, batch INTEGER, label INTEGER NOT NULL, arrived_ts TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_labels_block ON labels(block_id);
 CREATE TABLE IF NOT EXISTS alerts (            -- ③ 씀 → ⑤
   ts TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL, sent_to TEXT);
 CREATE TABLE IF NOT EXISTS drift (             -- ④ 씀 → ③·⑤  (열은 기획서 기준, ④ 구현 시 확정)
-  ts TEXT NOT NULL, day TEXT NOT NULL, drift_share REAL, detected INTEGER,
+  ts TEXT NOT NULL, batch TEXT NOT NULL, drift_share REAL, detected INTEGER,
   report_path TEXT, recall REAL, pred_rate REAL, true_rate REAL);
 CREATE TABLE IF NOT EXISTS alert_timing (     -- ③ 씀(처음 쓸 때 생성) → ②·⑤ 읽음 (12/14 추가, ③ PR #20)
   kind TEXT NOT NULL, window_start TEXT NOT NULL, window_end TEXT NOT NULL,
@@ -386,7 +392,7 @@ CREATE TABLE IF NOT EXISTS alert_timing (     -- ③ 씀(처음 쓸 때 생성) 
   <ul>
     <li>모든 연결: <code>PRAGMA journal_mode=WAL</code>, <code>PRAGMA busy_timeout=5000</code>, <code>timeout=5</code>. 표 생성 스크립트 담당은 ⑤, 각 파트는 <code>IF NOT EXISTS</code>로 같은 정의를 만들어도 됨.</li>
     <li>bool 은 0/1 정수. <code>alerts.kind</code> ∈ <code>anomaly, pipeline, rollback, drift, model</code>.</li>
-    <li><code>drift.day</code>는 <code>"drift"</code> 배치를 위해 TEXT (③은 <code>CAST(day AS TEXT)</code>로 조회).</li>
+    <li><code>batch</code> = 배치 번호. <code>predictions</code>·<code>labels</code> 는 INTEGER, <code>drift</code> 는 TEXT (③은 <code>CAST(batch AS TEXT)</code>로 조회). 예전 DB 의 <code>day</code> 칸은 ② API 가 시작할 때 이름만 <code>batch</code> 로 바꿈.</li>
     <li><code>alert_timing</code>: <code>[이상]</code> 알림 한 건의 시각들 (평가 2-4 탐지 지연 · 3-1 반복 억제 증빙). 보낸 알림뿐 아니라 건너뛴 알림도 남음. 정의는 ③ <code>dags/common/opsdb.py</code> <code>ALERT_TIMING</code>, 열 확정은 <code>ops_db</code> 계약 v3 (③ 제안 예정)
       <table>
         <tr><th style="width:190px">열</th><th>뜻</th></tr>
@@ -423,7 +429,7 @@ CREATE TABLE IF NOT EXISTS alert_timing (     -- ③ 씀(처음 쓸 때 생성) 
     <tr><th style="width:95px">DAG</th><th style="width:130px">주기</th><th>태스크 흐름</th></tr>
     <tr><td><code>monitor_dag</code></td><td>5분(<code>*/5</code>), 시연 30초, 24시간(<code>ALWAYS_ON=1</code>) 1분. catchup=False, max_active_runs=1</td><td>check_api_health → aggregate(실행 구간 고정, 멱등) → decide_alert → send_alert → check_spike → rollback(① rollback → ② /reload → [롤백] 알림)</td></tr>
     <tr><td><code>train_dag</code></td><td>수동 / drift_dag 가 트리거</td><td>wait_review(④ 검수 정답 대기, 정답이 덜 오면 다시 확인) → train(기본 <code>model_type="auto"</code>: ① 이 Logistic Regression·Random Forest 를 비교) → record → gate(분기) → promote → reload_api → [승격] 알림 | reject → [거부] 알림 → check_api(API <code>/model</code> 버전 = champion 확인, <code>retrain_runs</code> 한 줄)</td></tr>
-    <tr><td><code>drift_dag</code></td><td>10분, 시연 60초 (송신이 끝나 조용해진 일차 또는 conf <code>{"day": "drift"}</code>)</td><td>pick_day → run_drift(④) → 감지 시 알림 + <code>TriggerDagRunOperator(train_dag)</code>. 부른 train_dag 의 Run ID 는 <code>drift__&lt;drift_dag Run ID&gt;</code>, conf 에 <code>drift_run</code></td></tr>
+    <tr><td><code>drift_dag</code></td><td>10분, 시연 60초 (송신이 끝나 조용해진 배치 또는 conf <code>{"batch": 1}</code>)</td><td>pick_batch → run_drift(④) → 감지 시 알림 + <code>TriggerDagRunOperator(train_dag)</code>. 부른 train_dag 의 Run ID 는 <code>drift__&lt;drift_dag Run ID&gt;</code>, conf 에 <code>drift_run</code></td></tr>
   </table>
   <p>Run ID 연결 (피드백 4, 12/21): <code>drift_dag scheduled__T</code> → <code>train_dag drift__scheduled__T</code> → <code>retrain_runs</code> 한 줄 → 롤백은 <code>[롤백] … 실행 monitor_dag/&lt;Run ID&gt;</code>. 실제 데이터로 끝까지 돈 기록: <code>docs/evidence/fullrun-local-20261221/</code>.</p>
   <h3>9-3. 기준값 (<code>.env</code>로 조정, 코드 수정 없이) </h3>
@@ -432,12 +438,12 @@ CREATE TABLE IF NOT EXISTS alert_timing (     -- ③ 씀(처음 쓸 때 생성) 
     <tr><td>감시 주기 MONITOR_EVERY_SEC</td><td>300</td><td>30</td><td>30초 미만 금지. 24시간(<code>ALWAYS_ON=1</code>) 60</td></tr>
     <tr><td>알림 판정 창 ALERT_WINDOW_SEC</td><td>감시 주기와 같음</td><td>같음 (30)</td><td>12/21 추가. 24시간 3000 (0.2건/초 × 50분 = 600블록, ① 운영 평가의 창). 감시 주기 이상이어야 함</td></tr>
     <tr><td>묶음 알림 ALERT_GROUP_GAP_SEC / ALERT_REMIND_SEC</td><td>0 (끔) / 0</td><td>0 / 0</td><td>12/21 추가. 24시간 1800 / 14400: 조건이 30분 안에 다시 채워지면 같은 장애로 보고 새로 알리지 않음(<code>alert_timing.skipped='묶음 …'</code>), 4시간마다 <code>[이상 지속]</code>. 16장 #18</td></tr>
-    <tr><td>알림 ALERT_RATE / ALERT_MIN_ANOMALIES</td><td>0.04 / 10건</td><td>같음</td><td><span class="tag ok">확정</span> 4%·10건 (② Day 4 실측, 16장 #9). 기획서 5% 는 쓰지 않음</td></tr>
+    <tr><td>알림 ALERT_RATE / ALERT_MIN_ANOMALIES</td><td>0.04 / 10건</td><td>같음</td><td><span class="tag ok">확정</span> 4%·10건 (② 배치 실측, 16장 #9). 기획서 5% 는 쓰지 않음</td></tr>
     <tr><td>롤백 ROLLBACK_RATE / ROLLBACK_CYCLES</td><td>0.15 / 2주기</td><td>같음</td><td>현재 champion 기준 경보 비율. ROLLBACK_RATE &gt; ALERT_RATE 필수</td></tr>
     <tr><td>재시도 TASK_RETRIES / 대기</td><td>3회, 30→60→120초</td><td>1회, 10초</td><td>지수 백오프. 재시도를 다 쓴 뒤에만 실패 알림(실행당 1번)</td></tr>
     <tr><td>같은 알림 쿨다운 ALERT_COOLDOWN_SEC</td><td>0</td><td>180초</td><td>같은 종류·같은 제목(첫 " · " 앞). 24시간 1800</td></tr>
     <tr><td>드리프트 주기 / 정지 판단</td><td>600초 / 300초</td><td>60초 / 20초</td><td>DRIFT_EVERY_SEC, DRIFT_QUIET_SEC</td></tr>
-    <tr><td>DRIFT_SHARE_THRESHOLD</td><td>0.25</td><td>같음</td><td>③은 문구에만 사용, 판정은 ④. <span class="tag ask">합의 필요</span> 기획서 0.30</td></tr>
+    <tr><td>DRIFT_SHARE_THRESHOLD</td><td>0.25</td><td>같음</td><td>③ 문구 참고값. 판정은 ④ 가 함 (10장: 주요 묶음 4개 중 2개 이상)</td></tr>
   </table>
   <h3>9-4. 알림 <span class="tag ok">확정</span></h3>
   <table>
@@ -446,17 +452,17 @@ CREATE TABLE IF NOT EXISTS alert_timing (     -- ③ 씀(처음 쓸 때 생성) 
     <tr><td>pipeline</td><td>Slack #pipeline + 메일</td><td>[실패] monitor_dag.check_api_health · 3회 재시도 후 실패</td></tr>
     <tr><td>rollback</td><td>#alerts + #pipeline + 메일</td><td>[롤백] 경보 비율 18% 2주기 연속 → champion v4 → v3 · API v3 확인 · 구간 … · 실행 monitor_dag/&lt;Run ID&gt;</td></tr>
     <tr><td>model</td><td>#pipeline</td><td>[승격] v3 → v4 champion · F1 0.973 · API v4 확인 · 실행 train_dag/&lt;Run ID&gt; / [거부] v5 · 사유 / [강제 투입] v6</td></tr>
-    <tr><td>drift</td><td>Slack #alerts</td><td>[드리프트] day_drift · 드리프트 열 비율 0.410 ≥ 0.25 → 재학습 시작</td></tr>
+    <tr><td>drift</td><td>Slack #alerts</td><td>[드리프트] 배치 1 · 주요 항목 3/4 넘음 (쓰기 멈춤, 삭제 오류, 삭제 뒤 저장) → 재학습 시작</td></tr>
   </table>
   <p>모든 알림은 <code>alerts</code> 표에 기록하고, 채널별 결과·응답 시각은 <code>alert_delivery</code> 에 기록(8-1). 같은 DAG 실행·같은 태그의 알림은 1번만. Slack 웹훅이 비어 있으면 해당 채널은 꺼짐(오류 아님). 메일은 MailHog(<code>http://localhost:8025</code>)에서 확인.</p>
 
-  <h2 style="margin-top:14px">10. 드리프트 규칙 (④) <span class="tag todo">④ 구현 예정</span></h2>
+  <h2 style="margin-top:14px">10. 드리프트 규칙 (④) <span class="tag ok">④ 반영</span></h2>
   <ul>
-    <li>데이터 드리프트: Evidently <code>Report</code> + <code>DataDriftPreset</code>, 특징 E1~E29, 기준 = <code>train.csv</code>에서 시간 고르게 20,000건(<code>random_state=42</code>), 비교 = 일차 파일.</li>
-    <li>판정: <code>drift_share ≥ DRIFT_SHARE_THRESHOLD</code>. 기준값은 1~10일차 실측값을 모두 계산한 뒤 자연 변동은 넘지 않고 드리프트 배치는 넘는 값으로 확정.</li>
-    <li>드리프트 배치 <code>data/day_drift.csv</code>: day_06 복사 → E5·E22 ×3, E11 = 0, <code>label</code> 그대로, <code>day="drift"</code>.</li>
-    <li>개념 드리프트(근사): predictions ⨝ labels(block_id) 로 일차별 <code>recall</code>, 예측 이상 비율 <code>pred_rate</code>, 실제 이상 비율 <code>true_rate</code>.</li>
-    <li>리포트: <code>reports/drift_{day}.html</code>, 경로를 <code>drift.report_path</code>에 기록.</li>
+    <li>데이터 드리프트: 배치 파일(<code>data/batches/batch_NN.csv</code>)을 champion 이 학습한 블록과 비교. 항목 25개의 Jensen-Shannon 거리를 Evidently 로 잼.</li>
+    <li>판정: 주요 묶음 4개(쓰기 멈춤, 복제·여분 삭제, 삭제 오류, 삭제 뒤 저장) 중 <b>2개 이상</b>이 임계값을 넘으면 드리프트. 임계값 = 기준과 val 의 거리(최소 0.01). <code>drift_share</code> = 넘은 묶음 수 ÷ 4.</li>
+    <li>개념 드리프트(근사): predictions ⨝ labels(block_id) 로 배치별 <code>recall</code>, 예측 이상 비율 <code>pred_rate</code>, 실제 이상 비율 <code>true_rate</code>.</li>
+    <li>리포트: <code>reports/drift_{batch}.html</code>, 경로를 <code>drift.report_path</code>에 기록. 항목별 결과는 <code>drift_items</code> 표.</li>
+    <li>재학습 데이터: 감지된 배치까지 최근 3배치. 자세한 규칙은 <code>monitoring/README.md</code>.</li>
   </ul>
 </section>
 
@@ -465,14 +471,14 @@ CREATE TABLE IF NOT EXISTS alert_timing (     -- ③ 씀(처음 쓸 때 생성) 
   <p>현재 대시보드는 각 파트가 CSV/JSON 을 화면에서 직접 등록해 조회합니다(외부 서비스 자동 수집 없음, 파일 간 자동 조인 없음). 파일당 20MB·100,000행 이하, UTF-8 또는 CP949, 첫 행은 서로 다른 열 이름. 숫자 비율은 0~1(80% → 0.8).</p>
   <table>
     <tr><th style="width:80px">메뉴</th><th style="width:120px">데이터 종류</th><th style="width:180px">필수</th><th>선택</th><th style="width:120px">만드는 파트·도구</th></tr>
-    <tr><td>데이터·모델</td><td>학습·분할 데이터</td><td>block_id</td><td>day, label</td><td>① day_XX.csv (train.csv 는 한도 초과)</td></tr>
+    <tr><td>데이터·모델</td><td>학습·분할 데이터</td><td>block_id</td><td>batch, label</td><td>블록 표 (학습 파일 원본은 한도 초과라 일부만)</td></tr>
     <tr><td>데이터·모델</td><td>모델 실험 비교</td><td>model_name</td><td>model_version, f1, precision, recall, pr_auc</td><td>① <code>training/export.py</code></td></tr>
     <tr><td>데이터·모델</td><td>모델 변경 이력</td><td>model_version, action</td><td>ts, alias, reason, f1</td><td>① <code>training/export.py</code></td></tr>
-    <tr><td>API·송신</td><td>블록 판정 결과</td><td>block_id, anomaly_prob, is_anomaly</td><td>ts, day, model_version</td><td>② export_csv.py</td></tr>
-    <tr><td>API·송신</td><td>지연 도착 정답</td><td>block_id, label</td><td>day, arrived_ts</td><td>② export_csv.py</td></tr>
+    <tr><td>API·송신</td><td>블록 판정 결과</td><td>block_id, anomaly_prob, is_anomaly</td><td>ts, batch, model_version</td><td>② export_csv.py</td></tr>
+    <tr><td>API·송신</td><td>지연 도착 정답</td><td>block_id, label</td><td>batch, arrived_ts</td><td>② export_csv.py</td></tr>
     <tr><td>자동화</td><td>알림 이력</td><td>kind, message</td><td>ts, sent_to</td><td>③ export.py</td></tr>
     <tr><td>자동화</td><td>DAG 실행 상태</td><td>dag_id, state</td><td>run_id, ts, try_number, reason</td><td>③ export.py</td></tr>
-    <tr><td>드리프트</td><td>드리프트·성능 관측</td><td>day, drift_share</td><td>ts, detected, recall, pred_rate, true_rate, report_path</td><td>④ <span class="tag todo">예정</span></td></tr>
+    <tr><td>드리프트</td><td>드리프트·성능 관측</td><td>batch, drift_share</td><td>ts, detected, recall, pred_rate, true_rate, report_path</td><td>④ drift 표</td></tr>
   </table>
   <p>참·거짓 표현은 등록 시 지정: <code>1/0</code>, <code>true/false</code>, <code>Anomaly/Normal</code>, <code>Fail/Success</code>. 우리 내보내기 파일은 <b>1/0</b>로 통일. 모델 변경 이력의 <code>action</code> 값: <code>registered, promoted, rejected, rolled_back, forced</code>.</p>
 
@@ -550,29 +556,25 @@ CREATE TABLE IF NOT EXISTS alert_timing (     -- ③ 씀(처음 쓸 때 생성) 
     <tr><td>6</td><td>pandas <span class="tag ok">반영</span></td><td>①②⑤ 2.3.3 (② <code>part2-api</code> fde1433 에서 고정)</td><td>2.3.3 통일 완료</td><td>전원</td></tr>
     <tr><td>7</td><td>DB 경로 변수 <span class="tag ok">반영</span></td><td>② <code>OPS_DB</code> 우선, 없으면 <code>DB_PATH</code> (fde1433). ③ <code>OPS_DB</code></td><td><code>OPS_DB</code> 로 통일 완료</td><td>②③⑤</td></tr>
     <tr><td>8</td><td>시각 형식 <span class="tag ok">반영</span></td><td>반영 (저장 UTC · 화면 KST, 허브 결정 #14). ② <code>YYYY-MM-DD HH:MM:SS</code>, ③ ISO+00:00 (둘 다 UTC)</td><td>12/14 확정. 저장값은 그대로 UTC, 읽는 규칙(시간대 없는 값은 UTC, ISO+00:00, Z) 그대로. ⑤ 화면 기본 시각 KST 로 변경 예정</td><td>②③④⑤</td></tr>
-    <tr><td>9</td><td>알림 기준 <span class="tag ok">반영</span></td><td><code>ALERT_RATE</code> 0.04 · <code>ALERT_MIN_ANOMALIES</code> 10건 확정 (② Day 4 실측: 일차 전체로 4% 넘는 날은 5일차 5.31% 뿐). 기획서 5% 는 쓰지 않음</td><td>12/11 확정 (허브 결정 #13, <code>automation</code> 계약 v2). 코드·.env 예시 값 변경 없음</td><td>③</td></tr>
-    <tr><td>10</td><td>드리프트 기준</td><td>③ 0.25, 기획서 0.30, ④ 미정</td><td>④가 실측으로 정하고 .env 하나로 공유</td><td>③④</td></tr>
+    <tr><td>9</td><td>알림 기준 <span class="tag ok">반영</span></td><td><code>ALERT_RATE</code> 0.04 · <code>ALERT_MIN_ANOMALIES</code> 10건 확정 (② 배치 실측: 배치 전체 판정 비율 1.6~3.5% 로 기준 아래, 이상이 몰린 구간에서만 알림). 기획서 5% 는 쓰지 않음</td><td>12/11 확정 (허브 결정 #13, <code>automation</code> 계약 v2). 코드·.env 예시 값 변경 없음</td><td>③</td></tr>
+    <tr><td>10</td><td>드리프트 기준</td><td>③ 0.25, 기획서 0.30, ④ 는 묶음 4개 중 2개 이상 (12/17)</td><td>판정은 ④ 규칙을 따름 (10장)</td><td>③④</td></tr>
     <tr><td>11</td><td>대시보드 방식 <span class="tag ok">반영</span></td><td>실시간 조회(ops.db·MLflow·Airflow 직접 읽기)가 기본, 파일 등록은 보조 (허브 결정 #12, <code>dashboard_files</code> 계약 v2)</td><td>12/11 결정 완료. 파일 등록 형식은 그대로 유지 (① <code>training.export</code> 등 내보내기 스크립트는 보조용)</td><td>⑤ 전원</td></tr>
-    <tr><td>12</td><td>시연용 나쁜 모델 기본값 <span class="tag ok">반영</span></td><td>기본 <code>threshold</code> 0.0 (모든 블록 경보). 1~10일차 모두 경보 100% (12/10 ① 실측, ② API 경유). 예전 기본 <code>shuffled</code> 는 일차별 1~99%로 2·3·4·5·10일차가 15% 미달</td><td>12/10 팀 합의로 변경 완료. 계약 함수(이름·인자·반환값)는 그대로, ① <code>training/config.py</code> 설정값만 바뀜</td><td>①③</td></tr>
+    <tr><td>12</td><td>시연용 나쁜 모델 기본값 <span class="tag ok">반영</span></td><td>기본 <code>threshold</code> 0.0 (모든 블록 경보). 어느 배치든 경보 100% (② API 경유 확인). 예전 기본 <code>shuffled</code> 는 구간마다 경보율이 달라 15% 에 못 미치는 때가 있음</td><td>12/10 팀 합의로 변경 완료. 계약 함수(이름·인자·반환값)는 그대로, ① <code>training/config.py</code> 설정값만 바뀜</td><td>①③</td></tr>
     <tr><td>13</td><td>MLflow 서버 <span class="tag ok">반영</span></td><td>⑤ 통합 compose 에 mlflow 서비스를 13장 명령 그대로 추가 (⑤ PR #8 main 머지 완료 (12/11))</td><td>13장 명령으로 통일. compose 안 주소 <code>http://mlflow:5000</code></td><td>⑤①②</td></tr>
     <tr><td>14</td><td>Python 버전 <span class="tag ok">확정</span></td><td>전부 3.11 (① 3.11.18 검증)</td><td>로컬 개발도 3.11. 3.11 이 없으면 <code>uv python install 3.11</code></td><td>전원</td></tr>
     <tr><td>15</td><td>비교 모델·MCC·버전 사유 태그 <span class="tag ok">① 반영</span></td><td>① 이 <code>xgboost</code>·<code>isolation_forest</code>(비교 전용), 지표 <code>mcc</code>, 버전 태그 <code>version_reason·trigger·data_version·base_champion</code>, 평가 그림 3종 추가 (5장). 비교 전용 모델은 게이트 자동 거부, <code>promote()</code> 는 <code>ValueError</code>. xgboost 는 <code>training/requirements-extra.txt</code> 에만 (팀 이미지 영향 없음)</td><td>계약 함수 이름·인자·반환값 그대로. ⑤ 대시보드에 새 태그·지표·그림 표시는 추후 요청</td><td>①⑤</td></tr>
-    <tr><td>16</td><td>재학습 데이터 범위 <span class="tag ok">반영</span></td><td>지금 재학습은 항상 같은 <code>train.csv</code>·같은 설정이라 <b>다시 학습해도 똑같은 모델</b>이 나옴 (v2·v7 F1 0.972461 동일, 시드 42 고정).
-      ① 실측(12/11, RF 기본 설정, threshold 0.5, d일차는 그 전날까지의 데이터로만 학습):
+    <tr><td>16</td><td>재학습 데이터 범위 <span class="tag ok">반영</span></td><td>드리프트가 감지된 배치까지 <b>최근 3배치</b>로 재학습. 앞선 배치는 모두 학습에 넣고, 감지된 배치만 앞부분 학습 / 뒷부분 심사용으로 나눔.
       <table>
-        <tr><th>다음 날</th><th>이상 비율</th><th>현재 방식 F1 (재현율)</th><th>누적 재학습 F1 (재현율)</th></tr>
-        <tr><td>6일차</td><td>2.14%</td><td>0.950 (0.905)</td><td>0.997 (0.994)</td></tr>
-        <tr><td>7일차</td><td>1.21%</td><td>0.868 (0.767)</td><td>0.996 (0.993)</td></tr>
-        <tr><td>8일차</td><td>0.90%</td><td>0.871 (0.772)</td><td>1.000 (1.000)</td></tr>
-        <tr><td>9일차</td><td>1.32%</td><td>0.944 (0.894)</td><td>0.998 (0.997)</td></tr>
-        <tr><td>2~10일차 평균</td><td></td><td>0.959 (0.926)</td><td><b>0.999 (0.998)</b></td></tr>
+        <tr><th>감지된 배치</th><th>쓰는 데이터</th><th>학습 / 심사 블록</th></tr>
+        <tr><td>1</td><td>train, 배치 1</td><td>192,000 / 48,000</td></tr>
+        <tr><td>2</td><td>train, 배치 1·2</td><td>288,000 / 72,000</td></tr>
+        <tr><td>3</td><td>배치 1·2·3</td><td>288,000 / 72,000</td></tr>
+        <tr><td>4</td><td>배치 2·3·4</td><td>278,024 / 57,037</td></tr>
       </table>
-      누적 재학습 = <code>train.csv</code> + day_01~(d-1) 을 이어 붙이고 지금과 같은 시간순 8:2 (앞 80% 학습, 뒤 20% 게이트 검증). 정밀도는 둘 다 1.000 근처, 게이트 검증 alerts_per_1k 20~34 (예산 40 이내).
-      효과의 주원인은 <b>가장 최근 데이터가 학습에 들어가는 것</b> (train.csv 를 100% 다 써도 6~9일차 F1 0.996~1.000 이 됨 → 지금은 최근 20% 가 학습에서 빠져 있음)</td>
-      <td>12/14 합의 (준범 #43, 어진 #45): 정답 출처 = day 파일 <code>label</code> (ops.db labels 는 7일 뒤 삭제돼 못 씀), 범위 = 전체 누적, 마지막 일차는 <b>③ 이 넘김</b> (① 혼자서는 송신이 끝난 일차를 몰라 미래 데이터 누수 위험). drift_dag conf 의 <code>day</code> 를 ③ <code>jobs.train</code> 이 전달, 비어 있으면 ops.db 의 송신 끝난 마지막 일차, <code>"drift"</code> 면 그 앞 숫자 일차.
-      ① 반영: 6-1 <code>run(model_type, until_day=None)</code> (계약 <code>training_funcs</code> v2). ③ <code>jobs.train</code>·train_dag 전달도 반영 완료 (③ PR #25·#28, main 5d78bf5: 송신이 끝난 마지막 일차까지 누적 학습, conf <code>day</code> 또는 <code>jobs.py train --day 5</code>)</td><td>①③④</td></tr>
-    <tr><td>17</td><td>판정 기준값 <span class="tag ok">반영</span></td><td>12/14 합의 (준범 #56): 0.5 → <b>0.4</b>. ① <code>DEFAULT_THRESHOLD</code> 0.4 로 변경 → 이후 학습(③ 재학습 포함)은 모두 태그 <code>threshold=0.4</code>. ① 실측(12/14, <code>training.ops_eval</code>): 검증 구간에서 0.4 가 비용 최소(미탐 64 → 17, 오탐 0, F1 0.9725 → 0.9928), 운영 10일치 확인에서도 하루 미탐 블록 21.8 → 3.7, 오탐 0.4 그대로, 알림 창 수 같음</td><td>제안: 기준값 0.4 (<code>train --threshold 0.4</code> 로 새 버전 → 게이트). 코드 기본값·API 변경 없음 (버전 태그로 전달). 근거 <code>docs/evidence/part1_ops_eval.md</code> 1-4</td><td>①②③</td></tr>
-    <tr><td>18</td><td>일일 알림 예산 <span class="tag ok">반영</span></td><td>판정 단위 = 블록, 장애 시작 = 창 안에서 알림 조건을 처음 채운 블록. 600블록(50분) 창 기준 알림 창 수: 24시간 환산 0~10.5건, 5일차만 27.8건. 24시간 쿨다운 30분 &lt; 창 50분이라 같은 장애 반복 알림을 못 줄임</td><td>12/14 합의 (준범 #56): <code>[이상]</code> 알림 24시간 12건 (운영자 건당 10분, 하루 2시간 가정). 비용 가정: 미탐 블록 10, 오탐 블록 1.<br>③ 반영 (12/21, 피드백 1): 24시간 모드 판정 창 50분(600블록) + 묶음 알림(30분 안에 다시 채우면 같은 장애, 4시간마다 <code>[이상 지속]</code>). 5일차 27.8건 → <b>6.0건</b>(24시간), 첫 알림은 장애 시작 0.5분 뒤, 10일 모두 12건 안 (쿨다운 2시간은 12.0건). 이전 1분 창은 0.2건/초에서 12블록이라 10일 내내 0건이었음. 근거 <code>docs/evidence/part3_alert_budget.md</code></td><td>①③</td></tr>
+      실측(12/21): 배치 1 재학습 → F1 0.812 → 0.993 으로 승격(v2). 배치 3 재학습 후보는 심사에서 떨어져 v2 유지</td>
+      <td>④ 가 <code>data/retrain/batch_NN/</code> 폴더를 만들고 ③ 이 6-1 <code>run(model_type, retrain_dir=폴더)</code> 로 넘김. drift_dag conf 의 <code>batch</code> 를 그대로 쓰고, 비어 있으면 송신이 끝난 가장 최근 배치. 심사용 정답이 덜 왔으면 기다림</td><td>①③④</td></tr>
+    <tr><td>17</td><td>판정 기준값 <span class="tag ok">반영</span></td><td>12/14 합의 (준범 #56): 0.5 → <b>0.4</b>. ① <code>DEFAULT_THRESHOLD</code> 0.4 로 변경 → 이후 학습(③ 재학습 포함)은 모두 태그 <code>threshold=0.4</code>. ① 실측(12/22, 배치 1~4 운영 판정, <code>training.ops_eval</code>): 0.5 → 0.4 로 24시간 미탐 블록 9.0 → 3.4, 오탐 86.4 그대로, 비용 176 → 120. 0.3 은 비용 88 로 더 낮지만 결과를 본 뒤 고르는 값이라 0.4 유지</td><td>제안: 기준값 0.4 (<code>train --threshold 0.4</code> 로 새 버전 → 게이트). 코드 기본값·API 변경 없음 (버전 태그로 전달). 근거 <code>docs/evidence/part1_ops_eval.md</code> 1-4</td><td>①②③</td></tr>
+    <tr><td>18</td><td>일일 알림 예산 <span class="tag ok">반영</span></td><td>판정 단위 = 블록, 장애 시작 = 창 안에서 알림 조건을 처음 채운 블록. 600블록(50분) 창 기준 알림 창 수: 배치별 24시간 환산 6.2 · 1.4 · 11.8 · 0건. 24시간 쿨다운 30분 &lt; 창 50분이라 같은 장애 반복 알림을 못 줄임</td><td>12/14 합의 (준범 #56): <code>[이상]</code> 알림 24시간 12건 (운영자 건당 10분, 하루 2시간 가정). 비용 가정: 미탐 블록 10, 오탐 블록 1.<br>③ 반영 (12/21, 피드백 1): 24시간 모드 판정 창 50분(600블록) + 묶음 알림(30분 안에 다시 채우면 같은 장애, 4시간마다 <code>[이상 지속]</code>). 가장 많은 배치 3: 쿨다운만 쓰면 22.8건 → <b>4.3건</b>(24시간), 첫 알림은 장애 시작 0.1분 뒤, 네 배치 모두 12건 안. 이전 1분 창은 0.2건/초에서 12블록이라 네 배치 내내 0건이었음. 근거 <code>docs/evidence/part3_alert_budget.md</code></td><td>①③</td></tr>
   </table>
 
   <h2 style="margin-top:14px">부록 B. 파트별 연결 체크리스트</h2>
@@ -581,7 +583,7 @@ CREATE TABLE IF NOT EXISTS alert_timing (     -- ③ 씀(처음 쓸 때 생성) 
     <li>☐ ① + ②: 공용 MLflow 서버에 ① 모델 등록 → ② <code>/reload</code> → <code>model_version</code>이 ①의 champion 과 같음</li>
     <li>☐ ① + ③: 가짜 ① 대신 실제 ①로 <code>jobs.py train</code>, <code>bad-model</code> → 2주기 안에 자동 롤백</li>
     <li>☐ ② + ③: API 중지 → 1분 안에 [실패] 알림 1건(시연 모드)</li>
-    <li>☐ ④ + ③: <code>run_drift("drift", "data/day_drift.csv")</code> → True, drift 표 1행, train_dag 트리거</li>
+    <li>☑ ④ + ③: <code>run_drift(1)</code> → True, drift 표 1행, train_dag 트리거</li>
     <li>☐ ⑤: 각 파트 내보내기 CSV 등록 → 화면 확인</li>
   </ul>
 </section>
@@ -603,16 +605,17 @@ data:
   raw_columns: {id: BlockId, label: Label, anomaly_value: Fail, leak_column: Type}
   features: [E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E11, E12, E13, E14, E15,
              E16, E17, E18, E19, E20, E21, E22, E23, E24, E25, E26, E27, E28, E29]
-  forbidden_features: [Type, Label, BlockId, block_id, seq, label, day, anomaly_type]
-  split: {train_ratio: 0.6, n_days: 10, valid_ratio: 0.2, shuffle: false, random_state: 42}
+  forbidden_features: [Type, Label, BlockId, block_id, seq, label, batch, anomaly_type]
+  split: {train_blocks: 120000, batch_blocks: 120000, n_batches: 4, valid_ratio: 0.2, shuffle: false, random_state: 42}
   files:
-    train: {path: data/train.csv, rows: 345036, anomaly_rate: 0.0323,
-            columns: [block_id, seq, E1..E29, label]}
-    day:   {path: "data/day_{day:02d}.csv", rows: [23002, 23003],
-            columns: [block_id, seq, E1..E29, label, day]}
-    drift: {path: data/day_drift.csv, base: day_06, transform: {E5: x3, E22: x3, E11: 0}, day: drift}
-  day_anomaly_rate: {1: 0.0397, 2: 0.0363, 3: 0.0150, 4: 0.0297, 5: 0.0532,
-                     6: 0.0214, 7: 0.0121, 8: 0.0090, 9: 0.0132, 10: 0.0173}
+    train: {path: data/occurrence_split/train.csv, rows: 120000, anomaly_rate: 0.0488,
+            columns: [BlockId, Label, Type, E1..E29]}
+    train_traces: {path: data/traces_split/train.csv, rows: 120000}
+    batch: {path: "data/batches/batch_{batch:02d}.csv", rows: [120000, 120000, 120000, 95061],
+            columns: [BlockId, Features]}
+    truth: {path: "data/batches/batch_{batch:02d}_truth.csv", columns: [BlockId, Label]}
+    retrain: {path: "data/retrain/batch_{batch:02d}/", files: [learn.csv, val.csv, summary.json]}
+  batch_anomaly_rate: {1: 0.0278, 2: 0.0192, 3: 0.0344, 4: 0.0127}
 
 model:
   experiment: hdfs-anomaly
@@ -635,7 +638,7 @@ model:
 
 contracts:
   part1_to_part3:
-    "training.train.run(model_type='random_forest')": "str version"
+    "training.train.run(model_type='random_forest', retrain_dir=None)": "str version"
     "training.registry.gate(version)": "'promote' | 'reject'  (writes tag gate_reason)"
     "training.registry.promote(version)": "None"
     "training.registry.reject(version)": "None  (reason optional)"
@@ -646,12 +649,12 @@ contracts:
     "training.features.to_xy(df)": "(X, y)"
     "training.registry.load_champion()": "(model, version:str, threshold:float); LookupError"
   part4_to_part3:
-    "monitoring.drift.run_drift(day, current_path)": "bool detected; writes drift row + report"
+    "monitoring.drift.run_drift(batch, current_path=None)": "bool detected; writes drift row + report"
 
 api:
   base: "http://api:8000"
   endpoints: ["GET /health", "POST /predict", "POST /predict/batch", "GET /model", "POST /reload"]
-  predict_request: {block_id: str, counts: "{E1..E29: int>=0, missing=0, extra=422}", day: "int>=1 | null"}
+  predict_request: {block_id: str, counts: "{E1..E29: int>=0, missing=0, extra=422}", batch: "int>=1 | null"}
   predict_response: {block_id: str, anomaly_prob: float, is_anomaly: bool,
                      model_version: str, threshold: float}
   batch_max: 1000
@@ -661,10 +664,10 @@ ops_db:
   path: db/ops.db
   pragmas: {journal_mode: WAL, busy_timeout_ms: 5000}
   tables:
-    predictions: [ts, block_id, day, anomaly_prob, is_anomaly, model_version]
-    labels: [block_id, day, label, arrived_ts]
+    predictions: [ts, block_id, batch, anomaly_prob, is_anomaly, model_version]
+    labels: [block_id, batch, label, arrived_ts]
     alerts: [ts, kind, message, sent_to]
-    drift: [ts, day, drift_share, detected, report_path, recall, pred_rate, true_rate]
+    drift: [ts, batch, drift_share, detected, report_path, recall, pred_rate, true_rate]
   alert_kinds: [anomaly, pipeline, rollback, drift, model]
   timezone: UTC
 

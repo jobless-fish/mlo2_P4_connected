@@ -1,8 +1,8 @@
 """운영 기록 SQLite(db/ops.db) 읽고 쓰기 — ③ 이 쓰는 부분만 (계약 ops_db).
 
-    predictions  ts, block_id, day, anomaly_prob, is_anomaly, model_version   ② 가 씀 → ③ 이 집계
+    predictions  ts, block_id, batch, anomaly_prob, is_anomaly, model_version   ② 가 씀 → ③ 이 집계
     alerts       ts, kind, message, sent_to                                    ③ 이 씀 → ⑤ 가 보여 줌
-    drift        ts, day, drift_share, detected, report_path, recall, ...      ④ 가 씀 → ③ 이 읽음
+    drift        ts, batch, drift_share, detected, report_path, recall, ...      ④ 가 씀 → ③ 이 읽음
     alert_timing 판정 창 · 첫 이상 판정 · 조건 충족 · 발송 시각 (ALERT_TIMING)   ③ 이 씀 → ②·⑤ 가 읽음 (탐지 지연)
 
 표 생성 스크립트는 ⑤ 가 만든다. ③ 이 먼저 돌아도 멈추지 않게 alerts 만 없으면 같은 열로 만든다.
@@ -206,7 +206,7 @@ class Bucket:
     anomalies: int = 0
     unknown: int = 0
     by_version: dict[str, list[int]] = field(default_factory=dict)  # 버전 → [건수, 이상 건수]
-    days: set[str] = field(default_factory=set)
+    batches: set[str] = field(default_factory=set)
     top: list[tuple[float, str]] = field(default_factory=list)       # (이상 확률, 블록) 상위 몇 개
 
     @property
@@ -225,14 +225,14 @@ class Bucket:
             return None
         return max(self.by_version.items(), key=lambda kv: kv[1][0])[0]
 
-    def add(self, block_id, prob, flag: bool, ver: str, day) -> None:
+    def add(self, block_id, prob, flag: bool, ver: str, batch) -> None:
         self.total += 1
         self.anomalies += int(flag)
         slot = self.by_version.setdefault(ver, [0, 0])
         slot[0] += 1
         slot[1] += int(flag)
-        if day is not None and str(day) != "":
-            self.days.add(str(day))
+        if batch is not None and str(batch) != "":
+            self.batches.add(str(batch))
         if flag:
             try:
                 p = float(prob)
@@ -250,7 +250,7 @@ class Bucket:
 def _recent(con: sqlite3.Connection, earliest: datetime, limit: int):
     """earliest 이후의 판정을 최근 것부터 (시각, 줄). 표는 넣은 순서가 시간 순서라 뒤에서부터 읽다가
     earliest 전 줄이 이어지면 멈춘다."""
-    cur = con.execute("SELECT ts, block_id, day, anomaly_prob, is_anomaly, model_version FROM predictions "
+    cur = con.execute("SELECT ts, block_id, batch, anomaly_prob, is_anomaly, model_version FROM predictions "
                       "ORDER BY rowid DESC LIMIT ?", (limit,))
     older_streak = 0
     for row in cur:
@@ -282,7 +282,7 @@ def buckets(con: sqlite3.Connection, edges: list[tuple[datetime, datetime]], lim
                 if flag is None:
                     b.unknown += 1
                 else:
-                    b.add(row["block_id"], row["anomaly_prob"], flag, _version(row), row["day"])
+                    b.add(row["block_id"], row["anomaly_prob"], flag, _version(row), row["batch"])
     return out
 
 
@@ -309,57 +309,42 @@ def latest_version(con: sqlite3.Connection) -> str | None:
     return None if row is None or row[0] is None else str(row[0])
 
 
-def day_activity(con: sqlite3.Connection, noday_as: str = "", noday_min: int = 1) -> list[tuple[str, datetime | None]]:
-    """판정이 들어온 일차를 들어온 순서대로, 그 일차의 마지막 판정 시각과 함께.
-
-    noday_as 를 주면 day 없이(NULL·빈 값) 들어온 판정도 noday_min 건 이상일 때 그 일차로 친다.
-    ② 송신기가 --file data/day_drift.csv 로 보낸 변형 배치는 day 가 비어 있기 때문이다.
-    """
+def batch_activity(con: sqlite3.Connection) -> list[tuple[str, datetime | None]]:
+    """판정이 들어온 배치를 들어온 순서대로, 그 배치의 마지막 판정 시각과 함께.
+    batch 가 비어 있는 판정(샘플·시험)은 배치가 아니므로 넣지 않는다."""
     if not has_table(con, "predictions"):
         return []
-    spans: dict[str, list[int]] = {}   # 일차 → [처음 rowid, 마지막 rowid]
-    for r in con.execute("SELECT day, MIN(rowid) AS first, MAX(rowid) AS last FROM predictions "
-                         "WHERE day IS NOT NULL AND day <> '' GROUP BY day"):
-        spans[str(r["day"])] = [r["first"], r["last"]]
-    if noday_as:
-        r = con.execute("SELECT COUNT(*) AS n, MIN(rowid) AS first, MAX(rowid) AS last FROM predictions "
-                        "WHERE day IS NULL OR day = ''").fetchone()
-        if r["n"] and r["n"] >= noday_min:
-            old = spans.get(noday_as)
-            spans[noday_as] = [min(old[0], r["first"]), max(old[1], r["last"])] if old else [r["first"], r["last"]]
     out = []
-    for day, (_, last) in sorted(spans.items(), key=lambda kv: kv[1][0]):
-        ts = con.execute("SELECT ts FROM predictions WHERE rowid=?", (last,)).fetchone()
-        out.append((day, parse_ts(ts[0]) if ts else None))
+    for r in con.execute("SELECT batch, MAX(rowid) AS last FROM predictions "
+                         "WHERE batch IS NOT NULL GROUP BY batch ORDER BY MIN(rowid)").fetchall():
+        ts = con.execute("SELECT ts FROM predictions WHERE rowid=?", (r["last"],)).fetchone()
+        out.append((str(r["batch"]), parse_ts(ts[0]) if ts else None))
     return out
 
 
-def drift_checked_days(con: sqlite3.Connection) -> set[str]:
+def drift_checked_batches(con: sqlite3.Connection) -> set[str]:
     if not has_table(con, "drift"):
         return set()
-    return {str(r[0]) for r in con.execute("SELECT DISTINCT day FROM drift WHERE day IS NOT NULL")}
+    return {str(r[0]) for r in con.execute("SELECT DISTINCT batch FROM drift WHERE batch IS NOT NULL")}
 
 
 def drift_checked_at(con: sqlite3.Connection) -> dict[str, datetime | None]:
-    """일차 → 마지막으로 드리프트를 잰 시각. 24시간 운영에서 같은 일차가 다음 바퀴에 다시 들어오면 다시 재려고."""
+    """배치 → 마지막으로 드리프트를 잰 시각. 24시간 운영에서 같은 배치가 다음 바퀴에 다시 들어오면 다시 재려고."""
     if not has_table(con, "drift"):
         return {}
     out: dict[str, datetime | None] = {}
-    for r in con.execute("SELECT day, ts FROM drift WHERE day IS NOT NULL"):
-        day, ts = str(r[0]), parse_ts(r[1])
-        old = out.get(day)
-        out[day] = ts if old is None or (ts is not None and ts > old) else old
+    for r in con.execute("SELECT batch, ts FROM drift WHERE batch IS NOT NULL"):
+        batch, ts = str(r[0]), parse_ts(r[1])
+        old = out.get(batch)
+        out[batch] = ts if old is None or (ts is not None and ts > old) else old
     return out
 
 
-def rows_after(con: sqlite3.Connection, day: str, since: datetime | None, need: int, noday_as: str = "") -> bool:
-    """그 일차의 판정이 since 뒤에 need 건 이상 새로 들어왔는가 (뒤에서 need 번째 판정의 시각으로 본다)."""
+def rows_after(con: sqlite3.Connection, batch: str, since: datetime | None, need: int) -> bool:
+    """그 배치의 판정이 since 뒤에 need 건 이상 새로 들어왔는가 (뒤에서 need 번째 판정의 시각으로 본다)."""
     if since is None or not has_table(con, "predictions"):
         return False
-    if noday_as and day == noday_as:
-        cond, args = "(day IS NULL OR day = '' OR CAST(day AS TEXT) = ?)", (day,)
-    else:
-        cond, args = "CAST(day AS TEXT) = ?", (str(day),)
+    cond, args = "CAST(batch AS TEXT) = ?", (str(batch),)
     row = con.execute(f"SELECT ts FROM predictions WHERE {cond} ORDER BY rowid DESC LIMIT 1 OFFSET ?",
                       (*args, max(need, 1) - 1)).fetchone()
     ts = parse_ts(row[0]) if row else None
@@ -367,18 +352,18 @@ def rows_after(con: sqlite3.Connection, day: str, since: datetime | None, need: 
 
 
 def prune_before(con: sqlite3.Connection, table: str, cutoff: datetime, chunk: int = 5000,
-                 keep_days: tuple[str, ...] = ()) -> int:
+                 keep_batches: tuple[str, ...] = ()) -> int:
     """cutoff 보다 오래된 줄을 앞에서부터 지운다 (24시간 운영의 보관 기간). 지운 줄 수.
 
     표는 넣은 순서가 시간 순서라 앞에서부터 읽다가 처음으로 새 줄(또는 시각을 못 읽는 줄)을 만나면 멈춘다.
     시각 형식이 섞여 있어도(② 'YYYY-MM-DD HH:MM:SS', ISO) 파이썬에서 읽어 비교한다. 다른 서비스가 오래 기다리지 않게 조금씩 지운다.
-    keep_days 의 일차(= 배치) 줄은 오래돼도 남긴다 (④ 재학습이 최근 배치의 판정·정답을 읽는다).
+    keep_batches 의 줄은 오래돼도 남긴다 (④ 재학습이 최근 배치의 판정·정답을 읽는다).
     """
     col = PRUNE_COLUMNS[table]               # 정해진 표만 (이름을 밖에서 받지 않는다)
     if not has_table(con, table):
         return 0
-    keep = tuple(str(d) for d in keep_days)
-    spare = f" AND (day IS NULL OR CAST(day AS TEXT) NOT IN ({', '.join('?' * len(keep))}))" if keep else ""
+    keep = tuple(str(d) for d in keep_batches)
+    spare = f" AND (batch IS NULL OR CAST(batch AS TEXT) NOT IN ({', '.join('?' * len(keep))}))" if keep else ""
     deleted = 0
     after = 0                                # 남긴 줄을 다시 읽지 않도록 여기서부터 읽는다
     while True:
@@ -402,33 +387,33 @@ def prune_before(con: sqlite3.Connection, table: str, cutoff: datetime, chunk: i
 
 
 def recent_batches(con: sqlite3.Connection, count: int) -> tuple[str, ...]:
-    """판정이 들어온 숫자 일차(= 배치) 가운데 가장 큰 것부터 count 개. 지금 보내는 배치가 다음 재학습의 감지 배치가 된다."""
+    """판정이 들어온 배치 가운데 가장 큰 것부터 count 개. 지금 보내는 배치가 다음 재학습의 감지 배치가 된다."""
     if count <= 0 or not has_table(con, "predictions"):
         return ()
-    row = con.execute("SELECT MAX(CAST(day AS INTEGER)) FROM predictions "
-                      "WHERE day IS NOT NULL AND CAST(day AS TEXT) GLOB '[0-9]*'").fetchone()
+    row = con.execute("SELECT MAX(CAST(batch AS INTEGER)) FROM predictions "
+                      "WHERE batch IS NOT NULL AND CAST(batch AS TEXT) GLOB '[0-9]*'").fetchone()
     if not row or row[0] is None:
         return ()
     top = int(row[0])
     return tuple(str(d) for d in range(max(top - count + 1, 1), top + 1))
 
 
-def drift_row(con: sqlite3.Connection, day: str) -> dict | None:
-    """그 일차의 가장 최근 드리프트 기록."""
+def drift_row(con: sqlite3.Connection, batch: str) -> dict | None:
+    """그 배치의 가장 최근 드리프트 기록."""
     if not has_table(con, "drift"):
         return None
-    row = con.execute("SELECT * FROM drift WHERE CAST(day AS TEXT)=? ORDER BY rowid DESC LIMIT 1",
-                      (str(day),)).fetchone()
+    row = con.execute("SELECT * FROM drift WHERE CAST(batch AS TEXT)=? ORDER BY rowid DESC LIMIT 1",
+                      (str(batch),)).fetchone()
     return dict(row) if row else None
 
 
-def drift_judged(con: sqlite3.Connection, day: str, ts) -> list[tuple[str, bool]]:
-    """같은 검사(ts·day)에서 ④ 가 판정한 항목과 넘었는지. ④ 의 drift_items 표(④ 제안, 합의 전)가 없으면 [].
+def drift_judged(con: sqlite3.Connection, batch: str, ts) -> list[tuple[str, bool]]:
+    """같은 검사(ts·batch)에서 ④ 가 판정한 항목과 넘었는지. ④ 의 drift_items 표(④ 제안, 합의 전)가 없으면 [].
 
     임계값이 없어 거리만 기록한 항목(exceeded NULL)은 판정 항목이 아니라 뺀다.
     """
     if ts is None or not has_table(con, "drift_items"):
         return []
-    rows = con.execute("SELECT name, exceeded FROM drift_items WHERE CAST(day AS TEXT)=? AND ts=? "
-                       "AND exceeded IS NOT NULL ORDER BY rowid", (str(day), str(ts))).fetchall()
+    rows = con.execute("SELECT name, exceeded FROM drift_items WHERE CAST(batch AS TEXT)=? AND ts=? "
+                       "AND exceeded IS NOT NULL ORDER BY rowid", (str(batch), str(ts))).fetchall()
     return [(str(r[0]), bool(r[1])) for r in rows]

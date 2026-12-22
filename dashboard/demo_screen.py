@@ -3,7 +3,7 @@
 실행(송신·재학습·롤백)은 시연 서버와 Airflow 가 한다. 이 탭은 상태를 읽고, 버튼을 누르면 /run/<이름> 만 부른다.
 - DEMO_URL         시연 서버 주소 (예: http://host.docker.internal:8600). 비어 있으면 "연결 안 됨"
 - DEMO_STATE_FILE  시연 서버 없이 화면을 확인할 때 쓰는 /state 응답 JSON (읽기 전용, 버튼은 꺼짐)
-DB 의 day 칸은 배치 번호다. 화면에는 "배치" 로 적는다. day 가 비어 있는 판정은 배치가 아니다.
+시연 서버 응답의 batch(예전 이름 day) 는 배치 번호다. 비어 있는 판정은 배치가 아니다.
 """
 from __future__ import annotations
 
@@ -97,6 +97,12 @@ def batch_text(text):
     return re.sub(r'\s*·\s*실행 \S+$', '', text)
 
 
+def batch_of(row):
+    """시연 서버 응답의 배치 번호 (12/22 batch 로 이름이 바뀌기 전에는 day)."""
+    value = row.get('batch', row.get('day'))
+    return None if value in (None, '') else value
+
+
 def version(value):
     return '—' if value in (None, '') else f'v{value}'
 
@@ -128,7 +134,7 @@ def drift_matrix(cycles):
             continue
         count = sum(1 for i in items if i.get('exceeded'))
         detected = count >= S.DRIFT_MIN_EXCEEDED
-        row, hit = {'배치': f"배치 {cycle.get('day')} · {'감지' if detected else '없음'}"}, {'배치': detected}
+        row, hit = {'배치': f"배치 {batch_of(cycle)} · {'감지' if detected else '없음'}"}, {'배치': detected}
         for item in items:
             row[item['name']] = f"{item['distance'] / item['threshold']:.1f}배"
             hit[item['name']] = bool(item.get('exceeded'))
@@ -145,7 +151,8 @@ def bins_frame(bins):
     frame['시각'] = pd.to_datetime(frame['t'], unit='s', utc=True).dt.tz_convert('Asia/Seoul').dt.tz_localize(None)
     frame['이상 비율'] = frame['k'] / frame['n']
     frame['모델'] = frame['v'].map(version)
-    frame['구간'] = frame['d'].map(lambda d: '배치 밖' if d is None or pd.isna(d) else f'배치 {int(d)}')
+    batch = frame['d'] if 'd' in frame else (frame['b'] if 'b' in frame else pd.Series([None] * len(frame), index=frame.index))
+    frame['구간'] = batch.map(lambda d: '배치 밖' if d is None or pd.isna(d) else f'배치 {int(d)}')
     return frame
 
 
@@ -265,7 +272,7 @@ def stage_grid(cycles, bad):
     rows = []
     for cycle in cycles:
         stages = cycle.get('stages') or []
-        rows.append(f"<tr><td class='row-head'>배치 {html.escape(str(cycle.get('day')))}</td>"
+        rows.append(f"<tr><td class='row-head'>배치 {html.escape(str(batch_of(cycle)))}</td>"
                     + ''.join(_cell(s) for s in stages) + '<td></td>' * (width - len(stages)) + '</tr>')
     if bad.get('start'):
         steps = [{'n': '나쁜 모델 투입', 's': 'done', 't': f"{version(bad.get('from'))} → {version(bad.get('bad'))}"},
@@ -347,7 +354,7 @@ def feed_list(feed):
         tag = ("<span class='demo-tag' style='background:#fff5f5;color:#e03131'>이상</span>" if flag == 1 else
                "<span class='demo-tag' style='background:#ebfbee;color:#2b8a3e'>정상</span>" if flag == 0 else
                "<span class='demo-tag' style='background:#f1f3f5;color:#495057'>판정 없음</span>")
-        where = f"배치 {row['day']}" if row.get('day') not in (None, '') else '배치 밖'
+        where = f"배치 {batch_of(row)}" if batch_of(row) is not None else '배치 밖'
         prob = f" · 확률 {row['prob']:.3f}" if isinstance(row.get('prob'), (int, float)) else ''
         lines = '<br>'.join(html.escape(str(line))[:160] for line in (row.get('lines') or [])[:3])
         items.append(f"<div>{tag}<b>{html.escape(str(row.get('block') or ''))}</b> <small>{where} · {version(row.get('v'))}{prob}</small>"

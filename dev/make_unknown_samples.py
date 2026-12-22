@@ -1,26 +1,28 @@
 """미지 템플릿 · 깨진 입력 시연 파일을 만든다 (평가서 2-5 · 3-2, 장애·복구 시연).
 
-일차 파일 앞부분을 복사해 일부 블록에
+배치 파일 앞부분을 복사해 일부 블록에
   - 학습에 없던 템플릿 열(E30, E31)을 넣고 → API 가 202 보류, quarantine(unknown_template)
   - broken=1 표시를 붙여 → 송신기가 음수 값을 보내 422 거절, quarantine(invalid_input)
-나머지는 원래 블록 그대로라 정상 판정된다.
+나머지는 원래 블록 그대로라 정상 판정된다. --file 로 보내므로 batch 칸은 비어 있다 (드리프트·재학습에 쓰이지 않음).
 
-사용 예 (저장소 루트, ① data_prep.split 으로 data/day_XX.csv 가 있는 상태)
-    python dev/make_unknown_samples.py --day 3 --rows 600 --unknown 0.10 --broken 0.03
-    python streamer/send.py --file data/day_unknown.csv --rate 20
+사용 예 (저장소 루트, data/batches/ 가 있는 상태)
+    python dev/make_unknown_samples.py --batch 4 --rows 600 --unknown 0.10 --broken 0.03
+    python streamer/send.py --file data/unknown_samples.csv --rate 20
 """
 
 import argparse
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from streamer.send import load_batch  # noqa: E402
 
-def make(src: Path, rows: int, unknown: float, broken: float, seed: int) -> pd.DataFrame:
-    df = pd.read_csv(src)
-    if "seq" in df.columns:
-        df = df.sort_values("seq", kind="stable")
+
+def make(df: pd.DataFrame, rows: int, unknown: float, broken: float, seed: int) -> pd.DataFrame:
+    """배치 블록 표(block_id, E1~E29, label)의 앞 rows 건으로 시연 파일을 만든다."""
     df = df.head(rows).reset_index(drop=True)
     rng = np.random.default_rng(seed)
     n = len(df)
@@ -38,16 +40,16 @@ def make(src: Path, rows: int, unknown: float, broken: float, seed: int) -> pd.D
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="미지 템플릿·깨진 입력 시연 파일 만들기")
-    ap.add_argument("--day", type=int, default=3, help="바탕이 될 일차 (조용한 날 3·7·8 권장)")
-    ap.add_argument("--data-dir", type=Path, default=Path("data"))
+    ap.add_argument("--batch", type=int, default=4, help="바탕이 될 배치 (이상이 적은 4 권장)")
+    ap.add_argument("--batches-dir", type=Path, default=None, help="배치 폴더 (기본 data/batches)")
     ap.add_argument("--rows", type=int, default=600)
     ap.add_argument("--unknown", type=float, default=0.10, help="미지 템플릿을 넣을 블록 비율")
     ap.add_argument("--broken", type=float, default=0.03, help="깨진 입력으로 보낼 블록 비율")
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--out", type=Path, default=None, help="기본 data/day_unknown.csv")
+    ap.add_argument("--out", type=Path, default=Path("data/unknown_samples.csv"))
     args = ap.parse_args()
-    df = make(args.data_dir / f"day_{args.day:02d}.csv", args.rows, args.unknown, args.broken, args.seed)
-    out = args.out or args.data_dir / "day_unknown.csv"
+    df = make(load_batch(args.batch, args.batches_dir, args.rows), args.rows, args.unknown, args.broken, args.seed)
+    out = args.out
     df.to_csv(out, index=False)
     print(f"{out}: {len(df)}건 · 미지 템플릿 {(df['E30'] > 0).sum()}건 · 깨진 입력 {int(df['broken'].sum())}건")
 

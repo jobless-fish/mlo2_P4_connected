@@ -188,6 +188,9 @@ class Registry:
         if row is None:
             raise ValueError('등록 데이터를 찾을 수 없습니다.')
         metadata = dict(row)
+        if 'day' in json.loads(metadata['mapping']):   # 일차는 배치와 다른 값이라 바꿔 읽지 않는다
+            raise ValueError('옛 일차(day) 기준으로 등록한 자료입니다. 배치 기준 파일로 다시 등록해 주세요. '
+                             '원본 파일은 그대로 보관되어 있습니다.')
         raw = (self.uploads / metadata['file_key']).read_bytes()
         _, records = parse_table(raw, metadata['suffix'], metadata['encoding'], metadata['delimiter'])
         return metadata, normalize(records, json.loads(metadata['mapping']), json.loads(metadata['bool_values']))

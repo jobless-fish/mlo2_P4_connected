@@ -39,6 +39,17 @@ def _has_table(connection, name):
     return connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
 
 
+def unit_column(connection, table):
+    """배치 번호 칸 이름. 새 DB 는 batch, 12/22 이전 DB 는 day(일차, 배치와 다른 값)."""
+    if not _has_table(connection, table):
+        return None
+    columns = [row[1] for row in connection.execute(f'PRAGMA table_info({table})')]
+    return 'batch' if 'batch' in columns else ('day' if 'day' in columns else None)
+
+
+UNIT_LABEL = {'batch': '배치', 'day': '일차'}
+
+
 def _rate(part, whole):
     return part / whole if whole else None
 
@@ -80,8 +91,10 @@ def realtime(path, minutes=60, bucket_seconds=60, now=None, feed=50):
                 'anomalies': row['anomalies'] if known else None,
                 'rate': _rate(row['anomalies'], known) if row else None,
                 'mean_prob': row['mean_prob'] if row else None})
+        unit = unit_column(db, 'predictions')
+        result['unit'] = UNIT_LABEL.get(unit)
         result['anomalies'] = [dict(row) for row in db.execute(f"""
-            SELECT ts, block_id, day, anomaly_prob, model_version FROM predictions
+            SELECT ts, block_id, {unit or 'NULL'} AS batch, anomaly_prob, model_version FROM predictions
             WHERE is_anomaly = 1 AND {EPOCH} >= ? AND {EPOCH} < ?
             ORDER BY {EPOCH} DESC, rowid DESC LIMIT ?""", (start, end, feed))]
         result['probabilities'] = [row[0] for row in db.execute(f"""
@@ -110,7 +123,8 @@ def cumulative(path):
             SUM(CASE WHEN is_anomaly = 1 THEN 1 ELSE 0 END) AS anomalies,
             COUNT(DISTINCT block_id) AS blocks, MIN(ts) AS first_ts, MAX(ts) AS last_ts
             FROM predictions""").fetchone())
-        result = {'totals': totals, 'by_date': [], 'by_day': [], 'by_model': [],
+        unit, label_unit = unit_column(db, 'predictions'), unit_column(db, 'labels')
+        result = {'totals': totals, 'by_date': [], 'by_batch': [], 'unit': UNIT_LABEL.get(unit), 'by_model': [],
                   'confusion': None, 'labels': None, 'alerts_by_kind': [], 'alert_error': None}
         result['by_date'] = [dict(row) for row in db.execute("""
             SELECT date(ts, '+9 hours') AS date, COUNT(*) AS total,
@@ -124,16 +138,18 @@ def cumulative(path):
                 MIN(ts) AS first_ts, MAX(ts) AS last_ts
             FROM predictions GROUP BY 1 ORDER BY MIN(rowid)""")]
         has_labels = _has_table(db, 'labels')
-        result['by_day'] = [dict(row) for row in db.execute(f"""
-            WITH p AS (SELECT day, COUNT(*) AS total,
-                    SUM(CASE WHEN is_anomaly IN (0, 1) THEN 1 ELSE 0 END) AS known,
-                    SUM(CASE WHEN is_anomaly = 1 THEN 1 ELSE 0 END) AS anomalies
-                FROM predictions WHERE day IS NOT NULL GROUP BY day)
-            SELECT p.*, {'l.labelled, l.positives' if has_labels else 'NULL AS labelled, NULL AS positives'}
-            FROM p {'''LEFT JOIN (SELECT day, SUM(CASE WHEN label IN (0, 1) THEN 1 ELSE 0 END) AS labelled,
-                    SUM(CASE WHEN label = 1 THEN 1 ELSE 0 END) AS positives
-                FROM labels WHERE day IS NOT NULL GROUP BY day) l ON l.day = p.day''' if has_labels else ''}
-            ORDER BY p.day""")]
+        if unit:
+            joined = has_labels and label_unit == unit
+            result['by_batch'] = [dict(row) for row in db.execute(f"""
+                WITH p AS (SELECT {unit} AS batch, COUNT(*) AS total,
+                        SUM(CASE WHEN is_anomaly IN (0, 1) THEN 1 ELSE 0 END) AS known,
+                        SUM(CASE WHEN is_anomaly = 1 THEN 1 ELSE 0 END) AS anomalies
+                    FROM predictions WHERE {unit} IS NOT NULL GROUP BY {unit})
+                SELECT p.*, {'l.labelled, l.positives' if joined else 'NULL AS labelled, NULL AS positives'}
+                FROM p {f"""LEFT JOIN (SELECT {unit} AS batch, SUM(CASE WHEN label IN (0, 1) THEN 1 ELSE 0 END) AS labelled,
+                        SUM(CASE WHEN label = 1 THEN 1 ELSE 0 END) AS positives
+                    FROM labels WHERE {unit} IS NOT NULL GROUP BY {unit}) l ON l.batch = p.batch""" if joined else ''}
+                ORDER BY p.batch""")]
         if has_labels:
             labels = dict(db.execute("""SELECT COUNT(*) AS total, COUNT(DISTINCT block_id) AS blocks
                 FROM labels""").fetchone())

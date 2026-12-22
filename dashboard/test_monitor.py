@@ -97,7 +97,7 @@ class MonitorTests(unittest.TestCase):
         self.assertAlmostEqual(conf['f1'], .5)
         self.assertEqual(result['totals']['total'], 5)
         self.assertEqual([row['model_version'] for row in result['by_model']], ['1', '2'])
-        day2 = [row for row in result['by_day'] if row['day'] == 2][0]
+        day2 = [row for row in result['by_batch'] if row['batch'] == 2][0]
         self.assertEqual((day2['labelled'], day2['positives']), (4, 2))   # 일차별은 도착한 정답 행 기준
         self.assertEqual(result['by_date'][0]['date'], '2026-12-10')   # KST 날짜
 

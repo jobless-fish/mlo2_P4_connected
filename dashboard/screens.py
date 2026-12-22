@@ -362,19 +362,21 @@ def cumulative_tab():
     with st.container(key='sub-cum'):
         a, b, c = st.columns([1.3, 1.1, .9])
         with a:
-            with panel('cum-day', '재생 일차별 예측 이상률 vs 실제 이상률', '실제 = 그 일차에 도착한 정답 중 이상 비율', height=L.sub):
-                frame = pd.DataFrame(data['by_day'])
+            unit = data.get('unit') or '배치'
+            with panel('cum-day', f'{unit}별 예측 이상률 vs 실제 이상률', f'실제 = 그 {unit}에 도착한 정답 중 이상 비율'
+                       + (' · 12/22 이전 일차 DB' if unit == '일차' else ''), height=L.sub):
+                frame = pd.DataFrame(data['by_batch'])
                 if frame.empty:
                     empty('일차가 기록된 판정이 없습니다.')
                 else:
                     frame['예측 이상률'] = frame.apply(lambda r: r['anomalies'] / r['known'] if r['known'] else None, axis=1)
                     frame['실제 이상률'] = frame.apply(lambda r: r['positives'] / r['labelled'] if r['labelled'] else None, axis=1)
-                    long = frame.melt(id_vars='day', value_vars=['예측 이상률', '실제 이상률'], var_name='항목', value_name='비율').dropna()
+                    long = frame.melt(id_vars='batch', value_vars=['예측 이상률', '실제 이상률'], var_name='항목', value_name='비율').dropna()
                     chart(alt.Chart(long).mark_line(point=True).encode(
-                        x=alt.X('day:O', title='일차', axis=alt.Axis(labelAngle=0)), y=alt.Y('비율:Q', axis=alt.Axis(format='%'), title=None),
+                        x=alt.X('batch:O', title=unit, axis=alt.Axis(labelAngle=0)), y=alt.Y('비율:Q', axis=alt.Axis(format='%'), title=None),
                         color=alt.Color('항목:N', scale=alt.Scale(domain=['예측 이상률', '실제 이상률'], range=[ANOMALY, '#212529']), title=None,
                                         legend=alt.Legend(orient='top')),
-                        tooltip=['day', '항목', alt.Tooltip('비율:Q', format='.2%')]), key='cum_day')
+                        tooltip=[alt.Tooltip('batch:O', title=unit), '항목', alt.Tooltip('비율:Q', format='.2%')]), key='cum_day')
         with b:
             with panel('cum-model', '모델 버전별 판정', '버전이 처음 쓰인 순서', height=L.sub):
                 frame = pd.DataFrame(data['by_model'])
@@ -694,8 +696,10 @@ DRIFT_MIN_EXCEEDED = 2     # drift_signal v2: 핵심 패턴 중 이 개수 이�
 
 
 def drift_patterns(items):
-    """drift_items 에서 판정 항목(임계값이 있는 핵심 패턴)만 검사(ts·day)별로 묶는다."""
+    """drift_items 에서 판정 항목(임계값이 있는 핵심 패턴)만 검사(ts·batch)별로 묶는다."""
     frame = pd.DataFrame(items)
+    if 'batch' not in frame and 'day' in frame:
+        frame = frame.rename(columns={'day': 'batch'})
     if frame.empty or 'threshold' not in frame:
         return pd.DataFrame()
     frame = frame[frame['threshold'].notna()].copy()
@@ -715,6 +719,10 @@ def drift_tab():
         return
     patterns = drift_patterns(item_rows)
     frame = pd.DataFrame(list(reversed(rows)))
+    unit = '배치'
+    if 'batch' not in frame and 'day' in frame:      # 12/22 이전 일차 DB: 배치와 다른 값이라 "일차"로 적는다
+        frame, unit = frame.rename(columns={'day': 'batch'}), '일차'
+        rows = [{**row, 'batch': row.get('day')} for row in rows]
     if not frame.empty:
         frame['검사 순서'] = range(1, len(frame) + 1)
         for key in ('drift_share', 'recall', 'pred_rate', 'true_rate'):
@@ -722,7 +730,7 @@ def drift_tab():
     last = frame.iloc[-1] if not frame.empty else None
     last_items = pd.DataFrame()
     if last is not None and not patterns.empty:
-        last_items = patterns[(patterns['ts'] == last['ts']) & (patterns['day'].astype(str) == str(last['day']))]
+        last_items = patterns[(patterns['ts'] == last['ts']) & (patterns['batch'].astype(str) == str(last['batch']))]
     judged = len(last_items) if not last_items.empty else 4
     threshold = DRIFT_MIN_EXCEEDED / judged
     exceeded = int(last_items['exceeded'].eq(True).sum()) if not last_items.empty else (
@@ -733,7 +741,7 @@ def drift_tab():
                        help=f'핵심 패턴 {judged}개 중 {DRIFT_MIN_EXCEEDED}개 이상이 임계값을 넘으면 드리프트')
         detected = None if last is None or pd.isna(last.get('detected')) else bool(last['detected'])
         cols[1].metric('마지막 판정', '—' if detected is None else ('드리프트' if detected else '정상'), border=True, height=L.kpi,
-                       delta=f"day {last['day']} · {kst(last['ts'])}" if last is not None else None, delta_color='off', delta_arrow='off')
+                       delta=f"{unit} {last['batch']} · {kst(last['ts'])}" if last is not None else None, delta_color='off', delta_arrow='off')
         cols[2].metric('검사 횟수', num(total), border=True, height=L.kpi)
         hits = int(frame['detected'].eq(True).sum()) if not frame.empty and 'detected' in frame else None
         cols[3].metric('드리프트 감지', num(hits), border=True, height=L.kpi)
@@ -749,7 +757,7 @@ def drift_tab():
                     layers = [base.mark_line(color=NORMAL).encode(y=alt.Y('drift_share:Q', scale=alt.Scale(domain=[0, 1]), title='초과 비율', axis=alt.Axis(format='%'))),
                               base.mark_circle(size=70).encode(y='drift_share:Q',
                                   color=alt.condition('datum.detected == true', alt.value(ANOMALY), alt.value(NORMAL)),
-                                  tooltip=['검사 순서', 'day', 'ts', alt.Tooltip('drift_share:Q', format='.0%'), 'detected']),
+                                  tooltip=['검사 순서', alt.Tooltip('batch:N', title=unit), 'ts', alt.Tooltip('drift_share:Q', format='.0%'), 'detected']),
                               alt.Chart(pd.DataFrame({'y': [threshold]})).mark_rule(strokeDash=[4, 3], color=ANOMALY).encode(y='y:Q')]
                     chart(alt.layer(*layers), key='drift_share')
         with right:
@@ -772,11 +780,11 @@ def drift_tab():
                 if frame.empty:
                     empty('검사 기록이 없습니다.')
                 else:
-                    view = frame.iloc[::-1][['검사 순서', 'day', 'ts', 'drift_share', 'detected', 'recall', 'pred_rate', 'true_rate']].copy()
+                    view = frame.iloc[::-1][['검사 순서', 'batch', 'ts', 'drift_share', 'detected', 'recall', 'pred_rate', 'true_rate']].copy()
                     view['ts'] = view['ts'].map(kst)
                     view['detected'] = view['detected'].map(lambda v: '감지' if v in (1, True, '1') else ('없음' if v in (0, False, '0') else '알 수 없음'))
                     table(view, 'drift_table',
-                          {'day': st.column_config.NumberColumn('일차'), 'ts': st.column_config.TextColumn('검사 시각'),
+                          {'batch': st.column_config.TextColumn(unit), 'ts': st.column_config.TextColumn('검사 시각'),
                            'drift_share': st.column_config.NumberColumn('초과 비율', format='percent'),
                            'detected': st.column_config.TextColumn('판정'),
                            'recall': st.column_config.NumberColumn('재현율', format='percent'),
@@ -789,7 +797,7 @@ def drift_tab():
                     empty('리포트 경로가 기록된 검사가 없습니다.')
                 else:
                     chosen = st.selectbox('리포트', list(reports), label_visibility='collapsed', key='drift_report_pick',
-                                          format_func=lambda key: f"day {reports[key]['day']} · {kst(reports[key].get('ts'))}")
+                                          format_func=lambda key: f"{unit} {reports[key]['batch']} · {kst(reports[key].get('ts'))}")
                     directory = os.getenv('DASHBOARD_REPORTS_DIR', str(Path(__file__).resolve().parents[1] / 'reports'))
                     try:
                         html = read_report(chosen, directory)

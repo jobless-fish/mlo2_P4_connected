@@ -22,13 +22,13 @@ EXAMPLE_NORMAL = {
     "block_id": "blk_-1608999687919862906",
     "counts": {"E3": 203, "E5": 10, "E6": 7, "E9": 3, "E11": 3, "E16": 4, "E18": 4,
                "E21": 10, "E22": 1, "E23": 10, "E25": 4, "E26": 10},
-    "day": 5,
+    "batch": 1,
 }
 EXAMPLE_ANOMALY = {
     "block_id": "blk_-3544583377289625738",
     "counts": {"E3": 203, "E5": 3, "E9": 3, "E11": 3, "E20": 1, "E21": 3, "E22": 1,
                "E23": 3, "E26": 3},
-    "day": 5,
+    "batch": 1,
 }
 
 # 모델이 아는 템플릿 E1~E29 (학습 특징과 같은 순서). 판정에 넣는 모양
@@ -36,7 +36,7 @@ EXAMPLE_ANOMALY = {
 EXAMPLE_UNKNOWN = {
     "block_id": "blk_-1608999687919862906",
     "counts": {"E3": 203, "E5": 10, "E26": 10, "E30": 2},
-    "day": 5,
+    "batch": 1,
 }
 
 Counts = create_model(
@@ -73,7 +73,7 @@ class PredictRequest(BaseModel):
     counts: dict[TemplateKey, NonNegInt] = Field(
         description="템플릿별 등장 횟수. 키는 E+숫자, 값은 0 이상 정수. 없는 이벤트는 0. "
                     "E1~E29 밖의 템플릿(예: E30)이 0보다 크면 판정을 보류(202)한다")
-    day: int | None = Field(default=None, ge=1, description="몇 일차 데이터인지 (송신기가 채움)")
+    batch: int | None = Field(default=None, ge=1, description="배치 번호 (1~4, 송신기가 채움). 배치에 속하지 않은 판정은 비워 둔다")
 
 
 class PredictResponse(BaseModel):

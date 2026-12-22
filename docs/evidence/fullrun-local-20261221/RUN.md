@@ -40,21 +40,21 @@
 | monitor_dag | `scheduled__2026-12-21T09:08:30+00:00` | success | 18:09:00 | 18:09:04 | aggregate=success, check_api_health=success, decide_alert=success, rollback=skipped, check_spike=success, send_alert=success |
 | monitor_dag | `scheduled__2026-12-21T09:11:00+00:00` | success | 18:11:30 | 18:11:34 | rollback=skipped, check_api_health=success, aggregate=success, send_alert=success, check_spike=success, decide_alert=success |
 | monitor_dag | `scheduled__2026-12-21T09:15:30+00:00` | success | 18:16:00 | 18:16:04 | rollback=skipped, aggregate=success, check_api_health=success, check_spike=success, decide_alert=success, send_alert=success |
-| drift_dag | `scheduled__2026-12-21T08:52:00+00:00` | success | 17:53:21 | 17:53:22 | pick_day=success, trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped |
-| drift_dag | `scheduled__2026-12-21T08:53:00+00:00` | success | 17:54:00 | 17:54:02 | trigger_train=skipped, run_drift=skipped, decide=skipped, pick_day=success, notify_drift=skipped |
-| drift_dag | `scheduled__2026-12-21T08:54:00+00:00` | success | 17:55:00 | 17:55:01 | pick_day=success, trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped |
-| drift_dag | `scheduled__2026-12-21T08:55:00+00:00` | success | 17:56:00 | 17:56:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped, pick_day=success |
-| drift_dag | `scheduled__2026-12-21T08:56:00+00:00` | success | 17:57:00 | 17:57:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped, pick_day=success |
-| drift_dag | `scheduled__2026-12-21T08:57:00+00:00` | success | 17:58:00 | 17:58:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, pick_day=success, notify_drift=skipped |
-| drift_dag | `scheduled__2026-12-21T08:58:00+00:00` | success | 17:59:00 | 17:59:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped, pick_day=success |
-| drift_dag | `scheduled__2026-12-21T08:59:00+00:00` | success | 18:00:00 | 18:00:01 | pick_day=success, trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped |
-| drift_dag | `scheduled__2026-12-21T09:00:00+00:00` | success | 18:01:00 | 18:01:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped, pick_day=success |
-| drift_dag | `scheduled__2026-12-21T09:01:00+00:00` | success | 18:02:01 | 18:02:02 | trigger_train=skipped, pick_day=success, run_drift=skipped, decide=skipped, notify_drift=skipped |
-| drift_dag | `scheduled__2026-12-21T09:02:00+00:00` | success | 18:03:00 | 18:03:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped, pick_day=success |
-| drift_dag | `scheduled__2026-12-21T09:03:00+00:00` | success | 18:04:00 | 18:04:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped, pick_day=success |
-| drift_dag | `scheduled__2026-12-21T09:04:00+00:00` | success | 18:05:00 | 18:05:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped, pick_day=success |
-| drift_dag | `scheduled__2026-12-21T09:05:00+00:00` | success | 18:06:00 | 18:06:18 | pick_day=success, run_drift=success, notify_drift=success, trigger_train=success, decide=success |
-| drift_dag | `scheduled__2026-12-21T09:06:00+00:00` | success | 18:07:00 | 18:07:02 | pick_day=success, trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped |
+| drift_dag | `scheduled__2026-12-21T08:52:00+00:00` | success | 17:53:21 | 17:53:22 | pick_batch=success, trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped |
+| drift_dag | `scheduled__2026-12-21T08:53:00+00:00` | success | 17:54:00 | 17:54:02 | trigger_train=skipped, run_drift=skipped, decide=skipped, pick_batch=success, notify_drift=skipped |
+| drift_dag | `scheduled__2026-12-21T08:54:00+00:00` | success | 17:55:00 | 17:55:01 | pick_batch=success, trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped |
+| drift_dag | `scheduled__2026-12-21T08:55:00+00:00` | success | 17:56:00 | 17:56:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped, pick_batch=success |
+| drift_dag | `scheduled__2026-12-21T08:56:00+00:00` | success | 17:57:00 | 17:57:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped, pick_batch=success |
+| drift_dag | `scheduled__2026-12-21T08:57:00+00:00` | success | 17:58:00 | 17:58:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, pick_batch=success, notify_drift=skipped |
+| drift_dag | `scheduled__2026-12-21T08:58:00+00:00` | success | 17:59:00 | 17:59:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped, pick_batch=success |
+| drift_dag | `scheduled__2026-12-21T08:59:00+00:00` | success | 18:00:00 | 18:00:01 | pick_batch=success, trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped |
+| drift_dag | `scheduled__2026-12-21T09:00:00+00:00` | success | 18:01:00 | 18:01:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped, pick_batch=success |
+| drift_dag | `scheduled__2026-12-21T09:01:00+00:00` | success | 18:02:01 | 18:02:02 | trigger_train=skipped, pick_batch=success, run_drift=skipped, decide=skipped, notify_drift=skipped |
+| drift_dag | `scheduled__2026-12-21T09:02:00+00:00` | success | 18:03:00 | 18:03:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped, pick_batch=success |
+| drift_dag | `scheduled__2026-12-21T09:03:00+00:00` | success | 18:04:00 | 18:04:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped, pick_batch=success |
+| drift_dag | `scheduled__2026-12-21T09:04:00+00:00` | success | 18:05:00 | 18:05:01 | trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped, pick_batch=success |
+| drift_dag | `scheduled__2026-12-21T09:05:00+00:00` | success | 18:06:00 | 18:06:18 | pick_batch=success, run_drift=success, notify_drift=success, trigger_train=success, decide=success |
+| drift_dag | `scheduled__2026-12-21T09:06:00+00:00` | success | 18:07:00 | 18:07:02 | pick_batch=success, trigger_train=skipped, run_drift=skipped, decide=skipped, notify_drift=skipped |
 | train_dag | `fullrun__initial__20261221T085232` | success | 17:52:37 | 17:53:05 | wait_review=success, train=success, promote=success, record=success, reject=skipped, gate=success, reload_api=success, check_api=success |
 | train_dag | `drift__scheduled__2026-12-21T09:05:00+00:00` | success | 18:06:18 | 18:07:49 | wait_review=success, train=success, record=success, reject=skipped, gate=success, reload_api=success, check_api=success, promote=success |
 
@@ -76,7 +76,7 @@ monitor_dag 는 모두 52번 돌았다 (알림·롤백이 없던 주기는 표�
 |  |  | ″ | email | delivered | 17:57:03 | 3 |
 | 18:03:04 | anomaly | [이상] 최근 30초 5,143건 중 700건(13.6%) · 모델 v1 · 감시 주기 30초 · 예: blk_8793215512798899364, blk_7909998063853409666, bl | slack#alerts | delivered | 18:03:04 | 4 |
 |  |  | ″ | email | delivered | 18:03:04 | 3 |
-| 18:06:17 | drift | [드리프트] 1일차 · 주요 항목 3/4 넘음 (쓰기 멈춤, 삭제 오류, 삭제 뒤 저장) → 재학습 시작 · 실행 drift_dag/scheduled__2026-12-21T09:05:00+00:00 | slack#alerts | delivered | 18:06:17 | 2 |
+| 18:06:17 | drift | [드리프트] 배치 1 · 주요 항목 3/4 넘음 (쓰기 멈춤, 삭제 오류, 삭제 뒤 저장) → 재학습 시작 · 실행 drift_dag/scheduled__2026-12-21T09:05:00+00:00 | slack#alerts | delivered | 18:06:17 | 2 |
 | 18:06:24 | pipeline | [재학습 대기] 배치 1 · 검수 정답이 덜 옴 → 30초마다 다시 확인 (24시간 넘으면 이번 재학습은 건너뜀) · test1 의 val 블록 48,000개 중 검수 정답이 아직 없는 블록이 1, | slack#pipeline | delivered | 18:06:24 | 2 |
 |  |  | ″ | email | delivered | 18:06:24 | 3 |
 | 18:07:46 | model | [승격] v1 → v2 champion · F1 0.993 · API v2 확인 · 실행 train_dag/drift__scheduled__2026-12-21T09:05:00+00:00 | slack#pipeline | delivered | 18:07:46 | 1 |
@@ -100,7 +100,7 @@ monitor_dag 는 모두 52번 돌았다 (알림·롤백이 없던 주기는 표�
 | 17:57:03 | email | [HDFS 운영] [이상] 최근 30초 4,487건 중 193건(4.3%) |
 | 18:03:04 | slack#alerts | (시연) [이상] 최근 30초 5,143건 중 700건(13.6%) · 모델 v1 · 감시 주기 30초 · 예: blk_8793215512798899364, blk_790999806385340966 |
 | 18:03:04 | email | [HDFS 운영] [이상] 최근 30초 5,143건 중 700건(13.6%) |
-| 18:06:17 | slack#alerts | (시연) [드리프트] 1일차 · 주요 항목 3/4 넘음 (쓰기 멈춤, 삭제 오류, 삭제 뒤 저장) → 재학습 시작 · 실행 drift_dag/scheduled__2026-12-21T09:05:00+ |
+| 18:06:17 | slack#alerts | (시연) [드리프트] 배치 1 · 주요 항목 3/4 넘음 (쓰기 멈춤, 삭제 오류, 삭제 뒤 저장) → 재학습 시작 · 실행 drift_dag/scheduled__2026-12-21T09:05:00+ |
 | 18:06:24 | slack#pipeline | (시연) [재학습 대기] 배치 1 · 검수 정답이 덜 옴 → 30초마다 다시 확인 (24시간 넘으면 이번 재학습은 건너뜀) · test1 의 val 블록 48,000개 중 검수 정답이 아직 없는 블 |
 | 18:06:24 | email | [HDFS 운영] [재학습 대기] 배치 1 |
 | 18:07:46 | slack#pipeline | (시연) [승격] v1 → v2 champion · F1 0.993 · API v2 확인 · 실행 train_dag/drift__scheduled__2026-12-21T09:05:00+00:00 |
@@ -128,5 +128,5 @@ monitor_dag 는 모두 52번 돌았다 (알림·롤백이 없던 주기는 표�
 ## 결과
 
 - initial: {"run_id": "fullrun__initial__20261221T085232", "version": "1"}
-- batch1: {"send": {"day": 1, "started": "2026-12-21T08:53:21.389+00:00", "ended": "2026-12-21T09:06:30.306+00:00", "output": ["2026-12-21 09:05:21,258 INFO 진행: 118500건 (이상 3922, 보류 0, 거절 0, 실패 0)", "2026-12-21 09:05:24,103 INFO 진행: 119000건 (이상 3933, 보류 0, 거절 0, 실패 0)", "2026-12-21 09:05:27,191 INFO 진행: 119500건 (이상 3955, 보류 0, 거절 0, 실패 0)", "2026-12-21 09:05:30,218 INFO 진행: 120000건 (이상 3970, 보류 0, 거절 0, 실패 
+- batch1: {"send": {"batch": 1, "started": "2026-12-21T08:53:21.389+00:00", "ended": "2026-12-21T09:06:30.306+00:00", "output": ["2026-12-21 09:05:21,258 INFO 진행: 118500건 (이상 3922, 보류 0, 거절 0, 실패 0)", "2026-12-21 09:05:24,103 INFO 진행: 119000건 (이상 3933, 보류 0, 거절 0, 실패 0)", "2026-12-21 09:05:27,191 INFO 진행: 119500건 (이상 3955, 보류 0, 거절 0, 실패 0)", "2026-12-21 09:05:30,218 INFO 진행: 120000건 (이상 3970, 보류 0, 거절 0, 실패 
 - rollback: {"good": "2", "bad": "3", "alert": {"ts": "2026-12-21T09:08:35+00:00", "message": "[롤백] 경보 비율 100.0% 이상 2주기 연속 → champion v3 → v2 · API v2 확인 · 구간 12-21 18:08:00~18:08:30 KST · 실행 monitor_dag/scheduled__2026-12-21T09:08:00+00:00"}, "api_back": true, "started": "2026-12-21T09:07:51.955+00:00"}

@@ -8,14 +8,14 @@ PARTS = {
 
 # name, part, required fields, optional fields
 KINDS = {
-    'training_data': ('학습·분할 데이터', 'model', ['block_id'], ['day', 'label']),
+    'training_data': ('학습·분할 데이터', 'model', ['block_id'], ['batch', 'label']),
     'experiments': ('모델 실험 비교', 'model', ['model_name'], ['model_version', 'f1', 'precision', 'recall', 'pr_auc', 'alerts_per_1k']),
     'model_history': ('모델 승격·거부·롤백 이력', 'model', ['model_version', 'action'], ['ts', 'alias', 'reason', 'f1']),
-    'predictions': ('블록 판정 결과', 'api', ['block_id', 'anomaly_prob', 'is_anomaly'], ['ts', 'day', 'model_version']),
-    'labels': ('지연 도착 정답', 'api', ['block_id', 'label'], ['day', 'arrived_ts']),
+    'predictions': ('블록 판정 결과', 'api', ['block_id', 'anomaly_prob', 'is_anomaly'], ['ts', 'batch', 'model_version']),
+    'labels': ('지연 도착 정답', 'api', ['block_id', 'label'], ['batch', 'arrived_ts']),
     'alerts': ('알림 이력', 'automation', ['kind', 'message'], ['ts', 'sent_to']),
     'dag_runs': ('DAG 실행 상태', 'automation', ['dag_id', 'state'], ['run_id', 'ts', 'try_number', 'reason']),
-    'drift': ('드리프트·성능 관측', 'drift', ['day', 'drift_share'], ['ts', 'detected', 'recall', 'pred_rate', 'true_rate', 'report_path']),
+    'drift': ('드리프트·성능 관측', 'drift', ['batch', 'drift_share'], ['ts', 'detected', 'recall', 'pred_rate', 'true_rate', 'report_path']),
     # ① 로그 단위 평가 결과 (training.stream_compare → reports/part1/stream/)
     'stream_comparison': ('로그 단위 구성 비교 (comparison.csv)', 'model', ['config'],
                           ['model_type', 'threshold', 'block_f1', 'block_recall', 'block_precision',
@@ -31,7 +31,7 @@ KINDS = {
 }
 
 FIELD_LABELS = {
-    'block_id': '블록 ID', 'day': '재생 일차', 'label': '정답',
+    'block_id': '블록 ID', 'batch': '재생 배치', 'label': '정답',
     'model_name': '모델 이름', 'model_version': '모델 버전', 'f1': 'F1',
     'precision': '정밀도', 'recall': '재현율', 'pr_auc': 'PR-AUC',
     'alerts_per_1k': '1,000건당 이상 판정 수',

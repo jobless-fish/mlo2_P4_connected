@@ -34,9 +34,9 @@ def main():
         run_drift(1, reference)
         changed = frame.copy()
         changed['E5'] = changed['E5'] * 4 + 20
-        current = root/'day_drift.csv'
+        current = root/'batch_02.csv'
         changed.to_csv(current, index=False)
-        detected = run_drift('drift', current)
+        detected = run_drift(2, current)
         print(f'PASS: original draft run_drift generated 2 reports; synthetic changed batch detected={detected}')
 
 

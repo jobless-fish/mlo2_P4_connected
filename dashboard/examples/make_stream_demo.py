@@ -142,7 +142,7 @@ def build(out, blocks=4000, hours=6.0, speed=10.0, seed=7, now=None):
         db.executemany('INSERT INTO block_events VALUES (?,?,?)', [
             (b, e, c) for b, counts in events.items() for e, c in counts.items()])
         db.executemany('INSERT INTO quarantine VALUES (?,?,?,?,?)', quarantine)
-        db.executemany('INSERT INTO predictions (ts, block_id, day, anomaly_prob, is_anomaly, model_version, n_events, reason) '
+        db.executemany('INSERT INTO predictions (ts, block_id, batch, anomaly_prob, is_anomaly, model_version, n_events, reason) '
                        'VALUES (?,?,?,?,?,?,?,?)', predictions)
         db.executemany('INSERT INTO labels VALUES (?,?,?,?)', labels)
         db.executemany('INSERT INTO alerts VALUES (?,?,?,?)', sorted(alerts))

@@ -46,13 +46,15 @@ Docker bridge가 `172.17.0.1`인지 확인한다. 다르면 `.env`의 `AIRFLOW_B
 
 ## 4. 데이터 준비
 
-원본과 운영 데이터는 Git에 없다. ①의 [training/README.md](../training/README.md) 시간순 분할 명령으로 `data/occurrence_split/train.csv`, `data/day_01.csv`~`day_10.csv`를 준비한다. Linux에서는 Python 3.11 환경의 다음 모듈을 사용한다.
+원본과 운영 데이터는 Git에 없다. 앞 120,000블록은 학습용, 나머지 455,061블록은 운영용이고 ④가 배치 4개(120,000 × 3 + 95,061)로 나눈다. Linux에서는 Python 3.11 환경에서 다음을 차례로 실행한다.
 
 ```bash
-python -m data_prep.hdfs.split --raw data/preprocessed/Event_occurrence_matrix.csv
+python -m data_prep.hdfs.split --raw data/preprocessed/Event_occurrence_matrix.csv --out data/occurrence_split
+python -m data_prep.hdfs.split --raw data/preprocessed/Event_traces.csv --out data/traces_split
+python -m monitoring.batches      # data/batches/batch_01~04.csv 와 batch_01~04_truth.csv
 ```
 
-`data/day_drift.csv`는 ④의 변형 배치다. 현재 main에 `monitoring/` 구현이 없으면 ④에게 코드·생성 명령·evidently 버전을 요청한다. 임의 버전이나 예제 데이터를 운영 데이터처럼 넣지 않는다. train·일차 10개·변형 배치 파일이 하나라도 없으면 `up`은 중단한다. 파일의 열·의미는 공통 명세서와 각 담당 README를 따른다.
+`data/occurrence_split/train.csv`, `data/traces_split/train.csv`, 배치 파일 4개와 정답 파일 4개가 하나라도 없으면 `up`은 중단한다. 임의 값이나 예제 데이터를 운영 데이터처럼 넣지 않는다. 파일의 열·의미는 공통 명세서와 각 담당 README를 따른다.
 
 ## 5. 설치·시작·첫 학습
 
@@ -111,7 +113,7 @@ k3s kubectl -n hdfs get cronjob replay
 
 대시보드 이미지에는 wget이 없으므로 같은 연결 검사를 Python 표준 라이브러리로 한다. Airflow→k3s 연결이 안 되면 host-gateway·서버 iptables를 확인하고 서버 기본 IP로 시험해 결과를 기록한다.
 
-정각에 기본 648건을 0.2건/초로 약 54분 동안 보내고 `reports/replay/state.json`을 갱신한다. sending→done, 판정 증가, 다음 변형 배치 시각을 확인한다. 파일이 없거나 손상되면 화면의 재생 줄은 생략된다. 표시된 재생 칸의 날짜·KST 시각(DB·재생 상태 파일 저장은 UTC)을 보고 최신 상태인지 판단한다.
+정각에 기본 648건을 0.2건/초로 약 54분 동안 보내고 `reports/replay/state.json`을 갱신한다. sending→done, 판정 증가를 확인한다. 파일이 없거나 손상되면 화면의 재생 줄은 생략된다. 표시된 재생 칸의 날짜·KST 시각(DB·재생 상태 파일 저장은 UTC)을 보고 최신 상태인지 판단한다.
 
 수동 재생은 예약 작업과 겹치지 않을 때만 사용한다. 수동 Job은 CronJob의 Forbid 제약 밖에서 실행된다.
 
@@ -153,4 +155,4 @@ AIRFLOW_IMAGE_NAME=hdfs-airflow:team docker compose -f compose.airflow.yml stop
 
 진행 중인 Job은 suspend만으로 종료되지 않는다. 중지 전 get jobs로 확인한다. update는 `git pull --ff-only`를 쓰므로 로컬 변경·분기가 있으면 먼저 Git 상태를 정리한다. DB·reports·MLflow 저장 폴더·.env를 삭제하지 않는다. 재부팅 후 5분 내 자동 복구는 실제 서버에서 별도 검증한다.
 
-팀 공유용 안내: “⑤ 서버 설정 구현을 part5-dashboard에 반영했습니다. 운영 경로는 /srv/hdfs-ops이며 실행·D1 절차는 docs/OPERATIONS-24H.md입니다. ① 데이터·모델 준비, ② 모델 로드·롤백 연결, ③ Compose↔k3s 감시·D1 내보내기, ④ monitoring 구현·변형 배치·패키지 버전 확정을 함께 확인해야 합니다. 서버 배포·장시간 재생·D1 실전송·재부팅 검증 완료 여부는 검증 보고서를 기준으로 봐 주세요.”
+팀 공유용 안내: “⑤ 서버 설정 구현을 part5-dashboard에 반영했습니다. 운영 경로는 /srv/hdfs-ops이며 실행·D1 절차는 docs/OPERATIONS-24H.md입니다. ① 데이터·모델 준비, ② 모델 로드·롤백 연결, ③ Compose↔k3s 감시·D1 내보내기, ④ monitoring 구현·배치 파일·패키지 버전 확정을 함께 확인해야 합니다. 서버 배포·장시간 재생·D1 실전송·재부팅 검증 완료 여부는 검증 보고서를 기준으로 봐 주세요.”

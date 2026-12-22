@@ -1,6 +1,6 @@
 # ② API·송신 (담당: 박준범)
 
-champion 모델로 HDFS 블록을 판정하는 FastAPI 서버와, 일차 파일을 한 건씩 보내는 송신기다.
+champion 모델로 HDFS 블록을 판정하는 FastAPI 서버와, 배치 파일을 보내는 송신기다.
 기준 문서: 파트별 상세기획서 4장, 수정안 #4·#5·#7.
 
 ## 상태 (2026-12-10, 팀 공통 명세서 v1.0 반영)
@@ -13,7 +13,7 @@ champion 모델로 HDFS 블록을 판정하는 FastAPI 서버와, 일차 파일�
 | 특징 목록 계약 (명세서 6-2) | 시험 추가 | `tests/test_features_contract.py`가 명세서 목록, 금지 열, ①의 `FEATURES`와 비교 |
 | MLflow champion 로드, 기준값 태그 읽기 | 구현·로컬 검증 | MLflow 3.18.1 서버에 임시 모델 등록 후 API가 버전 1을 로드 |
 | 무중단 교체 `/reload` | 구현·로컬 검증 | champion을 버전 2(기준값 0.0)로 바꾼 뒤 `/reload` → 버전 1→2, 모든 블록 이상 판정 |
-| 송신기 (속도, 재시도 1·2·4초, 정답 분리) | 구현·로컬 검증 | 5일차 2,000건 전송, 실패 0, 이상 판정 96건(4.80%) = 실제 이상 96건 |
+| 송신기 (속도, 재시도 1·2·4초, 정답 분리) | 구현·검증 | 배치 1 120,000블록 전송, 실패 0 (아래 "배치 송신") |
 | API 중단 중 송신 | 로컬 검증 | 송신 중 API를 12초 중지 → 2건 건너뛰고 계속 송신, 재기동 후 자동 로드 |
 | 응답시간 측정 (요구사항 R3) | 구현 | 응답 헤더 `X-Process-Time-ms`, 송신기 p50/p95 출력 (로컬 p50 약 15ms) |
 | Docker 이미지 빌드, compose 편입 | 미검증 | 이 PC에서 Docker를 실행하지 않음. ⑤와 함께 확인 |
@@ -31,9 +31,8 @@ champion 모델로 HDFS 블록을 판정하는 FastAPI 서버와, 일차 파일�
 | `api/db.py` | `db/ops.db`의 `predictions`, `labels` 표 (명세서 8-1과 같은 열). WAL + busy_timeout. 경로는 `OPS_DB` → `DB_PATH` → `db/ops.db` 순 |
 | `api/features.py` | E1~E29 순서. API 이미지는 `api/`만 담으므로 여기에 두고, ①의 목록과 같은지는 시험으로 확인한다 |
 | `api/Dockerfile`, `api/requirements.txt` | API 이미지 |
-| `streamer/send.py` | 일차 파일 → `/predict` 1건씩, 또는 배치 파일 → `/predict/batch`(save=true) 1,000건씩 (`--batch`). 정답은 `labels` 표에 따로 |
+| `streamer/send.py` | 배치 파일(`--batch N`) → `/predict/batch`(save=true) 1,000건씩, `--single` 이면 `/predict` 1건씩. 샘플 파일은 `--file`. 정답은 `labels` 표에 따로 |
 | `streamer/export_csv.py` | `ops.db` → 대시보드 등록용 CSV (`predictions`, `labels`, 시각은 ISO UTC `Z`) |
-| `dev/make_dev_data.py` | [임시] ①의 split.py 전까지 쓸 분할 파일 (기획서 3-2와 같은 규칙) |
 | `dev/make_dummy_model.py` | [임시] ①의 모델 전까지 쓸 모델을 MLflow에 등록하고 champion 지정 |
 | `tests/test_api.py` | 단위 테스트 13개 (MLflow 없이 동작) |
 | `tests/test_features_contract.py` | 특징 목록 계약 시험 4개 |
@@ -50,20 +49,20 @@ python -m venv .venv
 # 2) MLflow 서버 (아티팩트를 HTTP로 내려주는 방식)
 .venv/Scripts/mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri sqlite:///mlflow.db --artifacts-destination ./mlartifacts
 
-# 3) 다른 창에서: 임시 데이터·모델 (①의 결과가 나오면 생략)
+# 3) 다른 창에서: 배치 파일과 임시 모델 (①의 모델이 등록돼 있으면 make_dummy_model 은 생략)
 $env:MLFLOW_TRACKING_URI="http://127.0.0.1:5000"
-.venv/Scripts/python dev/make_dev_data.py --matrix "<HDFS_v1 압축 푼 폴더>/preprocessed/Event_occurrence_matrix.csv"
+.venv/Scripts/python -m monitoring.batches          # data/traces_split/test.csv → data/batches/batch_01~04
 .venv/Scripts/python dev/make_dummy_model.py
 
 # 4) API
 .venv/Scripts/python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
 #    → http://localhost:8000/docs 에서 Try it out
 
-# 5) 다른 창에서: 송신 (수정안 시연 설정)
-.venv/Scripts/python streamer/send.py --day 5 --rate 10 --limit 2000 --api http://localhost:8000
+# 5) 다른 창에서: 송신 (배치 1 앞 2,000건을 한 건씩)
+.venv/Scripts/python streamer/send.py --batch 1 --single --rate 10 --limit 2000 --api http://localhost:8000
 
 # 6) 대시보드 등록용 CSV
-.venv/Scripts/python streamer/export_csv.py --out reports/part2 --day 5
+.venv/Scripts/python streamer/export_csv.py --out reports/part2 --batch 1
 ```
 
 ## 다른 파트에 전달할 것
@@ -114,40 +113,45 @@ $env:MLFLOW_TRACKING_URI="http://127.0.0.1:5000"
 - 미지 템플릿 값이 0 이면 없는 것으로 보고 판정한다. `/predict/batch` 는 `save=true` 일 때만 quarantine 에 기록
 - 송신기는 202·422 를 재시도하지 않고 **판정 · 보류 · 거절 · 실패**를 따로 센다 (실패만 API 장애)
 
-시연 (저장소 루트, data/day_XX.csv 가 있는 상태)
+시연 (저장소 루트, data/batches/ 가 있는 상태)
 ```
-python dev/make_unknown_samples.py --day 3 --rows 600 --unknown 0.10 --broken 0.03
-python streamer/send.py --file data/day_unknown.csv --rate 20
+python dev/make_unknown_samples.py --batch 4 --rows 600 --unknown 0.10 --broken 0.03
+python streamer/send.py --file data/unknown_samples.csv --rate 20
 ```
-12/14 확인 (3일차 앞 600건, 시연용 RF 모델): 판정 522 · 보류(미지 템플릿) 60 · 거절(깨진 입력) 18 · 실패 0
-→ quarantine `unknown_template` 60행 · `invalid_input` 18행, predictions 522행 (합 600)
+600건이면 판정 522 · 보류(미지 템플릿) 60 · 거절(깨진 입력) 18 로 나뉜다
+→ quarantine `unknown_template` 60행 · `invalid_input` 18행, predictions 522행 (합 600). `batch` 칸은 비어 있어 드리프트 검사·재학습에 쓰이지 않는다
 
-## Day 4 실측 (`streamer/measure.py`)
+## 배치 실측 (`streamer/measure.py`)
 
 ```
-python streamer/measure.py                 # day 1~10, /predict/batch, DB에 안 남김 (약 25초)
-python streamer/measure.py --mode single   # 송신기처럼 1건씩 (응답시간 측정용, predictions 기록됨)
+python streamer/measure.py                 # 배치 1~4, /predict/batch, DB에 안 남김
+python streamer/measure.py --mode single   # 1건씩 (응답시간 측정용, predictions 기록됨)
 ```
 
 결과는 `reports/part2/measure.csv`·`measure.md`. 알림·롤백 기준은 ③과 같은 환경 변수(ALERT_RATE, ALERT_MIN_ANOMALIES, ROLLBACK_RATE)를 읽는다.
 
-2026-12-10 실측: ① part1-model 3454f38 랜덤 포레스트 champion v1 (기준값 0.5), 로컬 MLflow + 이 API
+2026-12-22 실측 (그 배치를 받을 때의 champion 으로 판정, 기준값 0.4):
 
-| 일차 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 전체 |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 실제 이상 | 3.97% | 3.63% | 1.50% | 2.97% | 5.32% | 2.14% | 1.21% | 0.90% | 1.32% | 1.73% | 2.47% |
-| 판정 이상 | 3.87% | 3.63% | 1.50% | 2.99% | 5.31% | 1.93% | 0.93% | 0.69% | 1.18% | 1.73% | 2.38% |
-| recall | 0.974 | 1.000 | 0.997 | 1.000 | 0.998 | 0.904 | 0.767 | 0.772 | 0.894 | 1.000 | 0.962 |
+| 배치 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| 판정한 모델 | v1 (최초) | v2 (배치 1 재학습) | v2 | v2 |
+| 건수 | 120,000 | 120,000 | 120,000 | 95,061 |
+| 실제 이상 | 2.78% | 1.92% | 3.44% | 1.27% |
+| 판정 이상 | 3.31% | 2.88% | 3.53% | 1.58% |
+| precision | 0.841 | 0.666 | 0.970 | 0.759 |
+| recall | 1.000 | 0.998 | 0.996 | 0.942 |
+| f1 | 0.914 | 0.799 | 0.983 | 0.841 |
 
-- precision 전체 0.999, f1 0.980, 230,025건 실패 0
-- 알림 기준 4%: 5일차만 울림 (1일차 3.87%는 아슬아슬하게 안 울림) · 정상 모델이 롤백 기준 15%에 걸리는 날 없음
-- 7·8일차 recall이 0.77로 떨어짐 → 뒤로 갈수록 놓치는 이상이 늘어남 (④ 성능 관측·재학습 근거)
+- 455,061건 실패 0. 배치 전체 비율이 알림 기준 4%나 롤백 기준 15%를 넘는 배치는 없다. 알림은 이상이 몰린 짧은 구간에서 울린다.
+- 배치 2는 오경보가 많고(정밀도 0.666), 배치 4는 놓친 이상이 많다(재현율 0.942).
+- 자세한 기록: [docs/evidence/part2_measure_threshold04.md](../docs/evidence/part2_measure_threshold04.md)
 
 
 ## 배치 송신 (블록 단위 운영, 12/21)
 ④ `python -m monitoring.batches` 가 만든 `data/batches/batch_NN.csv`(BlockId, Features)와 `batch_NN_truth.csv`(BlockId, Label)를 보냅니다.
 ```bash
-python streamer/send.py --batch 1                    # 배치 1 전체 (day = 배치 번호)
+python streamer/send.py --batch 1                    # 배치 1 전체 (batch 칸 = 배치 번호)
+python streamer/send.py --batch 1 --single --rate 10 --limit 2000 --offset 0   # 한 건씩 천천히, 일부만
 python streamer/send.py --batch 1 --only-missing     # 이미 보낸 배치에서 판정·정답이 빠진 블록만 다시
 ```
 - 이벤트 순서(Features)를 ④ `monitoring.blocks` 의 `parse_events`·`event_counts` 로 E1~E29 횟수로 바꿉니다. E1~E29 밖의 이벤트가 있으면 오류로 멈춥니다.
@@ -166,5 +170,5 @@ python streamer/demo_sequence.py            # 배치 1에서 단계마다 3블�
 - 단계마다 /predict 로 보내고, API 응답(HTTP·status·판정·모델 버전·응답 시각)과 운영 DB 기록(predictions·quarantine)을 한 표로 대조한다.
 - 맨 위에 최종 모델 버전(/model)과 ③ 감시 주기(monitor_dag 와 같은 설정)를 찍는다.
 - 기대: 정상·실제 이상 → 200 ok + predictions / 미지 템플릿(E30) → 202 held + quarantine unknown_template / 깨진 입력(E5=-1) → 422 + quarantine invalid_input
-- 시연 블록은 `demo-` id, day 없음으로 보내서 ④ 재학습·배치 지표에 섞이지 않는다.
+- 시연 블록은 `demo-` id, batch 없음으로 보내서 ④ 재학습·배치 지표에 섞이지 않는다.
 - 결과 파일: reports/part2/demo_sequence.md·.csv. 작업 환경 실측(12/22, 데모 모델): 12/12 일치.

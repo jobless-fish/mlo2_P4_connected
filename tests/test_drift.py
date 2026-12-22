@@ -240,21 +240,22 @@ def test_mlflow_round_trip(proj, made, monkeypatch, tmp_path):
 
 
 # ---- 판정과 기록 --------------------------------------------------------------
-def test_day_label():
-    assert D.day_label(5) == "5" and D.day_label("05") == "5" and D.day_label("DRIFT") == "drift"
-    with pytest.raises(ValueError):
-        D.day_label("x")
+def test_batch_label():
+    assert D.batch_label(5) == "5" and D.batch_label("05") == "5"
+    for bad in ("x", "drift", 0):
+        with pytest.raises(ValueError):
+            D.batch_label(bad)
 
 
 def test_same_distribution_not_detected(proj):
     assert D.run_drift(1, _csv(proj, *REFERENCE)) is False
     (r,), items = _rows(proj), _rows(proj, "drift_items")
-    assert list(r) == ["ts", "day", "drift_share", "detected", "report_path", "recall", "pred_rate", "true_rate"]
-    assert r["day"] == "1" and r["detected"] == 0 and r["drift_share"] == 0
+    assert list(r) == ["ts", "batch", "drift_share", "detected", "report_path", "recall", "pred_rate", "true_rate"]
+    assert r["batch"] == "1" and r["detected"] == 0 and r["drift_share"] == 0
     assert r["report_path"].endswith("drift_1.html") and (proj / "reports" / "drift_1.html").exists()
     assert len(r["ts"]) == 19 and r["ts"][10] == " "          # UTC 'YYYY-MM-DD HH:MM:SS'
     assert r["recall"] is None                                 # predictions·labels 표가 없으면 비움
-    assert len(items) == N_ITEMS and {(i["ts"], i["day"]) for i in items} == {(r["ts"], "1")}
+    assert len(items) == N_ITEMS and {(i["ts"], i["batch"]) for i in items} == {(r["ts"], "1")}
     assert all(i["distance"] == 0 for i in items)
 
 
@@ -280,9 +281,9 @@ def test_two_groups_are_needed(proj, made, stop, error, over, detected):
 
 def test_drift_rows(proj, made):
     batch = _csv(proj, (NORMAL, 700), (READ, 200), (STOP, 200), (DELETE_ERROR, 100), (CONFIRMED, 10))
-    assert D.run_drift("drift", batch) is True
+    assert D.run_drift(2, batch) is True
     (r,), items = _rows(proj), {i["name"]: i for i in _rows(proj, "drift_items")}
-    assert r["day"] == "drift" and r["detected"] == 1 and len(items) == N_ITEMS
+    assert r["batch"] == "2" and r["detected"] == 1 and len(items) == N_ITEMS
     stop = items["쓰기 멈춤"]
     assert stop["kind"] == "flow" and stop["exceeded"] == 1 and stop["distance"] > stop["threshold"]
     assert stop["ref_value"] == pytest.approx(3.0) and stop["cur_value"] == pytest.approx(200 / 1200 * 100)     # %
@@ -340,14 +341,14 @@ def test_concept_metrics_and_row(proj):
     from monitoring.opsdb import connect
     con = connect(proj / "db" / "ops.db")
     con.executescript("""
-    CREATE TABLE predictions (ts TEXT NOT NULL, block_id TEXT NOT NULL, day INTEGER,
+    CREATE TABLE predictions (ts TEXT NOT NULL, block_id TEXT NOT NULL, batch INTEGER,
       anomaly_prob REAL NOT NULL, is_anomaly INTEGER NOT NULL, model_version TEXT NOT NULL);
-    CREATE TABLE labels (block_id TEXT NOT NULL, day INTEGER, label INTEGER NOT NULL, arrived_ts TEXT NOT NULL);""")
+    CREATE TABLE labels (block_id TEXT NOT NULL, batch INTEGER, label INTEGER NOT NULL, arrived_ts TEXT NOT NULL);""")
     t = "2026-12-10 03:00:00"
-    # 1일차: 실제 이상 4건 중 3건 잡음, 이상 판정 5건 / 10건
+    # 배치 1: 실제 이상 4건 중 3건 잡음, 이상 판정 5건 / 10건
     preds = [(f"b{i}", 1, 1 if i in (0, 1, 2, 5, 6) else 0) for i in range(10)]
     labels = [(f"b{i}", 1, 1 if i in (0, 1, 2, 3) else 0) for i in range(10)]
-    # 드리프트 배치(day NULL)는 block_id 가 같아도 섞이지 않는다
+    # batch 가 빈 판정(샘플)은 block_id 가 같아도 섞이지 않는다
     preds += [("b0", None, 0), ("b1", None, 0)]
     labels += [("b0", None, 1), ("b1", None, 0)]
     preds.append(("b3", 1, 0))   # 같은 블록 재판정 → 마지막 것
@@ -357,8 +358,6 @@ def test_concept_metrics_and_row(proj):
     m = concept_metrics(con, 1)
     assert m["n"] == 10 and m["recall"] == pytest.approx(0.75) and m["pred_rate"] == pytest.approx(0.5) \
         and m["true_rate"] == pytest.approx(0.4)
-    md = concept_metrics(con, "drift")
-    assert md["n"] == 2 and md["recall"] == 0.0 and md["true_rate"] == 0.5
     assert concept_metrics(con, 9)["n"] == 0
     con.close()
     D.run_drift(1, _csv(proj, *REFERENCE))

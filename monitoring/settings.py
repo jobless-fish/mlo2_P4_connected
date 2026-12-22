@@ -21,7 +21,6 @@ except Exception:                       # part4 브랜치만 단독으로 받았
     _FEATURES = [f"E{i}" for i in range(1, 30)]
 
 FEATURES: list[str] = list(_FEATURES)
-DRIFT_DAY = "drift"                     # 드리프트 배치의 day 값
 CONFIRMED_EVENTS = ["E7", "E8", "E10", "E12", "E13", "E14", "E15", "E17", "E19", "E27"]   # 확정 패턴 (①)
 READ_EVENTS = ["E2", "E3", "E4"]        # 읽기. 처음 보는 흐름을 가릴 때 조합에서 뺀다
 EVENT_ITEMS = [e for e in FEATURES if e not in CONFIRMED_EVENTS]

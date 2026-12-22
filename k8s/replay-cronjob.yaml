@@ -42,7 +42,7 @@ spec:
             - name: API_URL
               value: http://api:8000
             - name: REPLAY_ITEMS
-              value: 1-10,drift
+              value: '1-4'
             - name: REPLAY_RATE
               value: '0.2'
             - name: MLFLOW_DISABLE_AGENT_HINT
@@ -59,6 +59,9 @@ spec:
               readOnly: true
             - name: streamer
               mountPath: /opt/project/streamer
+              readOnly: true
+            - name: monitoring
+              mountPath: /opt/project/monitoring
               readOnly: true
             - name: apicode
               mountPath: /opt/project/api
@@ -78,6 +81,10 @@ spec:
           - name: streamer
             hostPath:
               path: /srv/hdfs-ops/streamer
+              type: Directory
+          - name: monitoring
+            hostPath:
+              path: /srv/hdfs-ops/monitoring
               type: Directory
           - name: apicode
             hostPath:

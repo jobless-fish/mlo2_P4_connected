@@ -15,7 +15,7 @@ from api.features import FEATURES
 from api.schemas import Counts
 
 SPEC_FEATURES = [f"E{i}" for i in range(1, 30)]  # 명세서 부록 A
-FORBIDDEN = {"Type", "Label", "BlockId", "block_id", "seq", "label", "day", "anomaly_type"}
+FORBIDDEN = {"Type", "Label", "BlockId", "block_id", "seq", "label", "batch", "anomaly_type"}
 
 
 def test_api_features_match_spec():

@@ -16,9 +16,8 @@ class AppTests(unittest.TestCase):
     def test_replay_caption_and_five_dags(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'state.json'
-            path.write_text(json.dumps(dict(label='5일차', rows=648, status='sending',
-                slot_start='2026-12-10T12:00:00Z', slot_end='2026-12-10T13:00:00Z',
-                next_drift_at='2026-12-10T14:00:00Z')), encoding='utf-8')
+            path.write_text(json.dumps(dict(label='배치 2', rows=648, status='sending',
+                slot_start='2026-12-10T12:00:00Z', slot_end='2026-12-10T13:00:00Z')), encoding='utf-8')
             payload = json.dumps({'dag_runs': [{'dag_run_id': 'EXAMPLE_run', 'state': 'success',
                 'execution_date': '2026-12-10T12:00:00Z'}]}).encode()
             absent_db = Path(directory) / 'absent.db'
@@ -32,7 +31,7 @@ class AppTests(unittest.TestCase):
                 patch('urllib.request.urlopen', side_effect=lambda *a, **k: BytesIO(payload)):
                 app = AppTest.from_file(str(Path(__file__).with_name('app.py')), default_timeout=30).run()
                 self.assertFalse(app.exception)
-                self.assertTrue(any('5일차 648건' in item.value for item in app.caption))
+                self.assertTrue(any('배치 2 648건' in item.value for item in app.caption))
                 self.assertTrue(any('12-10 21:00~12-10 22:00 KST' in item.value for item in app.caption))
                 app.session_state['tab'] = '자동화'
                 app.run()
