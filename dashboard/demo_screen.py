@@ -41,6 +41,13 @@ CSS = """
 .stage-grid td span { display: -webkit-box; -webkit-line-clamp: var(--lines, 2); -webkit-box-orient: vertical; font-size: .66rem; line-height: 1.2; overflow: hidden; }
 .stage-grid td.row-head { background: none; font-size: .8rem; font-weight: 700; color: #212529; width: 58px; white-space: nowrap; }
 .demo-list { font-size: .78rem; line-height: 1.35; }
+.demo-list.big { font-size: .9rem; }
+.demo-list.big small { font-size: .78rem; }
+.demo-chip { border: 1px solid #dee2e6; border-radius: 10px; padding: 4px 14px; height: 64px; margin: 2px 0 18px; display: flex; flex-direction: column; justify-content: center; }
+.demo-chip span { font-size: .78rem; color: #495057; }
+.demo-chip b { font-size: 1.2rem; font-weight: 600; line-height: 1.15; }
+.demo-chip small { font-size: .7rem; color: #868e96; }
+.demo-chip b + small { margin-top: -2px; }
 .demo-list div { border-bottom: 1px solid #f1f3f5; padding: 4px 0; }
 .demo-list small { color: #868e96; }
 .demo-tag { display: inline-block; font-size: .68rem; border-radius: 4px; padding: 0 5px; margin-right: 4px; }
@@ -177,43 +184,39 @@ def bins_frame(bins):
 
 def demo_tab():
     L = S.layout()
-    # 버튼 줄(26px)만큼 줄이고, 아래 줄(로그·누계·모델 변화)에 위 줄과 비슷한 자리를 준다
-    spare = L.main + L.sub - 52
-    L.main = int(spare * .47)
+    # 위 카드 줄(KPI)을 없애고 버튼 줄 오른쪽에 작은 카드 2개(지금 모델·드리프트 감지)만 둔다 (12/22 요청).
+    # 남는 높이는 아래 패널들에 나눠 준다.
+    top_h = 70
+    spare = L.main + L.sub + L.kpi - top_h
+    L.main = int(spare * .52)
     L.sub = spare - L.main
     st.markdown(CSS, unsafe_allow_html=True)
     state, source, error = load_state()
-    with st.container(key='topbar-demo', horizontal=True, vertical_alignment='center', gap='small'):
-        live = source == 'server' and state is not None
-        busy = bool(state and (state.get('busy') or state.get('auto')))
-        for name, label, kind in BUTTONS:
-            if st.button(label, key=f'demo-{name}', type=kind, disabled=not live or busy):
-                ok, why = run(name)
-                (st.toast if ok else st.warning)(why)
-        st.caption(status_text(state, source, error))
+    live = source == 'server' and state is not None
+    busy = bool(state and (state.get('busy') or state.get('auto')))
+    cycles = (state or {}).get('cycles') or []
+    with st.container(key='topbar-demo'):
+        left, mid, right = st.columns([3.6, 1, 1], vertical_alignment='center')
+        with left:
+            with st.container(horizontal=True, vertical_alignment='center', gap='small'):
+                for name, label, kind in BUTTONS:
+                    if st.button(label, key=f'demo-{name}', type=kind, disabled=not live or busy):
+                        ok, why = run(name)
+                        (st.toast if ok else st.warning)(why)
+                st.caption(status_text(state, source, error))
+        if state is not None:
+            models = {str(m.get('v')): m for m in state.get('models') or []}
+            kind = models.get(str(state.get('version')), {}).get('type')
+            hits = sum(1 for c in cycles for s in c.get('stages') or [] if s.get('n') == '드리프트 검사' and s.get('s') == 'warn')
+            mid.markdown(_chip('지금 판정하는 모델', version(state.get('version')), kind), unsafe_allow_html=True)
+            right.markdown(_chip('드리프트 감지', f'{hits}회', f'끝난 배치 {sum(1 for c in cycles if c.get("ended"))}개 중'), unsafe_allow_html=True)
     if state is None:
         S.empty(error or '시연 서버 주소(DEMO_URL)가 설정되지 않았습니다. 시연 서버를 띄운 뒤 주소를 넣어 주세요.')
         return
-    cycles = state.get('cycles') or []
-    models = {str(m.get('v')): m for m in state.get('models') or []}
-    current = models.get(str(state.get('version')), {})
-    sizes = state.get('sizes') or {}
     bad = state.get('bad') or {}
-    flagged = sum(int(c.get('flag') or 0) for c in (state.get('cm') or {}).values())
-    with st.container(key='kpi-demo'):
-        cols = st.columns(5)
-        cols[0].metric('지금 판정하는 모델', version(state.get('version')), border=True, height=L.kpi,
-                       delta=current.get('type') or None, delta_color='off', delta_arrow='off')
-        cols[1].metric('누적 판정', S.num(state.get('total')), border=True, height=L.kpi,
-                       delta=f'이상 판정 {S.num(flagged)}건 (배치 기준)' if flagged else None, delta_color='off', delta_arrow='off')
-        cols[2].metric('끝난 배치', f"{sum(1 for c in cycles if c.get('ended'))} / {len(sizes) or '—'}", border=True, height=L.kpi)
-        hits = sum(1 for c in cycles for s in c.get('stages') or [] if s.get('n') == '드리프트 검사' and s.get('s') == 'warn')
-        cols[3].metric('드리프트 감지', f'{hits}회', border=True, height=L.kpi)
-        cols[4].metric('나쁜 모델 롤백', rollback_text(bad), border=True, height=L.kpi,
-                       delta=f"{version(bad.get('bad'))} → {version(bad.get('back'))}" if bad.get('back') else None,
-                       delta_color='off', delta_arrow='off')
+    # 위 줄: 진행 단계 + 들어오는 로그(크게)
     with st.container(key='main-demo'):
-        left, right = st.columns([1.55, 1])
+        left, right = st.columns([1.5, 1])
         with left:
             with S.panel('demo-stages', '지금 어디까지 왔나', '배치마다 9단계 · 초록 완료 · 주황 눈여겨볼 것 · 회색 필요 없음', height=L.main):
                 rows = len(cycles) + (1 if bad.get('start') else 0)
@@ -221,17 +224,18 @@ def demo_tab():
                 lines = 2 if room >= 52 else (1 if room >= 38 else 0)     # 창이 낮으면 설명을 줄이고, 더 낮으면 단계 이름만 (마우스를 올리면 설명)
                 st.markdown(stage_grid(cycles, bad, lines), unsafe_allow_html=True)
         with right:
-            with S.panel('demo-rate', '들어오는 데이터 · 이상으로 판정한 비율', '5초 단위(100건 이상) · 세로선 = 모델이 바뀐 곳 · 점선 = 롤백 기준', height=L.main):
-                rate_chart(state.get('bins'))
-    # 아래 줄: 들어오는 로그 · 누계 · 모델 변화를 탭 전환 없이 한 화면에 나란히 둔다
-    with st.container(key='sub-demo'):
-        a, b, c, d = st.columns([1.05, 1.25, 1, 1])
-        with a:
-            with S.panel('demo-feed', '들어오는 로그', '최근 들어온 블록부터 · 실제 HDFS 로그 일부', height=L.sub):
+            with S.panel('demo-feed', '들어오는 로그', '최근 들어온 블록부터 · 실제 HDFS 로그 일부', height=L.main):
                 with st.container(height=S._inner[0], border=False):
-                    st.markdown(feed_list(state.get('feed')), unsafe_allow_html=True)
+                    st.markdown(feed_list(state.get('feed')).replace("class='demo-list'", "class='demo-list big'", 1),
+                                unsafe_allow_html=True)
+    # 아래 줄: 이상 판정 비율 · 누계 · 모델 변화 · 드리프트/알림을 탭 전환 없이 나란히
+    with st.container(key='sub-demo'):
+        a, b, c, d = st.columns([1.35, 1.2, 1, .95])
+        with a:
+            with S.panel('demo-rate', '이상으로 판정한 비율', '5초 단위 · 세로선 = 모델 교체 · 점선 = 롤백 기준', height=L.sub):
+                rate_chart(state.get('bins'))
         with b:
-            with S.panel('demo-cm', '누계 · 배치별 결과', '정답과 비교 · 맨 아래 = 지금까지 합계 · 배치 밖 판정은 뺌', height=L.sub):
+            with S.panel('demo-cm', '누계 · 배치별 결과', '정답과 비교 · 맨 아래 = 합계 · 배치 밖 판정은 뺌', height=L.sub):
                 frame = batch_results(state.get('cm'))
                 if frame.empty:
                     S.empty('아직 끝난 배치가 없습니다.')
@@ -263,6 +267,11 @@ def demo_tab():
                         styled = values.style.apply(lambda col: ['color:#d9480f;font-weight:700' if bool(over.at[i, col.name]) else ''
                                                                  for i in col.index])
                         st.dataframe(styled, hide_index=True, width='stretch', height=inner, row_height=30, key='demo_drift')
+
+
+def _chip(label, value, note=None):
+    note = f"<small>{html.escape(str(note))}</small>" if note else ''
+    return (f"<div class='demo-chip'><span>{html.escape(label)}</span><b>{html.escape(str(value))}</b>{note}</div>")
 
 
 def status_text(state, source, error):
@@ -327,20 +336,18 @@ def rate_chart(bins):
         tooltip=[alt.Tooltip('시각:T', format='%H:%M:%S'), '구간', '모델', alt.Tooltip('이상 비율:Q', format='.1%'), alt.Tooltip('n:Q', title='판정 수')])
     changes = frame[frame['모델'] != frame['모델'].shift()]
     rules = alt.Chart(changes).mark_rule(color='#1c7ed6').encode(x='순서:Q')
-    labels = alt.Chart(changes).mark_text(align='left', dx=3, dy=-4, color='#1c7ed6', fontWeight='bold').encode(
-        x='순서:Q', y=alt.value(8), text='모델:N')
+    labels = alt.Chart(changes).mark_text(align='left', dx=3, baseline='top', color='#1c7ed6', fontWeight='bold', clip=True).encode(
+        x='순서:Q', y=alt.datum(1), text='모델:N')
     starts = frame[frame['구간'] != frame['구간'].shift()]
-    names = alt.Chart(starts).mark_text(align='left', dx=2, baseline='bottom', color='#868e96', fontSize=10).encode(
-        x='순서:Q', y=alt.value(_chart_height() - 2), text='구간:N')
+    names = alt.Chart(starts).mark_text(align='left', dx=3, dy=14, baseline='top', color='#868e96', fontSize=10, clip=True).encode(
+        x='순서:Q', y=alt.datum(1), text='구간:N')
+    # 글자는 그림 안(위쪽)에만 두고 밖으로 나가면 자른다. 글자가 그림 밖으로 나가면 그래프 높이가
+    # 줄어들어 선이 위에 일자로 붙어 보이던 문제(12/22)를 막는다
     layers = [line, rules, labels, names]
     _, rollback = S.thresholds()
     if rollback is not None:
         layers.append(alt.Chart(pd.DataFrame({'y': [rollback]})).mark_rule(strokeDash=[4, 3], color=S.ANOMALY).encode(y='y:Q'))
-    S.chart(alt.layer(*layers), key='demo_rate')
-
-
-def _chart_height():
-    return S._inner[0] - 34
+    S.chart(alt.layer(*layers))
 
 
 def _when(value):
