@@ -169,16 +169,15 @@ def rollback_message(recent: list[Bucket], bad: str | None, back: str | None, s:
 
 # ── train_dag ──────────────────────────────────────────────────
 
-def until_day(day, activity: list[tuple[str, datetime | None]], now: datetime, quiet: timedelta) -> int | None:
-    """재학습할 배치 번호 (블록 단위 운영: 일차 = ④ 배치 번호).
+def retrain_batch(batch, activity: list[tuple[str, datetime | None]], now: datetime, quiet: timedelta) -> int | None:
+    """재학습할 배치 번호 (④ 배치 번호).
 
     ① 은 송신이 끝난 배치를 모르므로 ③ 이 정한다 (아직 안 보낸 배치가 학습에 섞이면 미래 데이터 누수).
-    - day 가 숫자(1, "01")면 그 배치 — drift_dag 가 검사한 배치를 그대로 넘긴다.
-    - 비었거나 숫자가 아니면("drift" 변형 배치) 송신이 끝난(마지막 판정 뒤 quiet 만큼 조용한) 숫자 배치 중
-      가장 최근에 끝난 것. 변형 배치를 보내기 직전 배치가 된다.
+    - batch 가 숫자(1, "01")면 그 배치 — drift_dag 가 검사한 배치를 그대로 넘긴다.
+    - 비었으면 송신이 끝난(마지막 판정 뒤 quiet 만큼 조용한) 배치 중 가장 최근에 끝난 것.
     - 그런 배치가 없으면 None → 재학습 폴더 없이 run(model_type) (최초 학습과 같음).
     """
-    text = "" if day is None else str(day).strip()
+    text = "" if batch is None else str(batch).strip()
     if text.isdigit():
         return int(text)
     done = [(ts, int(d)) for d, ts in activity
@@ -240,55 +239,45 @@ def reject_message(ver: str, reason: str | None) -> str:
 
 # ── drift_dag ──────────────────────────────────────────────────
 
-def day_file(data_dir: Path, day: str) -> Path:
-    """일차 → ② 가 보내는 파일 (24시간 재생). 5 → data/day_05.csv, drift → data/day_drift.csv."""
-    day = str(day).strip()
-    name = f"day_{int(day):02d}.csv" if day.isdigit() else f"day_{day}.csv"
-    return Path(data_dir) / name
+def batch_label(batch: str) -> str:
+    return f"배치 {int(batch)}"
 
 
-def day_label(day: str) -> str:
-    return f"{int(day)}일차" if str(day).isdigit() else f"day_{day}"
-
-
-def next_drift_day(activity: list[tuple[str, datetime | None]], checked, data_dir: Path,
+def next_drift_batch(activity: list[tuple[str, datetime | None]], checked, data_dir: Path,
                    now: datetime, quiet: timedelta, fresh=None) -> tuple[str, Path] | None:
-    """송신이 끝난(마지막 판정 뒤 quiet 만큼 조용한) 일차 중 아직 드리프트를 재지 않은 가장 이른 것.
+    """송신이 끝난(마지막 판정 뒤 quiet 만큼 조용한) 배치 중 아직 드리프트를 재지 않은 가장 이른 것.
 
-    "일차를 마칠 때" 검사한다 (기획서 5-5). 파일이 없는 일차는 건너뛴다.
-    checked 가 {일차: 마지막으로 잰 시각} 이면, 잰 뒤에 그 일차가 다시 들어온 경우(24시간 재생의 다음 바퀴)
-    fresh(일차, 잰 시각) 가 참일 때(새 판정이 충분할 때) 다시 잰다. 집합이면 한 번 잰 일차는 다시 재지 않는다.
+    "배치를 마칠 때" 검사한다 (기획서 5-5). 파일이 없는 배치는 건너뛴다.
+    checked 가 {배치: 마지막으로 잰 시각} 이면, 잰 뒤에 그 배치가 다시 들어온 경우(24시간 재생의 다음 바퀴)
+    fresh(배치, 잰 시각) 가 참일 때(새 판정이 충분할 때) 다시 잰다. 집합이면 한 번 잰 배치는 다시 재지 않는다.
     """
-    for day, last_ts in activity:
+    for batch, last_ts in activity:
         if last_ts is None or now - last_ts < quiet:
             continue
-        if day in checked:
-            at = checked.get(day) if isinstance(checked, dict) else None
-            if at is None or last_ts <= at or fresh is None or not fresh(day, at):
+        if batch in checked:
+            at = checked.get(batch) if isinstance(checked, dict) else None
+            if at is None or last_ts <= at or fresh is None or not fresh(batch, at):
                 continue
-        path = batch_file(data_dir, day)
+        path = batch_file(data_dir, batch)
         if path.exists():
-            return day, path
+            return batch, path
     return None
 
 
-def batch_file(data_dir: Path, day: str) -> Path:
-    """드리프트 검사 파일 (블록 단위 운영, ④ monitoring.batches 와 같은 이름).
-    1 → data/batches/batch_01.csv, drift → data/batches/batch_drift.csv."""
-    day = str(day).strip()
-    name = f"batch_{int(day):02d}.csv" if day.isdigit() else f"batch_{day}.csv"
-    return Path(data_dir) / "batches" / name
+def batch_file(data_dir: Path, batch: str) -> Path:
+    """드리프트 검사 파일 (④ monitoring.batches 와 같은 이름). 1 → data/batches/batch_01.csv."""
+    return Path(data_dir) / "batches" / f"batch_{int(batch):02d}.csv"
 
 
-def drift_message(day: str, share, judged: list[tuple[str, bool]] | None = None) -> str:
+def drift_message(batch: str, share, judged: list[tuple[str, bool]] | None = None) -> str:
     """감지 여부는 ④ 가 정한다 (주요 묶음 4개 중 2개 이상). ③ 은 그 결과를 옮겨 적는다.
 
-    ④ 가 항목별 결과를 남겼으면: [드리프트] 5일차 · 주요 항목 2/4 넘음 (쓰기 멈춤, 삭제 오류) → 재학습 시작
-    없으면 drift_share 만:          [드리프트] day_drift · 넘은 항목 비율 0.50 → 재학습 시작
+    ④ 가 항목별 결과를 남겼으면: [드리프트] 배치 2 · 주요 항목 2/4 넘음 (쓰기 멈춤, 삭제 오류) → 재학습 시작
+    없으면 drift_share 만:          [드리프트] 배치 2 · 넘은 항목 비율 0.50 → 재학습 시작
     """
     if judged:
         over = [name for name, exceeded in judged if exceeded]
         names = f" ({', '.join(over)})" if over else ""
-        return f"[드리프트] {day_label(day)}{SEP}주요 항목 {len(over)}/{len(judged)} 넘음{names} → 재학습 시작"
+        return f"[드리프트] {batch_label(batch)}{SEP}주요 항목 {len(over)}/{len(judged)} 넘음{names} → 재학습 시작"
     share_text = f"{float(share):.2f}" if isinstance(share, (int, float)) else "?"
-    return f"[드리프트] {day_label(day)}{SEP}넘은 항목 비율 {share_text} → 재학습 시작"
+    return f"[드리프트] {batch_label(batch)}{SEP}넘은 항목 비율 {share_text} → 재학습 시작"

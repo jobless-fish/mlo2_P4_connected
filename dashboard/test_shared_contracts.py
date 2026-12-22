@@ -2,6 +2,7 @@
 from datetime import datetime, timezone, timedelta
 import importlib.util
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -12,12 +13,32 @@ from api.features import FEATURES as API_FEATURES
 from training.features import FEATURES as TRAIN_FEATURES
 from dashboard.live import read_table, read_alert_history
 from dashboard.ops_schema import initialize
+from dashboard.storage import Registry
 
 
 class SharedContractTests(unittest.TestCase):
     def test_part1_and_part2_use_identical_feature_order(self):
         self.assertEqual(API_FEATURES, TRAIN_FEATURES)
         self.assertEqual(API_FEATURES, [f'E{i}' for i in range(1, 30)])
+
+    def test_old_day_data_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / 'ops.db'
+            connection = sqlite3.connect(database)
+            connection.execute('CREATE TABLE labels (block_id TEXT, day INTEGER)')
+            connection.commit()
+            connection.close()
+            with self.assertRaisesRegex(RuntimeError, '다른 폴더로'):
+                initialize(database)
+            registry = Registry(Path(directory) / 'store')
+            key = registry.save(part='api', kind='labels', name='EXAMPLE', filename='a.csv',
+                                raw=b'block_id,label,day\nb1,1,3\n', mapping={'block_id': 'block_id', 'label': 'label'},
+                                bool_values={'label': {'true': '1', 'false': '0'}})
+            with registry.connect() as connection:
+                connection.execute("UPDATE datasets SET mapping=json_set(mapping, '$.day', 'day')")
+            with self.assertRaisesRegex(ValueError, '다시 등록'):
+                Registry(Path(directory) / 'store').load(key)
+            self.assertEqual(len(list(registry.uploads.iterdir())), 1)   # 원본은 남아 있다
 
     def test_api_writes_automation_aggregates_dashboard_reads(self):
         path = Path(__file__).resolve().parents[1] / 'dags/common/opsdb.py'

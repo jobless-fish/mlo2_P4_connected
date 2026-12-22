@@ -43,7 +43,7 @@ def register_data(registry, part):
     kind = st.selectbox('데이터 종류', kinds, format_func=lambda key: KINDS[key][0], key=f'kind_{part}')
     left, right = st.columns(2)
     with left:
-        name = st.text_input('데이터 이름', placeholder='예: 5일차 판정 결과', key=f'name_{part}_{kind}')
+        name = st.text_input('데이터 이름', placeholder='예: 배치 1 판정 결과', key=f'name_{part}_{kind}')
         uploaded = st.file_uploader('파일 선택 · CSV / JSON', type=['csv', 'json'],
                                     max_upload_size=MAX_BYTES // 1024 // 1024, key=f'file_{part}_{kind}')
     with right:
@@ -123,18 +123,18 @@ def render_dataset(metadata, records):
         known = frame['is_anomaly'].dropna()
         two.metric('이상 판정', f'{int(known.sum()):,}건')
         three.metric('판정 비율', f'{known.mean():.1%}' if len(known) else '—')
-        if 'day' in frame and frame['day'].notna().any():
-            st.bar_chart(frame.groupby('day', dropna=True)['is_anomaly'].sum().rename('예측 이상 건수'))
+        if 'batch' in frame and frame['batch'].notna().any():
+            st.bar_chart(frame.groupby('batch', dropna=True)['is_anomaly'].sum().rename('예측 이상 건수'))
     elif kind == 'experiments':
         metrics = [column for column in ['f1', 'precision', 'recall', 'pr_auc'] if column in frame]
         if metrics:
             st.bar_chart(frame.set_index('model_name')[metrics])
     elif kind == 'drift':
         st.caption('선택한 파일의 데이터 드리프트 열 비율')
-        if frame['day'].duplicated().any():
-            st.info('같은 일차의 검사 기록이 여러 개 있어 표로 표시합니다.')
+        if frame['batch'].duplicated().any():
+            st.info('같은 배치의 검사 기록이 여러 개 있어 표로 표시합니다.')
         else:
-            values = frame.set_index('day')[['drift_share']].copy()
+            values = frame.set_index('batch')[['drift_share']].copy()
             st.line_chart(values)
     elif kind == 'dag_runs':
         st.caption('파일에 담긴 실행 상태입니다. Airflow의 현재 상태를 직접 조회하지 않습니다.')

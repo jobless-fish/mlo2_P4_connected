@@ -13,7 +13,7 @@ class RegistryTests(unittest.TestCase):
         self.registry = Registry(self.temp.name)
         self.raw = b'id,score,prediction,version\nb1,0.9,ALERT,v3\nb2,0.1,NORMAL,v3\n'
         self.arguments = dict(
-            part='api', kind='predictions', name='5일차 판정', filename='../../test.csv', raw=self.raw,
+            part='api', kind='predictions', name='배치 5 판정', filename='../../test.csv', raw=self.raw,
             mapping={'block_id': 'id', 'anomaly_prob': 'score', 'is_anomaly': 'prediction', 'model_version': 'version'},
             bool_values={'is_anomaly': {'true': 'ALERT', 'false': 'NORMAL'}},
         )

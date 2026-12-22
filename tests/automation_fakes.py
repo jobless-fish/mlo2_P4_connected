@@ -25,10 +25,8 @@ FAKE_TRAIN = '''
 import json, os
 from pathlib import Path
 
-def run(model_type="random_forest", until_day="-", retrain_dir=None):
-    """training_funcs v2: until_day 를 안 주면 "-", retrain_dir 를 안 주면 None 으로 기록."""
-    if until_day != "-" and retrain_dir is not None:
-        raise ValueError("until_day 와 retrain_dir 는 같이 쓸 수 없습니다")
+def run(model_type="random_forest", retrain_dir=None):
+    """training_funcs v3: retrain_dir 를 안 주면 None 으로 기록."""
     p = Path(os.environ["FAKE_STATE"]); d = json.loads(p.read_text())
     if d.get("train_fails"):
         raise RuntimeError("가짜 학습 실패")
@@ -38,7 +36,7 @@ def run(model_type="random_forest", until_day="-", retrain_dir=None):
         raise FileNotFoundError(f"재학습 폴더에 learn.csv 가 없습니다: {retrain_dir}")
     ver = str(d["next"]); d["next"] += 1
     d["challenger"] = ver
-    d.setdefault("log", []).append(["train", ver, model_type, until_day, None if retrain_dir is None else str(retrain_dir)])
+    d.setdefault("log", []).append(["train", ver, model_type, None if retrain_dir is None else str(retrain_dir)])
     p.write_text(json.dumps(d)); return ver
 '''
 
@@ -102,23 +100,23 @@ def _stamp(con):
     last = last if last.tzinfo else last.replace(tzinfo=timezone.utc)
     return (last + timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S")
 
-def run_drift(day, current_path):
+def run_drift(batch, current_path):
     d = json.loads(Path(os.environ["FAKE_STATE"]).read_text())
     assert Path(current_path).exists(), current_path
-    share = d.get("drift_share", {}).get(str(day), 0.1)
+    share = d.get("drift_share", {}).get(str(batch), 0.1)
     detected = share >= 0.25
     con = sqlite3.connect(os.environ["OPS_DB"])
     ts = _stamp(con)
-    con.execute("INSERT INTO drift (ts, day, drift_share, detected, report_path) VALUES (?,?,?,?,?)",
-                (ts, str(day), share, int(detected), f"reports/drift_{day}.html"))
-    items = d.get("drift_items", {}).get(str(day))   # [[이름, 1/0/None], ...] ④ drift_items 표 흉내
+    con.execute("INSERT INTO drift (ts, batch, drift_share, detected, report_path) VALUES (?,?,?,?,?)",
+                (ts, str(batch), share, int(detected), f"reports/drift_{batch}.html"))
+    items = d.get("drift_items", {}).get(str(batch))   # [[이름, 1/0/None], ...] ④ drift_items 표 흉내
     if items is not None:
-        con.execute("CREATE TABLE IF NOT EXISTS drift_items (ts TEXT NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL, "
+        con.execute("CREATE TABLE IF NOT EXISTS drift_items (ts TEXT NOT NULL, batch TEXT NOT NULL, kind TEXT NOT NULL, "
                     "name TEXT NOT NULL, ref_value REAL, cur_value REAL, distance REAL NOT NULL, threshold REAL, exceeded INTEGER)")
-        con.executemany("INSERT INTO drift_items (ts, day, kind, name, distance, threshold, exceeded) VALUES (?,?,?,?,?,?,?)",
-                        [(ts, str(day), "flow", n, 0.1, None if e is None else 0.05, e) for n, e in items])
+        con.executemany("INSERT INTO drift_items (ts, batch, kind, name, distance, threshold, exceeded) VALUES (?,?,?,?,?,?,?)",
+                        [(ts, str(batch), "flow", n, 0.1, None if e is None else 0.05, e) for n, e in items])
     con.commit(); con.close()
-    d.setdefault("log", []).append(["drift", str(day)])
+    d.setdefault("log", []).append(["drift", str(batch)])
     Path(os.environ["FAKE_STATE"]).write_text(json.dumps(d))
     return detected
 '''
@@ -133,7 +131,7 @@ class ReviewNotReady(RuntimeError):
 def _rw(fn):
     p = Path(os.environ["FAKE_STATE"]); d = json.loads(p.read_text()); out = fn(d); p.write_text(json.dumps(d)); return out
 
-def champion_decisions(con, days=None):
+def champion_decisions(con, batches=None):
     return {"rows": con.execute("SELECT COUNT(*) FROM predictions").fetchone()[0]}
 
 def review_labels(con):
@@ -189,30 +187,34 @@ from pathlib import Path
 
 ap = argparse.ArgumentParser()
 src = ap.add_mutually_exclusive_group(required=True)
-src.add_argument("--day", type=int)
+src.add_argument("--batch", type=int)
 src.add_argument("--file")
-ap.add_argument("--data-dir", default="data")
+ap.add_argument("--batches-dir", default="data/batches")
+ap.add_argument("--single", action="store_true")
+ap.add_argument("--offset", type=int, default=0)
+ap.add_argument("--limit", type=int, default=0)
 ap.add_argument("--rate", type=float, default=10.0)
 ap.add_argument("--api", default="http://localhost:8000")
 ap.add_argument("--label-delay", type=float, default=30.0)
 a = ap.parse_args()
-path = Path(a.file) if a.file else Path(a.data_dir) / f"day_{a.day:02d}.csv"
+path = Path(a.file) if a.file else Path(a.batches_dir) / f"batch_{a.batch:02d}.csv"
 with path.open(newline="", encoding="utf-8") as f:
     rows = list(csv.DictReader(f))
+rows = [rows[(a.offset + i) % len(rows)] for i in range(a.limit or len(rows))]
 log = Path(os.environ["FAKE_SEND_LOG"])
 calls = json.loads(log.read_text()) if log.exists() else []
 calls.append({"argv": sys.argv[1:], "ops_db": os.environ.get("OPS_DB"), "db_path": os.environ.get("DB_PATH"),
-              "cwd": os.getcwd(), "file": path.name, "blocks": [r["block_id"] for r in rows]})
+              "cwd": os.getcwd(), "file": path.name, "blocks": [r["BlockId"] for r in rows]})
 log.write_text(json.dumps(calls))
 sys.exit(int(os.environ.get("FAKE_SEND_EXIT", "0")))
 '''
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS predictions (ts TEXT, block_id TEXT, day INTEGER, anomaly_prob REAL,
+CREATE TABLE IF NOT EXISTS predictions (ts TEXT, block_id TEXT, batch INTEGER, anomaly_prob REAL,
                                         is_anomaly INTEGER, model_version TEXT);
-CREATE TABLE IF NOT EXISTS labels (block_id TEXT, day INTEGER, label INTEGER, arrived_ts TEXT);
+CREATE TABLE IF NOT EXISTS labels (block_id TEXT, batch INTEGER, label INTEGER, arrived_ts TEXT);
 CREATE TABLE IF NOT EXISTS alerts (ts TEXT, kind TEXT, message TEXT, sent_to TEXT);
-CREATE TABLE IF NOT EXISTS drift (ts TEXT, day TEXT, drift_share REAL, detected INTEGER, report_path TEXT,
+CREATE TABLE IF NOT EXISTS drift (ts TEXT, batch TEXT, drift_share REAL, detected INTEGER, report_path TEXT,
                                   recall REAL, pred_rate REAL, true_rate REAL);
 """
 
@@ -575,7 +577,7 @@ class World:
         con.commit()
         con.close()
 
-    def add_predictions(self, start: datetime, n: int, anomalies: int, version: str, day=5,
+    def add_predictions(self, start: datetime, n: int, anomalies: int, version: str, batch=5,
                         span: timedelta = timedelta(minutes=5), ts_format: str = "iso"):
         """start 부터 span 안에 n 건을 고르게 넣는다. 앞쪽 anomalies 건이 이상."""
         con = sqlite3.connect(self.db)
@@ -587,7 +589,7 @@ class World:
                     "naive": ts.strftime("%Y-%m-%d %H:%M:%S"),
                     "epoch": str(ts.timestamp())}[ts_format]
             bad = i < anomalies
-            rows.append((text, f"blk_{version}_{i}", day, 0.9 - i * 0.001 if bad else 0.01, int(bad), version))
+            rows.append((text, f"blk_{version}_{i}", batch, 0.9 - i * 0.001 if bad else 0.01, int(bad), version))
         con.executemany("INSERT INTO predictions VALUES (?,?,?,?,?,?)", rows)
         con.commit()
         con.close()
@@ -611,17 +613,12 @@ class World:
         finally:
             con.close()
 
-    def write_day_file(self, day: str, rows: int = 1):
-        from common.checks import day_file  # noqa: import 경로는 시험 파일이 맞춘다
-        body = "".join(f"b{day}_{i},{i},0,0\n" for i in range(rows))
-        day_file(self.dir / "data", day).write_text("block_id,seq,E1,label\n" + body)
-
-    def write_batch_file(self, day: str, rows: int = 1):
+    def write_batch_file(self, batch: str, rows: int = 1):
         """④ 배치 파일 data/batches/batch_NN.csv (Event_traces 모양)."""
         from common.checks import batch_file  # noqa: import 경로는 시험 파일이 맞춘다
-        path = batch_file(self.dir / "data", day)
+        path = batch_file(self.dir / "data", batch)
         path.parent.mkdir(parents=True, exist_ok=True)
-        body = "".join(f'blk_{day}_{i},"[\'E5\', \'E22\']"\n' for i in range(rows))
+        body = "".join(f'blk_{batch}_{i},"[\'E5\', \'E22\']"\n' for i in range(rows))
         path.write_text("BlockId,Features\n" + body)
 
     def train_log(self) -> list:

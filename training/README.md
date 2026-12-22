@@ -8,13 +8,13 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 
 | 항목 | 상태 | 근거 |
 | --- | --- | --- |
-| 시간순 분할 (`data_prep/hdfs/split.py`) | 구현·검증 | train 345,036행(이상 3.23%), day 1~10 각 23,002~23,003행 — 명세서 4-2 와 일치 |
-| 학습·MLflow 기록·등록 (`training/train.py`) | 구현·검증 | LR F1 0.753, RF F1 0.973 (검증 구간, threshold 0.5) |
+| 시간순 분할 (`data_prep/hdfs/split.py`) | 구현·검증 | train 앞 120,000블록 / test 455,061블록 → ④ 가 test 를 배치 1~4 (120,000 × 3 + 95,061)로 나눔 — 명세서 4-2 와 일치 |
+| 학습·MLflow 기록·등록 (`training/train.py`) | 구현·검증 | 최초 모델: LR F1 0.970, RF F1 0.968 (검증 24,000블록, 기준값 0.4) → 비용이 낮은 LR 선택 |
 | 게이트·승격·거부·롤백·나쁜 모델 (`training/registry.py`) | 구현·검증 | `python -m training.demo --reset` 6단계 통과 |
 | ③ 계약 (명세서 6-1) | 구현·검증 | `tests/test_part1_contract.py` — 반환 타입·별칭 이동·지표 이름 |
 | 대시보드 내보내기 (`training/export.py`) | 구현·검증 | `reports/part1/experiments.csv`, `model_history.csv` |
 | HTTP MLflow 서버 + ② API `/reload` | 검증 (로컬) | 13장 명령으로 띄운 서버에 데모 6단계 통과, ② fde1433 을 붙여 나쁜 모델 투입·롤백 때 `/reload` 버전 = champion. 통합 compose 에서는 미검증 |
-| 시연용 나쁜 모델 경보율 | 구현·검증 | 기본 `threshold` 0.0 → 1~10일차 모두 경보 100% (② API 경유 실측). 명세서 16장 #12 |
+| 시연용 나쁜 모델 경보율 | 구현·검증 | 기본 `threshold` 0.0 → 모든 블록 경보 100%. 명세서 16장 #12 |
 | ③ 실제 DAG 와 연결 | 미검증 | ③ 은 가짜 ① 로 시험함. 통합 때 `dags/common/jobs.py train`, `bad-model` 로 확인 |
 | Python 3.11 | 검증 | 3.11.18 가상환경에서 계약 시험·데모 통과 |
 
@@ -28,7 +28,7 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 | `training/registry.py` | `gate`, `promote`, `reject`, `rollback`, `make_bad_model`, `load_champion` (계약) + `gate_detail`, `status` |
 | `training/export.py` | 대시보드 등록용 CSV |
 | `training/ops_eval.py` | 운영 기준 검증: 기준값별 검출률·알림 수·지연·비용, 오탐·미탐 사례 |
-| `training/dataset.py` | 재학습 데이터 읽기 (`until_day`, 드리프트 재학습 폴더 `retrain_dir`), 데이터 지문 |
+| `training/dataset.py` | 드리프트 재학습 폴더(`retrain_dir`) 읽기, 데이터 지문 |
 | `training/compare.py` | 최초 모델 고르기: 4종 비교 → `reports/part1/model_comparison.csv|png`. `--promote` 를 붙이면 고른 모델을 등록·심사·승격 |
 | `training/models.py` | IsolationForest 를 0~1 점수로 바꾸는 래퍼 (비교 전용) |
 | `training/requirements-extra.txt` | xgboost (비교 실험 때만 설치, 팀 이미지에는 없음) |
@@ -102,12 +102,10 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 
 # 4종 비교만 (등록 없음)
 .venv\Scripts\python -m training.compare
-# 누적 재학습 (16장 #16): train.csv + day_01~05 로 학습. ③ train_dag 는 run(model_type, until_day=...) 로 넘김
-.venv\Scripts\python -m training.train --model random_forest --until-day 5 --promote
 # 드리프트 재학습: ④ 가 만든 data/retrain/batch_03/ 의 learn.csv 로 학습, val.csv 로 심사
 .venv\Scripts\python -m training.train --model auto --retrain-dir retrain/batch_03 --promote
 # 버전을 만드는 이유 메모 남기기 (자동 사유 앞에 붙음)
-.venv\Scripts\python -m training.train --model random_forest --reason "Day 4 드리프트 후 재학습"
+.venv\Scripts\python -m training.train --model random_forest --reason "배치 1 드리프트 후 재학습"
 
 # 계약 시험
 .venv\Scripts\python -m unittest tests.test_part1_contract -v
@@ -205,14 +203,8 @@ curl.exe http://localhost:8000/model
 
 `make_bad_model()` 은 계약대로 동작합니다(지금 champion → previous, 새 버전 str 반환, 롤백하면 투입 직전으로 복귀).
 기본 방식은 **champion 을 복사하고 기준값만 0.0 으로 낮춘 버전**입니다(모든 블록 경보). 예전 기본이던
-정답 섞은 모델은 확률이 0.5 근처에 몰려 경보율이 날짜마다 크게 달라서 바꿨습니다(명세서 16장 #12, 12/10 팀 합의).
-
-| 일차 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `--mode shuffled` (예전 기본) | 58.5% | 8.5% | 2.4% | 3.4% | 6.8% | 70.1% | 94.0% | 99.5% | 38.4% | 1.1% |
-| **기본** `threshold` 0.0 | 100% | 100% | 100% | 100% | 100% | 100% | 100% | 100% | 100% | 100% |
-
-정답 섞은 모델은 2·3·4·5·10일차에 ③ 롤백 기준(15%, 2주기 연속)을 넘지 못합니다. 기본값은 어느 날로 시연해도 넘습니다.
+정답 섞은 모델은 확률이 0.5 근처에 몰려 경보율이 구간마다 크게 달라, 롤백 기준(15%, 2주기 연속)을 못 넘는 때가 있어서 바꿨습니다(명세서 16장 #12, 12/10 팀 합의).
+기본값은 어느 배치로 시연해도 경보율이 100% 라 기준을 넘습니다.
 예전 방식은 `bad-model --mode shuffled` 로 남아 있습니다.
 
 ## 요구사항 용어 대응 (Staging·Production ↔ 별칭)
@@ -230,24 +222,22 @@ MLflow 2.9 부터 Registry 의 단계(stage)는 권장되지 않고 **별칭(ali
 
 ## 운영 기준 검증 (평가 1-1 · 1-4 · 1-5)
 
-`python -m training.ops_eval` → 기준값별 장애 블록 검출률·하루 알림 수·판정 지연·운영 비용, 오탐·미탐 사례.
-결과와 해석: [docs/evidence/part1_ops_eval.md](../docs/evidence/part1_ops_eval.md). 요약: 기준값 0.4 가 검증 구간·운영 10일치 모두에서
-미탐을 크게 줄이고(운영 하루 21.8 → 3.7블록) 오탐은 그대로(하루 0.4블록) → **12/14 합의, 기본 threshold 0.4 로 변경** (16장 #17).
-일일 알림 예산 `[이상]` 24시간 12건 합의 (16장 #18).
+`python -m training.ops_eval` → 배치 1~4 의 실제 운영 판정(운영 DB)으로 기준값별 장애 블록 검출률·24시간 알림 수·판정 지연·운영 비용, 오탐·미탐 사례.
+결과와 해석: [docs/evidence/part1_ops_eval.md](../docs/evidence/part1_ops_eval.md). 요약(12/22, 455,061블록): 기준값 0.4 에서 재현율 0.992, 정밀도 0.827,
+24시간 알림 7.0건(가장 많은 배치 11.8건)으로 예산 12건 안입니다. 기본 threshold 0.4 는 12/14 합의 (16장 #17), 일일 알림 예산 12건도 합의 (16장 #18).
 
-## 모델 선택 근거 (검증 구간, threshold 0.5, 12/11 `training.compare`)
+## 모델 선택 근거 (학습 앞 96,000블록, 검증 뒤 24,000블록, threshold 0.4, 12/21 `training.compare`)
 
-| 모델 | 왜 후보인가 | 정밀도 | 재현율 | F1 | PR-AUC | MCC | 1,000건당 경보 | 서빙 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 로지스틱 회귀 | 기준선 (가장 단순) | 0.603 | 1.000 | 0.753 | 0.872 | 0.772 | 28.7 | 가능 |
-| **랜덤 포레스트** | 운영 champion | 1.000 | 0.946 | 0.973 | 1.000 | 0.972 | 16.4 | 가능 |
-| XGBoost | 부스팅이 RF 보다 나은지 | 0.983 | 0.991 | 0.987 | 1.000 | 0.987 | 17.4 | 비교 전용 |
-| IsolationForest | 정답 없이(비지도) 찾으면? | 0.046 | 0.905 | 0.087 | 0.670 | 0.158 | 340.9 | 비교 전용 |
+| 모델 | 왜 후보인가 | 정밀도 | 재현율 | F1 | PR-AUC | MCC | 오경보 / 놓침 | 비용 | 서빙 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **로지스틱 회귀** | 기준선 (가장 단순) | 0.941 | 1.000 | 0.970 | 0.982 | 0.969 | 77 / 0 | **77** | 가능 |
+| 랜덤 포레스트 | 이벤트 조합을 잡는 후보 | 0.937 | 1.000 | 0.968 | 0.950 | 0.966 | 83 / 0 | 83 | 가능 |
+| XGBoost | 부스팅이 RF 보다 나은지 | 0.936 | 0.995 | 0.965 | 0.993 | 0.963 | 84 / 6 | 144 | 비교 전용 |
+| IsolationForest | 정답 없이(비지도) 찾으면? | 0.380 | 0.968 | 0.545 | 0.839 | 0.577 | 1,958 / 40 | 2,358 | 비교 전용 |
 
-- **RF 를 champion 으로 둔 이유**: 오경보 0건(정밀도 1.000), PR-AUC 는 XGBoost 와 같음 → F1 차이는 threshold 0.5 에서
-  놓친 재현율 차이라 threshold 조정으로 줄일 수 있음 (`evaluation/pr_curve.png`, `threshold_curve.csv`).
+- **LR 을 최초 champion 으로 둔 이유**: 비용(놓친 이상 × 10 + 오경보)이 가장 낮습니다. 배치 1 로 재학습할 때는 같은 비교에서 RF(비용 18)가 LR(620)을 이겨 champion 이 RF 로 바뀌었습니다.
   XGBoost 는 ② API·Airflow 이미지에 없는 라이브러리라 넣으려면 팀 합의가 필요.
-- **지도학습을 택한 이유**: IsolationForest 는 F1 0.09 — 정답 라벨 없이는 경보가 20배 많아짐.
+- **지도학습을 택한 이유**: IsolationForest 는 F1 0.55 — 정답 라벨 없이는 오경보가 25배 많음.
 - **MCC**: 정상·이상 네 칸(TP·FP·FN·TN)을 모두 쓰는 한 숫자(-1~1). 이상이 3% 뿐이라 정확도는 무의미하고, F1 은
   TN 을 안 보므로 보조 지표로 추가. 게이트 기준은 그대로 F1.
 - 비교 전용 모델(`xgboost`, `isolation_forest`)도 `train --model` 로 등록은 되지만 게이트가 채점 없이 거부하고
@@ -260,9 +250,9 @@ MLflow 2.9 부터 Registry 의 단계(stage)는 권장되지 않고 **별칭(ali
 
 | 태그 | 예 | 뜻 |
 | --- | --- | --- |
-| `version_reason` | 새 데이터로 재학습 (… 345036rows-42765d49 → …) / 모델 종류 비교 / 같은 데이터·같은 모델 재학습 / 게이트 시험 / 시연용 나쁜 모델 | 이 버전이 생긴 이유 |
+| `version_reason` | 새 데이터로 재학습 (… 120000rows-c757e13d → …) / 모델 종류 비교 / 같은 데이터·같은 모델 재학습 / 게이트 시험 / 시연용 나쁜 모델 | 이 버전이 생긴 이유 |
 | `trigger` | `manual` / `airflow:train_dag` / `demo` | 누가 시작했나 |
-| `data_version` | `345036rows-42765d49` | 학습 파일 행 수 + 해시. 다르면 데이터가 바뀐 것 |
+| `data_version` | `120000rows-c757e13d` | 학습 파일 행 수 + 해시. 다르면 데이터가 바뀐 것 |
 | `base_champion` | `2` | 학습할 때 비교 기준이던 champion |
 
 평가 그림(run 의 `evaluation/`): 혼동행렬, 특징 중요도, **PR 곡선 + threshold 별 지표**, **정상·이상 점수 분포**.
@@ -270,7 +260,7 @@ MLflow 2.9 부터 Registry 의 단계(stage)는 권장되지 않고 **별칭(ali
 ## 명세서와 기획서의 차이
 
 - **시연용 나쁜 모델**: 기획서는 "threshold 0.02" 였지만 RF 는 블록의 약 95%에 확률을 정확히 0 으로 줘서
-  경보가 거의 늘지 않습니다(5일차 5.31% → 5.32%). 그래서 기준값을 **0.0** 으로 낮춰 모든 블록을 경보로 만듭니다
-  (`probability >= 0.0`). 정답 섞은 모델은 날짜마다 경보율이 달라 기본에서 뺐습니다(명세서 16장 #12).
+  경보가 거의 늘지 않습니다. 그래서 기준값을 **0.0** 으로 낮춰 모든 블록을 경보로 만듭니다
+  (`probability >= 0.0`). 정답 섞은 모델은 구간마다 경보율이 달라 기본에서 뺐습니다(명세서 16장 #12).
 - **롤백 뒤 previous**: 롤백하면 previous 별칭을 지웁니다(왕복 롤백 방지). 시연에서 다시 롤백하려면 모델을 한 번 더
   승격해 두어야 합니다(`demo.py` 6단계가 이렇게 마무리함).

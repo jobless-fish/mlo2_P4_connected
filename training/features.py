@@ -49,7 +49,7 @@ def _split_row_start(path: Path) -> int:
 
 
 def load_split(path) -> pd.DataFrame:
-    """train.csv / test.csv / day_XX.csv 를 읽는다. seq(시간 순서)로 정렬해 돌려준다.
+    """train.csv / test.csv / batch_NN.csv 를 읽는다. seq(시간 순서)로 정렬해 돌려준다.
 
     data_prep/hdfs/split.py 결과처럼 원본 열이면 팀 열로 바꾼다 (to_team_columns).
     """

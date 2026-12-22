@@ -199,14 +199,14 @@ def any_anomaly(rows: pd.DataFrame, source: str) -> pd.Series:
     return values.groupby(rows[ID].astype(str).to_numpy()).max().rename(DECISION)
 
 
-def champion_decisions(con, days=None) -> pd.Series:
-    """ops.db 의 predictions → block_id 별 champion 판정(0/1). days 를 주면 그 일차(= 배치 번호)의 판정만 읽는다."""
+def champion_decisions(con, batches=None) -> pd.Series:
+    """ops.db 의 predictions → block_id 별 champion 판정(0/1). batches 를 주면 그 배치들의 판정만 읽는다."""
     if not has_table(con, "predictions"):
         raise LookupError("운영 DB 에 predictions 표가 없습니다. champion 판정을 읽을 수 없습니다")
     query, args = f"SELECT block_id, {DECISION} FROM predictions", ()
-    if days is not None:
-        args = tuple(int(d) for d in days)
-        query += f" WHERE day IN ({', '.join('?' * len(args))})"
+    if batches is not None:
+        args = tuple(int(d) for d in batches)
+        query += f" WHERE batch IN ({', '.join('?' * len(args))})"
     rows = pd.DataFrame([tuple(r) for r in con.execute(query, args)], columns=[ID, DECISION])
     return any_anomaly(rows, "predictions")
 

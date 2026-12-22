@@ -90,7 +90,7 @@ def _judge(items: list[PredictRequest]) -> list[PredictResponse | HeldResponse]:
 
 def _held_row(it: PredictRequest, res: HeldResponse) -> tuple:
     _, unknown = split_counts(it.counts)
-    return (res.block_id, it.day, "unknown_template", json.dumps({"unknown_templates": unknown}), res.model_version)
+    return (res.block_id, it.batch, "unknown_template", json.dumps({"unknown_templates": unknown}), res.model_version)
 
 
 @app.exception_handler(RequestValidationError)
@@ -100,12 +100,12 @@ async def record_invalid_input(request: Request, exc: RequestValidationError):
         try:
             body = exc.body if isinstance(exc.body, dict) else {}
             block_id = body.get("block_id") if request.url.path == "/predict" else None
-            day = body.get("day") if isinstance(body.get("day"), int) else None
+            batch = body.get("batch") if isinstance(body.get("batch"), int) else None
             errors = [{"loc": [str(x) for x in e.get("loc", [])][1:], "msg": e.get("msg", "")} for e in exc.errors()[:5]]
             detail = json.dumps({"path": request.url.path, "errors": errors, "error_count": len(exc.errors())},
                                 ensure_ascii=False)
             version = state.current.version if state.current else None
-            db.save_quarantine([(str(block_id) if block_id is not None else None, day, "invalid_input", detail, version)])
+            db.save_quarantine([(str(block_id) if block_id is not None else None, batch, "invalid_input", detail, version)])
         except Exception:  # 기록이 실패해도 422 응답은 그대로 보낸다
             log.exception("quarantine 기록 실패")
     return await request_validation_exception_handler(request, exc)
@@ -129,7 +129,7 @@ def predict(req: PredictRequest):
     if isinstance(res, HeldResponse):
         db.save_quarantine([_held_row(req, res)])
         return JSONResponse(status_code=202, content=res.model_dump())
-    db.save_predictions([(res.block_id, req.day, res.anomaly_prob, res.is_anomaly, res.model_version)])
+    db.save_predictions([(res.block_id, req.batch, res.anomaly_prob, res.is_anomaly, res.model_version)])
     return res
 
 
@@ -140,7 +140,7 @@ def predict_batch(req: BatchRequest):
     judged = [(r, it) for r, it in zip(results, req.items) if isinstance(r, PredictResponse)]
     held = [(r, it) for r, it in zip(results, req.items) if isinstance(r, HeldResponse)]
     if req.save:
-        db.save_predictions([(r.block_id, it.day, r.anomaly_prob, r.is_anomaly, r.model_version) for r, it in judged])
+        db.save_predictions([(r.block_id, it.batch, r.anomaly_prob, r.is_anomaly, r.model_version) for r, it in judged])
         if held:
             db.save_quarantine([_held_row(it, r) for r, it in held])
     return BatchResponse(count=len(results), anomalies=sum(r.is_anomaly for r, _ in judged), held=len(held),

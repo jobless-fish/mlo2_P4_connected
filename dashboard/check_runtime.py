@@ -44,7 +44,7 @@ def main():
     with urllib.request.urlopen(request, timeout=30) as response:
         reload_result = json.load(response)
     assert reload_result['model_version'] == versions[1], reload_result
-    body = {'block_id': 'EXAMPLE_part5_runtime', 'counts': {key: 3 for key in features}, 'day': 1}
+    body = {'block_id': 'EXAMPLE_part5_runtime', 'counts': {key: 3 for key in features}, 'batch': 1}
     request = urllib.request.Request('http://api:8000/predict', data=json.dumps(body).encode(),
                                      headers={'Content-Type': 'application/json'})
     with urllib.request.urlopen(request, timeout=10) as response:

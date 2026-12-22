@@ -15,20 +15,20 @@ FEATURES = [f"E{i}" for i in range(1, 30)]
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _day_frame(n=50):
+def _frame(n=50):
     df = pd.DataFrame({f: [1] * n for f in FEATURES})
     df.insert(0, "seq", range(n))
     df.insert(0, "block_id", [f"blk_{i}" for i in range(n)])
     df["label"] = [i % 10 == 0 for i in range(n)]
     df["label"] = df["label"].astype(int)
-    df["day"] = 3
+    df["batch"] = 3
     return df
 
 
 def test_extra_columns_and_counts():
-    df = _day_frame(3).assign(E30=[0, 2, 0], E31=[0, 1, 0], broken=[0, 0, 1])
+    df = _frame(3).assign(E30=[0, 2, 0], E31=[0, 1, 0], broken=[0, 0, 1])
     extra = send.extra_template_columns(df)
-    assert extra == ["E30", "E31"]  # broken·label·seq·day 는 템플릿이 아님
+    assert extra == ["E30", "E31"]  # broken·label·seq·batch 는 템플릿이 아님
     recs = df.to_dict("records")
     assert "E30" not in send.make_counts(recs[0], extra)          # 0 이면 안 보냄
     assert send.make_counts(recs[1], extra)["E30"] == 2 and send.make_counts(recs[1], extra)["E31"] == 1
@@ -70,12 +70,11 @@ def test_post_with_retry_gives_up(monkeypatch):
     assert send.post_with_retry(sess, "http://x", {}, 1.0) == (None, None, "failed")
 
 
-def test_make_unknown_samples(tmp_path):
+def test_make_unknown_samples():
     spec = importlib.util.spec_from_file_location("mus", ROOT / "dev" / "make_unknown_samples.py")
     mus = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mus)
-    _day_frame(200).to_csv(tmp_path / "day_03.csv", index=False)
-    df = mus.make(tmp_path / "day_03.csv", rows=100, unknown=0.1, broken=0.05, seed=1)
+    df = mus.make(_frame(200), rows=100, unknown=0.1, broken=0.05, seed=1)
     assert len(df) == 100 and (df["E30"] > 0).sum() == 10 and df["broken"].sum() == 5
     assert ((df["E30"] > 0) & (df["broken"] == 1)).sum() == 0  # 둘이 겹치지 않음
     assert list(df["seq"]) == list(range(100))
@@ -100,6 +99,12 @@ def test_load_batch_counts_and_labels(tmp_path):
     assert df["label"].tolist() == [1, 0, 0, 0, 0]
 
 
+def test_load_batch_offset_wraps_around(tmp_path):
+    _write_batch(tmp_path)
+    assert send.load_batch(1, tmp_path, 3, 4)["block_id"].tolist() == ["blk_4", "blk_0", "blk_1"]
+    assert len(send.load_batch(1, tmp_path, 50, 7)) == 5      # 배치보다 많이 달라고 해도 한 번씩만
+
+
 class _FakeApi:
     """/predict/batch 를 흉내 낸다. down 이 참이면 연결 실패."""
 
@@ -112,7 +117,7 @@ class _FakeApi:
             raise requests.ConnectionError("down")
         from api import db
         items = json["items"]
-        db.save_predictions([(it["block_id"], it["day"], 0.1, 0, "t") for it in items], self.db_path)
+        db.save_predictions([(it["block_id"], it["batch"], 0.1, 0, "t") for it in items], self.db_path)
 
         class R:
             status_code, text = 200, ""
@@ -140,8 +145,23 @@ def test_run_batch_refills_missing(tmp_path, monkeypatch):
         return real(*a, **k)
     monkeypatch.setattr(send, "send_blocks", flaky)
     args = type("A", (), dict(batch=1, batches_dir=tmp_path, limit=None, api="http://x", chunk=3, rate=0.0,
-                              timeout=1.0, refill=3, only_missing=False))()
+                              timeout=1.0, refill=3, only_missing=False,
+                              offset=0, label_delay=0.0))()
     assert send.run_batch(args) == 0
     assert calls == [7, 7]
     assert db.present_ids("predictions", 1, path) == {f"blk_{i}" for i in range(7)}
     assert db.present_ids("labels", 1, path) == {f"blk_{i}" for i in range(7)}
+
+
+def test_labels_arrive_late(tmp_path, monkeypatch):
+    """묶어 보낼 때도 정답은 label_delay 초 뒤에 들어간다."""
+    from api import db
+    _write_batch(tmp_path, n=4)
+    path = str(tmp_path / "ops.db")
+    monkeypatch.setenv("DB_PATH", path)
+    monkeypatch.delenv("OPS_DB", raising=False)
+    db.init_db(path)
+    slept = []
+    monkeypatch.setattr(send.time, "sleep", slept.append)
+    send.send_blocks(_FakeApi(path), "http://x", send.load_batch(1, tmp_path), 1, 2, 0.0, 1.0, label_delay=60)
+    assert max(slept) > 50 and db.present_ids("labels", 1, path) == {f"blk_{i}" for i in range(4)}

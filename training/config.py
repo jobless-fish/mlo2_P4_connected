@@ -44,7 +44,6 @@ RULES_FILE = RULES_DIR / "rules.json"
 SNAPSHOT_DIR = DATA_DIR / "snapshots"
 SNAPSHOT_FILE_NAME = "prefix_train.parquet"
 
-DAY_FILE_PATTERN = "day_{day:02d}.csv"                   # day_01.csv ~ day_10.csv
 ANALYSIS_DIR = DATA_DIR / "analysis"
 ANOMALY_TYPE_FILE = ANALYSIS_DIR / "anomaly_type.csv"    # 분석 전용 (학습 금지)
 REPORT_DIR = PROJECT_DIR / "reports" / "part1"
@@ -64,14 +63,13 @@ RAW_TYPE_COLUMN = "Type"            # 정답 누수 열: 특징으로 절대 사
 ID_COLUMN = "block_id"
 SEQ_COLUMN = "seq"                  # 원본 행 번호 = 시간 순서
 LABEL_COLUMN = "label"              # 0 = 정상, 1 = 이상
-DAY_COLUMN = "day"
+BATCH_COLUMN = "batch"
 FEATURES: list[str] = [f"E{i}" for i in range(1, 30)]   # E1 ~ E29, 모델 입력 순서
 FORBIDDEN_FEATURES = {RAW_TYPE_COLUMN, RAW_LABEL_COLUMN, RAW_ID_COLUMN,
-                      ID_COLUMN, SEQ_COLUMN, LABEL_COLUMN, DAY_COLUMN, "anomaly_type"}
+                      ID_COLUMN, SEQ_COLUMN, LABEL_COLUMN, BATCH_COLUMN, "anomaly_type"}
 
 TRAIN_BLOCKS = 120_000              # 앞 120,000 블록(약 20.9%) 학습, 나머지 테스트 (data_prep/hdfs/split.py)
-TRAIN_RATIO = 0.6                   # (이전 분할) 앞 60% 학습, 뒤 40% 운영(10일치) — split.py 는 더 이상 쓰지 않음
-N_DAYS = 10
+BATCH_BLOCKS = 120_000              # 테스트를 시간순으로 자르는 배치 크기. 배치 1~3 이 120,000, 배치 4 가 95,061 블록
 VALID_RATIO = 0.2                   # 학습 구간 안에서 시간순 8:2 검증
 RANDOM_STATE = 42
 
@@ -123,7 +121,6 @@ TAG_BASE_CHAMPION = "base_champion"     # 학습할 때의 champion 버전 (비�
 RETRAIN_LEARN_NAME, RETRAIN_VAL_NAME, RETRAIN_SUMMARY_NAME = "learn.csv", "val.csv", "summary.json"
 RETRAIN_TRACE_COLUMN = "Features"       # 이벤트 순서 원문. ④ 의 드리프트 기준용이라 학습에서는 읽지 않는다
 TAG_RETRAIN_DIR = "retrain_dir"         # 재학습 폴더 (DATA_DIR 기준 상대 경로). 최초 학습은 "none". 게이트가 이 폴더의 val.csv 로 채점
-TAG_TRAIN_UNTIL_DAY = "train_until_day" # 재학습에 넣은 마지막 운영 일차 ("none" = train.csv 만). 게이트가 같은 구간으로 채점
 
 METRICS = ("precision", "recall", "f1", "pr_auc", "alerts_per_1k")   # MLflow metrics 이름 (접두사 없음)
 EXTRA_METRICS = ("mcc", "false_alerts_per_1k_normal")            # 추가 기록 (불균형에 강한 한 숫자, -1~1). 게이트·대시보드 등록 파일 열은 그대로
@@ -161,4 +158,4 @@ GATE_PROMOTE = "promote"
 GATE_REJECT = "reject"
 
 BAD_MODEL_MODE = "threshold"        # 시연용 나쁜 모델: threshold(기본) / shuffled (명세서 16장 #12)
-BAD_MODEL_THRESHOLD = 0.0           # 0.0 → 모든 블록 경보, 1~10일차 모두 ③ 롤백 기준(15%) 초과
+BAD_MODEL_THRESHOLD = 0.0           # 0.0 → 모든 블록 경보, 배치 1~4 모두 ③ 롤백 기준(15%) 초과

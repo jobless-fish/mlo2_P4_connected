@@ -8,13 +8,15 @@
   - `received.json`: 받는 쪽에 도착한 시각
   - `api_versions.jsonl`: 2초마다 읽은 API `/model`
 
+- 2026-12-22 정리: 저장소의 이름을 배치 구조로 통일하면서 이 기록의 칸 이름·문구만 `batch`·`pick_batch`·`배치 1` 로 바꿨다. 숫자와 시각은 실행 당시 그대로다.
+
 ## 환경
 
 | 항목 | 내용 |
 | --- | --- |
 | 코드 | `part3-automation` 커밋 `4682705` + **커밋하지 않은 ④ 수정 1곳** (아래 '알아 둘 것' 1) |
 | Airflow | 2.10.5, LocalExecutor + PostgreSQL 16, `DEMO_MODE=1` (감시 30초) |
-| 데이터 | HDFS_v1 원본(zenodo) → ① 분할 → ④ 배치 1~4 → `sendfiles.py` 로 송신 파일 |
+| 데이터 | HDFS_v1 원본(zenodo) → ① 분할 → ④ 배치 1~4 → ② 송신기 |
 | 순서 | 배치 1 전부(120,000블록, 정답 60초 늦게) → 배치 2 앞부분(나쁜 모델) |
 | ② API | 로컬 uvicorn |
 | MLflow | 로컬 서버 |
@@ -36,7 +38,7 @@
 이번 실행의 재학습 흐름은 하나의 Run ID 사슬로 이어진다.
 
 ```
-drift_dag   scheduled__2026-12-21T09:05:00+00:00   [드리프트] 1일차 · 주요 항목 3/4 넘음 → 재학습 시작   18:06:17
+drift_dag   scheduled__2026-12-21T09:05:00+00:00   [드리프트] 배치 1 · 주요 항목 3/4 넘음 → 재학습 시작   18:06:17
   └ train_dag  drift__scheduled__2026-12-21T09:05:00+00:00   (conf.drift_run = 위 Run ID)
       wait_review  [재학습 대기] 검수 정답 1,763블록이 아직 없음 → 30초마다 다시   18:06:24
       train → record → gate → promote   [승격] v1 → v2 · F1 0.993                18:07:46

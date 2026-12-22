@@ -30,8 +30,8 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 from training import config as C
-from training.dataset import load_retrain, load_training_data
-from training.features import time_split, to_xy
+from training.dataset import load_retrain
+from training.features import load_split, time_split, to_xy
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +98,7 @@ def _drop_alias_if(client, alias: str, version: str) -> None:
 # 검증 게이트
 # ---------------------------------------------------------------------------
 def _valid_blocks(mv_tags: dict, train_path):
-    """challenger 를 심사할 블록. 재학습 모델은 그 폴더의 val.csv, 아니면 학습 데이터의 시간순 뒤 20%.
+    """challenger 를 심사할 블록. 재학습 모델은 그 폴더의 val.csv, 아니면 train.csv 의 시간순 뒤 20%.
 
     학습한 뒤 폴더가 다시 만들어졌으면 심사 블록이 학습에 섞였을 수 있어 ValueError 로 멈춘다.
     """
@@ -109,13 +109,13 @@ def _valid_blocks(mv_tags: dict, train_path):
             raise ValueError(f"재학습 데이터가 학습 뒤에 바뀌었습니다: {folder} "
                              f"(학습 때 {mv_tags.get(C.TAG_DATA_VERSION)}, 지금 {data.data_version}). 다시 학습하세요")
         return data.val
-    _, va = time_split(load_training_data(mv_tags.get(C.TAG_TRAIN_UNTIL_DAY), train_path))
+    _, va = time_split(load_split(train_path))
     return va
 
 
 def gate_detail(version: str, train_path=C.TRAIN_FILE) -> dict:
     """같은 검증 구간에서 challenger 와 champion 을 다시 채점해 비교한다 (별칭은 안 바꿈).
-    검증 구간 = challenger 학습 데이터(태그 train_until_day 범위)의 시간순 뒤 20%.
+    검증 구간 = train.csv 의 시간순 뒤 20%.
     드리프트 재학습 모델(태그 retrain_dir)은 그 폴더의 val.csv 로 비교한다 (_valid_blocks).
 
     태그 pipeline=stream 인 버전은 training.stream_train.gate_stream_detail 로 보낸다 (로그 단위 게이트).
@@ -241,7 +241,7 @@ def make_bad_model_detail(mode: str = C.BAD_MODEL_MODE, threshold: float = C.BAD
 
     mode="threshold" (기본) champion 과 같은 모델을 복사하고 threshold 만 0.0 으로 → 모든 블록 경보(100%)
                      ※ 0.02 처럼 0 보다 크면 RF 는 확률이 대부분 0 이라 경보가 거의 늘지 않음
-    mode="shuffled"  정답을 섞어 학습한 로지스틱 회귀. 확률이 0.5 근처라 일차별 경보율 1~99% 로 들쭉날쭉
+    mode="shuffled"  정답을 섞어 학습한 로지스틱 회귀. 확률이 0.5 근처라 배치별 경보율 1~99% 로 들쭉날쭉
     승격 전에 게이트를 돌려 "게이트였다면 막혔을지" 를 함께 돌려준다.
     """
     client = get_client()
