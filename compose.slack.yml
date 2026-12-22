@@ -1,0 +1,34 @@
+# ③ 실제 Slack 알림 시연 (dags/common/slacklive.py). 다른 compose 와 따로 돈다.
+#
+#   docker compose -f compose.slack.yml run --rm --build slack-live
+#
+# .env 에서 Slack 웹훅만 읽는다 (메일 계정 SMTP_USER 가 있으면 메일도). 운영 DB·MLflow·돌고 있는 서비스는 쓰지 않는다.
+name: hdfs-slack-live
+services:
+  slack-live:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    working_dir: /work
+    command: ["python", "dags/common/slacklive.py"]
+    environment:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      GIT_PYTHON_REFRESH: quiet
+      GIT_COMMIT: ${GIT_COMMIT:-}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      SLACK_WEBHOOK_ALERTS: ${SLACK_WEBHOOK_ALERTS:-}
+      SLACK_WEBHOOK_PIPELINE: ${SLACK_WEBHOOK_PIPELINE:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_SECURITY: ${SMTP_SECURITY:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
+    volumes:
+      - ./dags:/work/dags:ro
+      - ./training:/work/training:ro
+      - ./monitoring:/work/monitoring:ro
+      - ./api:/work/api:ro
+      - ./reports:/work/reports

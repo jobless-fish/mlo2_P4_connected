@@ -88,6 +88,20 @@ MailHog 두 곳에 도착한 것이다. 빠진 곳이 있으면 `"hint"` 대로 
 - `alerts` 표의 문구는 바뀌지 않는다.
 - 지금까지 어떤 알림을 어디서 받았는지: [알림을 받은 환경](../docs/evidence/fullrun-local-20261222/README.md#알림을-받은-환경-피드백-2차-1)
 
+### 실제 Slack 으로 [이상]·[롤백] 받아 보기 (약 4분)
+
+`.env` 에 Slack 웹훅(`SLACK_WEBHOOK_URL`, 또는 채널별 두 개)만 있으면 된다. 데이터 파일이나 Airflow 는 없어도 된다.
+
+```powershell
+docker compose -f compose.slack.yml run --rm --build slack-live
+```
+
+- 실제 HDFS 블록 표본을 보내 `[이상]` 을 받고, 나쁜 모델을 넣어 `[롤백]` 을 받은 뒤 API 가 직전 버전으로 돌아오는 것까지 확인한다.
+- 임시 폴더에서 따로 돌아 운영 DB·champion·켜져 있는 서비스는 바뀌지 않는다. DAG 대신 스크립트가 같은 감시 코드를 30초마다 부른다.
+- 기록은 `reports/slack-live/<시각>/RUN.md` 에 남는다. 웹훅 주소는 남지 않는다.
+- 웹훅이 비었거나 Slack 주소가 아니면 시작하지 않는다.
+- 웹훅이 하나면 `[강제 투입]`·`[롤백]`(채널 둘로 보내므로 2번)까지 모두 같은 채널에 온다. 합쳐서 4건이다.
+
 ### 롤백 소요 시간의 기준
 
 **시작은 나쁜 모델이 API(`/model`)에 처음 보인 시각, 끝은 API 가 직전 버전으로 돌아온 것이 처음 보인 시각이다.** `fullrun.py` 가 이 기준으로 재서 `RUN.md` 와 `summary.json`(`rollback_time`)에 적는다. 알림 시각으로 재지 않는다.
