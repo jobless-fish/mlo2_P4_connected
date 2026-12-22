@@ -681,13 +681,34 @@ def evidence_table(check):
                     f"<td>{state}</td></tr>")
     head = ("<tr><th>패턴</th><th class='n'>기준 비율</th><th class='n'>이번 배치</th><th class='n'>거리</th><th class='n'>임계값</th>"
             "<th>거리 ÷ 임계값 (세로선 = 1.0배)</th><th>초과 여부</th></tr>")
+    return f"<table class='dz-table'>{head}{''.join(rows)}</table>"
+
+
+def evidence_summary(check):
+    """한 줄 결론: n개 중 m개 초과 → 감지 기준을 채웠는지."""
     count, judged = check['count'], check['judged']
     if count is None:
-        summary = '넘은 패턴 수를 알 수 없습니다.'
-    else:
-        verdict = '감지 기준(2개 이상)을 채움 → <b>드리프트</b>' if count >= DRIFT_MIN_EXCEEDED else '감지 기준(2개 이상)에 못 미침 → <b>정상</b>'
-        summary = f'{judged}개 중 <b>{count}개 초과</b> → {verdict}. 임계값은 패턴마다 다릅니다.'
-    return f"<table class='dz-table'>{head}{''.join(rows)}</table><div class='dz-sum'>{summary}</div>"
+        return "<div class='dz-sum'>넘은 패턴 수를 알 수 없습니다.</div>"
+    verdict = ('감지 기준(2개 이상)을 채움 → <b>드리프트</b>' if count >= DRIFT_MIN_EXCEEDED
+               else '감지 기준(2개 이상)에 못 미침 → <b>정상</b>')
+    return (f"<div class='dz-sum'>{judged}개 중 <b>{count}개 초과</b> → {verdict}. "
+            f"<span>임계값은 패턴마다 다릅니다 (기준 모델 {version(check['baseline'])}).</span></div>")
+
+
+def _count_text(check):
+    return '—' if check['count'] is None else str(check['count']) + ' / ' + str(check['judged'])
+
+
+def record_table(checks, unit):
+    """검사 기록: 최신순, 판정은 색 점으로."""
+    head = (f"<tr><th class='n'>검사 순서</th><th class='n'>{unit}</th><th>검사 시각 (KST)</th><th>기준 모델</th>"
+            "<th class='n'>넘은 패턴</th><th>판정</th><th>넘은 패턴 이름</th></tr>")
+    body = ''.join(
+        f"<tr><td class='n'>{c['order']}</td><td class='n'>{html.escape(str(c['batch']))}</td><td>{kst(c['ts'])}</td>"
+        f"<td>{version(c['baseline'])}</td><td class='n'>{_count_text(c)}</td>"
+        f"<td>{_verdict(c['detected'])}</td>"
+        f"<td>{'—' if c['names'] is None else html.escape(', '.join(c['names']) or '없음')}</td></tr>" for c in checks[::-1])
+    return f"<table class='dz-table rec'>{head}{body}</table>"
 
 
 def trend_table(checks):
@@ -715,7 +736,8 @@ def trend_table(checks):
             cells += "<td class='hit'>초과</td>" if value is True else ("<td class='dim'>–</td>" if value is False else "<td class='dim'>?</td>")
         rows.append(f"<tr><td class='rh'>{html.escape(str(name))}</td>{cells}</tr>")
     rows.append("<tr><td class='rh'>기준 모델</td>" + ''.join('<td>' + version(c['baseline']) + '</td>' for c in checks) + '</tr>')
-    return f"<table class='dz-trend'>{''.join(rows)}</table>"
+    return (f"<table class='dz-trend'>{''.join(rows)}</table>"
+            "<div class='dz-foot'>한 패턴만 넘으면 판정은 정상입니다. 이 표에서 그런 검사를 따로 볼 수 있습니다.</div>")
 
 
 def version(value):
@@ -762,10 +784,10 @@ def threshold_table(checks):
         return ''
     models = list(by_model)
     names = list(dict.fromkeys(n for m in models for n in by_model[m]))
-    head = ''.join(f"<th class='n'>{html.escape(m)}</th>" for m in models)
+    head = ''.join(f"<th class='n'>{'기준 모름' if m == '—' else html.escape(m)}</th>" for m in models)
     body = ''.join(f"<tr><td>{html.escape(n)}</td>" + ''.join(
         f"<td class='n'>{'—' if by_model[m].get(n) is None else f'{by_model[m][n]:.4f}'}</td>" for m in models) + '</tr>' for n in names)
-    return f"<table class='dz-table small'><tr><th>패턴별 임계값 (기준 모델)</th>{head}</tr>{body}</table>"
+    return f"<table class='dz-table small'><tr><th>패턴별 임계값</th>{head}</tr>{body}</table>"
 
 
 DRIFT_CSS = """<style>
@@ -779,19 +801,22 @@ DRIFT_CSS = """<style>
 .dz-table .track { position: relative; display: inline-block; width: calc(100% - 44px); height: 12px; vertical-align: middle; }
 .dz-table .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; }
 .dz-table .track em { position: absolute; top: -4px; bottom: -4px; border-left: 1px dashed #495057; }
-.dz-table.small { font-size: .76rem; margin-top: 6px; }
-.dz-sum { margin-top: 8px; padding: 6px 10px; border: 1px solid #dee2e6; border-radius: 6px; font-size: .8rem; }
-.dz-trend { width: 100%; border-collapse: collapse; font-size: .78rem; table-layout: fixed; }
-.dz-trend th, .dz-trend td { text-align: center; padding: 3px 4px; border-bottom: 1px solid #f1f3f5; }
+.dz-table.small { font-size: .74rem; } .dz-table.small td { padding: 2px 4px; }
+.dz-sum { padding: 6px 10px; border: 1px solid #dee2e6; border-radius: 6px; font-size: .8rem; line-height: 1.35; }
+.dz-sum span { color: #868e96; font-size: .74rem; }
+.dz-foot { color: #868e96; font-size: .7rem; margin-top: 4px; }
+.dz-table.rec td { padding: 3px 6px; } .dz-table.rec th { padding: 3px 6px; }
+.dz-trend { width: 100%; border-collapse: collapse; font-size: .75rem; table-layout: fixed; line-height: 1.25; }
+.dz-trend th, .dz-trend td { text-align: center; padding: 2px 4px; border-bottom: 1px solid #f1f3f5; }
 .dz-trend th { font-size: .74rem; color: #495057; }
 .dz-trend .rh { text-align: left; width: 26%; color: #495057; font-weight: 500; }
 .dz-trend .rh small { display: block; color: #868e96; font-size: .66rem; }
 .dz-trend td.hit { font-weight: 700; color: #212529; } .dz-trend td.dim { color: #adb5bd; }
-.dz-trend .colbox { position: relative; height: 54px; width: 22px; margin: 0 auto; }
+.dz-trend .colbox { position: relative; height: 38px; width: 22px; margin: 0 auto; }
 .dz-trend .colbox i { position: absolute; bottom: 0; left: 0; right: 0; border-radius: 2px 2px 0 0; }
 .dz-trend .colbox em { position: absolute; left: -40px; right: -40px; border-top: 1px dashed #868e96; }
 .dz-link { margin-bottom: 8px; } .dz-link small { color: #868e96; font-size: .72rem; }
-.chip { display: inline-block; border: 1px solid #ced4da; border-radius: 6px; padding: 1px 8px; font-size: .76rem; margin: 2px 0; }
+.chip { display: inline-block; border: 1px solid #ced4da; border-radius: 6px; padding: 0 6px; font-size: .72rem; margin: 2px 0; white-space: nowrap; }
 .chip.wait { border-style: dashed; color: #868e96; }
 </style>"""
 
@@ -815,7 +840,7 @@ def drift_tab():
     last = checks[-1] if checks else None
     with st.container(key='kpi-drift'):
         cols = kpi_columns(L, 5)
-        verdict = None if last is None or last['detected'] is None else ('● 드리프트' if last['detected'] else '● 정상')
+        verdict = None if last is None or last['detected'] is None else (':red[●] 드리프트' if last['detected'] else ':blue[●] 정상')
         cols[0].metric('마지막 판정', verdict or '—', border=True, height=L.kpi,
                        delta=f"{unit} {last['batch']} · {kst(last['ts'])}" if last else None, delta_color='off', delta_arrow='off')
         cols[1].metric('넘은 패턴', '—' if not last or last['count'] is None else f"{last['count']} / {last['judged']}", border=True,
@@ -839,9 +864,11 @@ def drift_tab():
             with panel('drift-evidence', '패턴별 근거', '주요 패턴 4개의 블록 비율을 기준 모델이 학습한 블록과 비교 · 거리 = Jensen-Shannon · 자료: drift_items 표',
                        height=L.main):
                 labels = {c['order']: f"검사 {c['order']} · {unit} {c['batch']} · {kst(c['ts'])}" for c in checks}
-                pick = st.selectbox('검사', list(labels)[::-1], format_func=labels.get, label_visibility='collapsed', key='drift_pick')
+                say, choose = st.columns([2.3, 1], vertical_alignment='center')
+                pick = choose.selectbox('검사', list(labels)[::-1], format_func=labels.get, label_visibility='collapsed', key='drift_pick')
                 check = next(c for c in checks if c['order'] == pick)
-                with st.container(height=max(80, _inner[0] - 48), border=False):
+                say.markdown(evidence_summary(check), unsafe_allow_html=True)
+                with st.container(height=max(80, _inner[0] - 52), border=False):
                     if check['items'].empty:
                         empty('이 검사의 패턴별 결과(drift_items)가 없습니다.')
                     else:
@@ -850,25 +877,30 @@ def drift_tab():
             with panel('drift-trend', f'{unit}별 추이', '검사마다 넘은 패턴 수와 패턴별 초과 여부 · 자료: drift, drift_items 표', height=L.main):
                 with st.container(height=_inner[0], border=False):
                     st.markdown(trend_table(checks[-6:]), unsafe_allow_html=True)
+    sub = max(MIN_SUB - 40, L.sub - REF_ROW)
     with st.container(key='sub-drift'):
         a, b = st.columns([1.75, 1])
         with a:
-            with panel('drift-table', '검사 기록', '최신순 · 넘은 패턴 = drift_items(없으면 drift_share × 4) · 최대 1,000건', height=L.sub):
-                view = pd.DataFrame([{'검사 순서': c['order'], unit: c['batch'], '검사 시각': kst(c['ts']), '기준 모델': version(c['baseline']),
-                                      '넘은 패턴': '—' if c['count'] is None else f"{c['count']} / {c['judged']}",
-                                      '판정': {True: '드리프트', False: '정상', None: '알 수 없음'}[c['detected']],
-                                      '넘은 패턴 이름': '—' if c['names'] is None else (', '.join(c['names']) or '없음')} for c in checks[::-1]])
-                table(view, 'drift_table')
+            with panel('drift-table', '검사 기록', '최신순 · 넘은 패턴 = drift_items(없으면 drift_share × 4) · 최대 1,000건', height=sub):
+                with st.container(height=_inner[0], border=False):
+                    st.markdown(record_table(checks, unit), unsafe_allow_html=True)
         with b:
-            with panel('drift-retrain', '재학습 연결', '감지된 뒤 일어난 일 · 자료: retrain_runs 표, 임계값은 drift_items', height=L.sub):
-                with st.container(height=max(80, _inner[0] - 40), border=False):
-                    st.markdown(retrain_links(checks, retrains or []) + threshold_table(checks), unsafe_allow_html=True)
-                reference_popover(rows, unit, checks)
+            with panel('drift-retrain', '재학습 연결', '감지된 뒤 일어난 일 · 자료: retrain_runs 표, 임계값은 drift_items', height=sub):
+                links, limits = st.columns([1.45, 1])
+                with links.container(height=_inner[0], border=False):
+                    st.markdown(retrain_links(checks, retrains or []), unsafe_allow_html=True)
+                with limits.container(height=_inner[0], border=False):
+                    st.markdown(threshold_table(checks), unsafe_allow_html=True)
+    with st.container(key='ref-drift'):
+        reference_popover(rows, unit, checks)
+
+
+REF_ROW = 52     # 드리프트 탭 맨 아래 '참고 자료' 버튼 줄
 
 
 def reference_popover(rows, unit, checks):
     """판정에 쓰지 않는 참고 자료: Evidently 리포트 내려받기 · 성능 관측(재현율·예측/실제 이상률)."""
-    with st.popover('참고 자료 · Evidently 리포트 · 성능 관측', width='stretch'):
+    with st.popover('참고 자료 · 판정에 쓰지 않는 값 · Evidently 리포트 · 성능 관측(재현율, 예측 이상률, 실제 이상률)', width='stretch'):
         perf = pd.DataFrame([{unit: c['batch'], '검사 시각': kst(c['ts']), '재현율': c['recall'],
                               '예측 이상률': c['pred_rate'], '실제 이상률': c['true_rate']} for c in checks[::-1]])
         for key in ('재현율', '예측 이상률', '실제 이상률'):
