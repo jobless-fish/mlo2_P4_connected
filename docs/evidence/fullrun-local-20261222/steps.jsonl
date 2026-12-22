@@ -1,0 +1,16 @@
+{"at": "2026-12-22T01:10:04.012+00:00", "step": "start", "text": "커밋 d45b449 · Airflow http://127.0.0.1:8080 · API http://127.0.0.1:8000"}
+{"at": "2026-12-22T01:10:04.691+00:00", "step": "initial", "text": "train_dag fullrun__initial__20261222T010958 실행 (최초 모델, auto)"}
+{"at": "2026-12-22T01:10:40.572+00:00", "step": "initial", "text": "train_dag fullrun__initial__20261222T010958 → success"}
+{"at": "2026-12-22T01:10:43.492+00:00", "step": "initial", "text": "-c import sys; from monitoring import record; record.log_initial(sys.argv[1]) 1… → 종료 코드 0", "output": []}
+{"at": "2026-12-22T01:10:58.752+00:00", "step": "initial", "text": "-m monitoring.baseline --model-version… → 종료 코드 0", "output": ["  삭제 오류: 0.0100", "  삭제 뒤 저장: 0.0200", "  흐름 전체: 없음 (기록만)", "  처음 보는 흐름: 없음 (기록만)", "MLflow 저장 완료"]}
+{"at": "2026-12-22T01:10:59.034+00:00", "step": "batch1", "text": "monitor_dag·drift_dag·train_dag 켬"}
+{"at": "2026-12-22T01:10:59.037+00:00", "step": "send", "text": "배치 1 송신 시작 (전부건, 초당 300, 정답 60초 늦게)"}
+{"at": "2026-12-22T01:29:54.619+00:00", "step": "send", "text": "배치 1 송신 끝 (종료 코드 0)", "output": ["2026-12-22 01:28:39,399 INFO 진행: 118500건 (이상 3922, 보류 0, 거절 0, 실패 0)", "2026-12-22 01:28:44,174 INFO 진행: 119000건 (이상 3933, 보류 0, 거절 0, 실패 0)", "2026-12-22 01:28:49,095 INFO 진행: 119500건 (이상 3955, 보류 0, 거절 0, 실패 0)", "2026-12-22 01:28:54,477 INFO 진행: 120000건 (이상 3970, 보류 0, 거절 0, 실패 0)"], "seconds": 1135.6}
+{"at": "2026-12-22T01:30:25.342+00:00", "step": "batch1", "text": "드리프트로 시작한 train_dag drift__scheduled__2026-12-22T01:29:00+00:00"}
+{"at": "2026-12-22T01:31:42.262+00:00", "step": "batch1", "text": "train_dag drift__scheduled__2026-12-22T01:29:00+00:00 → success"}
+{"at": "2026-12-22T01:31:42.388+00:00", "step": "rollback", "text": "drift_dag 멈춤 (배치 2 는 일부만 보냄)"}
+{"at": "2026-12-22T01:31:49.186+00:00", "step": "rollback", "text": "dags/common/jobs.py bad-model… → 종료 코드 0", "output": ["Downloading artifacts:  80%|████████  | 4/5 [00:00<00:00, 201.54it/s]", "Downloading artifacts: 100%|██████████| 5/5 [00:00<00:00, 82.73it/s] ", "Downloading artifacts: 100%|██████████| 5/5 [00:00<00:00, 82.38it/s]", "2026-12-22 01:31:48,163 INFO 승격: v3 → champion (이전 champion: 2)", "2026-12-22 01:31:48,495 INFO 알림 [model] [강제 투입] v3 champion · 시연용 나쁜 모델 (게이트 건너뜀) → slack#pipeline"]}
+{"at": "2026-12-22T01:31:49.189+00:00", "step": "rollback", "text": "나쁜 모델 투입: API v2 → v3"}
+{"at": "2026-12-22T01:31:49.190+00:00", "step": "send", "text": "배치 2 송신 시작 (20000건, 초당 300, 정답 0초 늦게)"}
+{"at": "2026-12-22T01:42:39.215+00:00", "step": "rollback", "text": "롤백 알림 있음 · API 버전 2 (원래 v2)", "alert": {"ts": "2026-12-22T01:32:36+00:00", "message": "[롤백] 경보 비율 100.0% 이상 2주기 연속 → champion v3 → v2 · API v2 확인 · 구간 12-22 10:32:00~10:32:30 KST · 실행 monitor_dag/scheduled__2026-12-22T01:32:00+00:00"}}
+{"at": "2026-12-22T01:42:43.490+00:00", "step": "end", "text": "DAG 켜짐·꺼짐을 실행 전으로 되돌림: monitor_dag 멈춤, drift_dag 멈춤, train_dag 멈춤"}

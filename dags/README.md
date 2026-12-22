@@ -367,7 +367,7 @@ bash dags/fullrun_server.sh
 - 기록은 `reports/fullrun/<UTC 시각>/RUN.md` 에 남는다.
 - 연결만 확인하려면 `FULLRUN_ARGS="--steps collect" bash dags/fullrun_server.sh` 를 쓴다. 아무것도 바꾸지 않고 지금 기록만 모은다.
 
-로컬에서 실제 HDFS 데이터로 돌린 기록: [docs/evidence/fullrun-local-20261221/](../docs/evidence/fullrun-local-20261221/README.md)
+로컬에서 실제 HDFS 데이터로 돌린 기록:
 
-- 이 기록은 ④ `monitoring/concept.py` 의 SQL 한 곳을 로컬에서만 고친 상태로 돌렸다.
-- 고치기 전에는 배치 1(120,000블록) 드리프트 검사가 30분 안에 끝나지 않는다. ④ 반영이 필요하다.
+- [docs/evidence/fullrun-local-20261222/](../docs/evidence/fullrun-local-20261222/README.md): 고치지 않은 main `d45b449`. 드리프트 검사(120,000블록) 약 17초, 롤백 뒤 API 복귀 49초
+- [docs/evidence/fullrun-local-20261221/](../docs/evidence/fullrun-local-20261221/README.md): 확정 라벨을 실제로 기다린 기록. ④ `monitoring/concept.py` SQL 을 로컬에서만 고친 상태였고, 그 수정은 #51·#52 로 main 에 들어갔다

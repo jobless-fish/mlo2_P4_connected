@@ -184,6 +184,26 @@ def py(args, code: list[str], env: dict | None = None, log: Log | None = None, s
     return res.stdout
 
 
+SENDERS: dict[subprocess.Popen, bool] = {}   # 돌고 있는 송신기 → 우리가 멈췄는지
+
+
+def stop_senders(log: Log, wait: float = 10) -> int:
+    """아직 돌고 있는 송신기를 멈춘다. 기록이 끝난 뒤에도 운영 API 로 계속 보내지 않게."""
+    left = [p for p in list(SENDERS) if p.poll() is None]
+    for p in left:
+        SENDERS[p] = True
+        p.terminate()
+    for p in left:
+        try:
+            p.wait(wait)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+    if left:
+        log("send", f"아직 보내던 송신기 {len(left)}개를 멈춤")
+    return len(left)
+
+
 def send(args, batch: int, log: Log, limit: int | None = None, label_delay: float = 0) -> dict:
     """② 송신기 (streamer/send.py) 로 배치 하나를 보낸다. 정답은 label_delay 초 늦게 labels 표에."""
     cmd = shlex.split(args.send_python) + ["streamer/send.py", "--batch", str(batch), "--rate", str(args.rate), "--api", args.api, "--label-delay", str(label_delay)]
@@ -191,14 +211,17 @@ def send(args, batch: int, log: Log, limit: int | None = None, label_delay: floa
         cmd += ["--limit", str(limit)]
     started = now()
     log("send", f"배치 {batch} 송신 시작 ({limit or '전부'}건, 초당 {args.rate}, 정답 {label_delay}초 늦게)")
-    res = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
-                         env={**os.environ, "OPS_DB": str(args.ops_db)})
-    tail = (res.stdout + res.stderr).strip().splitlines()[-4:]
-    log("send", f"배치 {batch} 송신 끝 (종료 코드 {res.returncode})", output=tail,
+    proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            env={**os.environ, "OPS_DB": str(args.ops_db)})
+    SENDERS[proc] = False
+    stdout, stderr = proc.communicate()
+    stopped = SENDERS.pop(proc)
+    tail = (stdout + stderr).strip().splitlines()[-4:]
+    log("send", f"배치 {batch} 송신 " + ("중간에 멈춤" if stopped else f"끝 (종료 코드 {proc.returncode})"), output=tail,
         seconds=round((now() - started).total_seconds(), 1))
-    if res.returncode != 0:
+    if proc.returncode != 0 and not stopped:
         raise RuntimeError(f"송신 실패: {tail}")
-    return {"batch": batch, "started": iso(started), "ended": iso(now()), "output": tail}
+    return {"batch": batch, "started": iso(started), "ended": iso(now()), "output": tail, "stopped": stopped}
 
 
 def db_rows(path: Path, sql: str, args=()) -> list[dict]:
@@ -300,6 +323,9 @@ def step_rollback(args, af: Airflow, watch: VersionWatch, log: Log) -> dict:
     alert = wait_until(rolled, args.rollback_limit)
     back = wait_until(lambda: watch.version() == good and good, 60, 2)
     sender.join(timeout=args.rollback_limit)
+    if sender.is_alive():   # 느린 환경에서는 다 못 보낸다. 롤백 확인은 끝났으니 멈춘다
+        stop_senders(log)
+        sender.join(timeout=10)
     log("rollback", f"롤백 알림 {'있음' if alert else '없음'} · API 버전 {watch.version()} (원래 v{good})",
         alert=alert)
     return {"good": good, "bad": bad, "alert": alert, "api_back": bool(back), "started": iso(started)}
@@ -459,6 +485,7 @@ def main(argv=None) -> int:
         summary["result"]["error"] = f"{type(e).__name__}: {e}"
         code = 1
     finally:
+        stop_senders(log)   # 오류·Ctrl+C 로 끝나도 송신기를 남기지 않는다
         time.sleep(4)
         watch.stop.set()
         summary["ended"] = iso(now())
