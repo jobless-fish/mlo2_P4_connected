@@ -66,7 +66,7 @@ class AlertHistoryTests(unittest.TestCase):
             read_alert_history(missing)
         self.assertFalse(missing.exists())
 
-    def test_hourly_alert_chart_and_registered_source_times(self):
+    def test_hourly_alert_chart(self):
         from streamlit.testing.v1 import AppTest
         source = "from dashboard.views import render_table_charts\nrender_table_charts('alerts', " + repr([
             {'ts': '2026-12-10T23:30:00+09:00', 'kind': 'pipeline'},
@@ -74,14 +74,6 @@ class AlertHistoryTests(unittest.TestCase):
         app = AppTest.from_string(source).run()
         self.assertFalse(app.exception)
         self.assertTrue(any(item.value == '시간별 알림 건수 (KST)' for item in app.subheader))
-        metadata = dict(kind='alerts', name='EXAMPLE', original_name='alerts.csv',
-                        uploaded_at='2026-12-10T18:30:00Z', note='', mapping='{}')
-        records = [{'ts': '2026-12-10T18:30:00Z', 'kind': 'pipeline', 'message': 'EXAMPLE'}]
-        source = 'from dashboard.app import render_dataset\nrender_dataset(' + repr(metadata) + ', ' + repr(records) + ')'
-        app = AppTest.from_string(source).run()
-        self.assertFalse(app.exception)
-        self.assertTrue(any('등록 시각(KST) 2026-12-11T03:30:00+09:00' in item.value for item in app.caption))
-        self.assertEqual(app.dataframe[0].value.iloc[0]['ts'], records[0]['ts'])
 
     def test_chart_actual_marker_and_thresholds(self):
         from streamlit.testing.v1 import AppTest

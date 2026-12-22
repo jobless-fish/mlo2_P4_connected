@@ -111,3 +111,43 @@ class MonitorTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CumulativeCacheTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.path = Path(self.directory.name) / 'ops.db'
+        initialize(self.path)
+        monitor._CACHE.clear()
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def wait(self):
+        import time
+        for _ in range(100):
+            if not monitor._RUNNING:
+                return
+            time.sleep(.02)
+
+    def test_first_call_starts_and_later_reuses_until_table_changes(self):
+        data, _, running = monitor.cumulative_cached(self.path)
+        self.assertIsNone(data)
+        self.assertTrue(running)
+        self.wait()
+        data, computed, running = monitor.cumulative_cached(self.path)
+        self.assertEqual(data['totals']['total'], 0)
+        self.assertFalse(running)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT INTO predictions VALUES ('2026-12-22 01:00:00', 'b1', 1, .9, 1, '1')")
+        data, again, _ = monitor.cumulative_cached(self.path, max_age=0)   # 바뀌면 예전 값을 먼저 보여 주고 다시 계산
+        self.assertEqual(data['totals']['total'], 0)
+        self.wait()
+        self.assertEqual(monitor.cumulative_cached(self.path)[0]['totals']['total'], 1)
+
+    def test_alert_counts_is_light_and_none_without_table(self):
+        self.assertEqual(monitor.alert_counts(self.path), [])
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute('DROP TABLE alerts')
+        self.assertIsNone(monitor.alert_counts(self.path))
+

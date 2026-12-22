@@ -7,8 +7,11 @@
 """
 from __future__ import annotations
 
+import html
 import io
 import os
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import altair as alt
@@ -45,6 +48,9 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecor
 .panel-note { font-size: .74rem; color: #868e96; margin: 0 !important; line-height: 1.35;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 [data-testid="stMetric"] { padding: .35rem .7rem !important; }
+.model-note { font-size: .76rem; color: #495057; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
+.model-note.warn { color: #d9480f; font-weight: 600; }
+.st-key-kpi-model [data-testid="stSelectbox"] label p { font-size: .8rem; }
 [data-testid="stMetricLabel"] p { font-size: .8rem; }
 [data-testid="stMetricValue"] { font-size: 1.45rem; }
 [data-testid="stAlert"] { padding: .3rem .6rem; }
@@ -77,6 +83,9 @@ VIEWPORT_JS = """
     let changed = false;
     const vh = read('dash_vh');
     if (vh === null || Math.abs(vh - h) > 40) { write('dash_vh', h); changed = true; }
+    // 창 너비: 좁으면 카드를 두 줄로 놓는다 (기준 NARROW 를 넘나들 때만 다시 읽는다)
+    const w = win.innerWidth, vw = read('dash_vw');
+    if (vw === null || (vw < __NARROW__) !== (w < __NARROW__)) { write('dash_vw', w); changed = true; }
     if (top !== null && top > 40 && top < 400) {
       const old = read('dash_top');
       if (old === null || Math.abs(old - top) > 12) { write('dash_top', top); changed = true; }
@@ -100,18 +109,24 @@ TOP = 132        # 제목 줄 + 탭 줄 + 여백 (브라우저가 잰 값이 없
 BOTTOM = 32      # 창 아래 여유 (마지막 패널 테두리가 창 끝에 붙지 않게)
 GAP = 14
 KPI = 108
+NARROW = 1200    # 창 너비가 이보다 좁으면 카드를 두 줄로 (글자가 '정답 연결 …' 처럼 잘리지 않게)
+MIN_MAIN = 260   # 그래프 줄 최소 높이: 창이 낮아도 그래프가 납작해지지 않게 (그만큼은 아래로 내려 봄)
+MIN_SUB = 210
 _inner = [300]
 
 
 class Layout:
-    """창 높이(px)에서 KPI 줄 · 큰 그래프 줄 · 보조 줄 높이를 나눈다."""
-    def __init__(self, viewport, top=None):
+    """창 높이(px)에서 KPI 줄 · 큰 그래프 줄 · 보조 줄 높이를 나눈다. 좁은 창이면 KPI 카드는 두 줄."""
+    def __init__(self, viewport, top=None, width=None):
         viewport = max(640, min(int(viewport), 2400))
         top = TOP if not top else max(90, min(int(top) + 8, 400))   # 탭 내용 시작 + 탭 패널 안쪽 여백
-        rest = viewport - top - BOTTOM - KPI - 2 * GAP
+        self.narrow = bool(width) and int(width) < NARROW
+        self.kpi_rows = 2 if self.narrow else 1
+        self.kpi_total = KPI * self.kpi_rows + GAP * (self.kpi_rows - 1)
+        rest = viewport - top - BOTTOM - self.kpi_total - 2 * GAP
         self.viewport, self.kpi, self.top = viewport, KPI, top
-        self.main = int(rest * .56)
-        self.sub = rest - self.main
+        self.main = max(MIN_MAIN, int(rest * .56))
+        self.sub = max(MIN_SUB, rest - int(rest * .56))
         self.full = viewport - top - BOTTOM
 
 
@@ -123,14 +138,26 @@ def _cookie(name):
 
 
 def layout():
-    return Layout(_cookie('dash_vh') or 960, _cookie('dash_top') or None)
+    return Layout(_cookie('dash_vh') or 960, _cookie('dash_top') or None, _cookie('dash_vw') or None)
+
+
+def kpi_columns(L, spec):
+    """KPI 카드 칸. 좁은 창이면 두 줄로 나누고, 둘째 줄도 첫째 줄과 같은 칸 너비를 쓴다."""
+    spec = [1] * spec if isinstance(spec, int) else list(spec)
+    if not L.narrow or len(spec) < 4:
+        return st.columns(spec)
+    half = (len(spec) + 1) // 2
+    first, second = spec[:half], spec[half:]
+    cols = list(st.columns(first))
+    cols += list(st.columns(second + [1] * (len(first) - len(second))))[:len(second)]
+    return cols
 
 
 # ---------- 공통 조각 ----------
 
 def css():
     st.markdown(CSS, unsafe_allow_html=True)
-    st.html(VIEWPORT_JS, unsafe_allow_javascript=True, width=1)
+    st.html(VIEWPORT_JS.replace('__NARROW__', str(NARROW)), unsafe_allow_javascript=True, width=1)
 
 
 def panel(key, title, note=None, height=300):
@@ -208,117 +235,33 @@ def db_error(error):
         st.error(f'운영 DB 조회 실패 ({type(error).__name__}). DB 파일·표·공유 경로를 확인해 주세요.')
 
 
-# ---------- 실시간 ----------
-
-def realtime_tab(minutes, bucket):
-    L = layout()
-    try:
-        data = monitor.realtime(db_path(), minutes=minutes, bucket_seconds=bucket)
-    except Exception as error:      # noqa: BLE001 - 화면에는 종류만 표시
-        db_error(error)
-        return
-    alert_rate, rollback_rate = thresholds()
-    buckets = pd.DataFrame(data['buckets'])
-    if not buckets.empty:
-        buckets['시각'] = pd.to_datetime(buckets['ts'], utc=True).dt.tz_convert('Asia/Seoul').dt.tz_localize(None)
-    recent = buckets.tail(max(1, 300 // bucket)) if not buckets.empty else buckets
-    before = buckets.iloc[-2 * len(recent):-len(recent)] if len(buckets) >= 2 * len(recent) else buckets.iloc[0:0]
-
-    def window_rate(frame):
-        known = frame['known'].sum() if not frame.empty else 0
-        return frame['anomalies'].fillna(0).sum() / known if known else None
-
-    per_min = lambda frame: frame['total'].sum() / (len(frame) * bucket / 60) if len(frame) else None
-    with st.container(key='kpi-rt'):
-        cols = st.columns(5)
-        now_rate, prev_rate = window_rate(recent), window_rate(before)
-        cols[0].metric('처리량 (최근 5분)', '—' if per_min(recent) is None else f'{per_min(recent):,.1f}건/분',
-                       delta=None if per_min(before) is None or per_min(recent) is None else f'{per_min(recent) - per_min(before):+,.1f}', border=True, height=L.kpi)
-        cols[1].metric('이상 판정률 (최근 5분)', pct(now_rate),
-                       delta=None if now_rate is None or prev_rate is None else f'{(now_rate - prev_rate) * 100:+.1f}%p',
-                       delta_color='inverse',
-                       border=True, height=L.kpi, help=f'경보 기준 {pct(alert_rate)} · 롤백 기준 {pct(rollback_rate)}')
-        stale = data.get('seconds_since_latest')
-        cols[2].metric('마지막 판정', ago(stale), delta='유입 멈춤' if stale and stale > 600 else None,
-                       delta_color='inverse', delta_arrow='off', border=True, height=L.kpi,
-                       help='마지막 판정 이후 경과 시간입니다. 10분 넘게 새 판정이 없으면 표시합니다.')
-        cols[3].metric(f'알림 (최근 {minutes}분)', num(len(data['alerts'])) if not data['alert_error'] else '—',
-                       border=True, height=L.kpi, help=data['alert_error'])
-        cols[4].metric('판정 모델 버전', f"v{data['latest_model']}" if data.get('latest_model') else '—', border=True, height=L.kpi,
-                       help='가장 최근 판정에 기록된 모델 버전입니다. MLflow champion 과 다를 수 있습니다.')
-    anchored = f"새 판정 없음 → 마지막 판정({kst(data['latest'])}) 기준 · " if data['anchored_to_latest'] else ''
-    with st.container(key='main-rt'):
-        left, right = st.columns([2.1, 1])
-        with left:
-            with panel('rt-flow', f'{bucket}초 단위 판정 수와 이상 판정률',
-                       anchored + f"{kst(data.get('start'))} ~ {kst(data.get('end'))} KST · 막대=판정 수 · 선=이상 판정률 · 점선=경보·롤백 기준", height=L.main):
-                if buckets.empty or not buckets['total'].any():
-                    empty('이 구간에 판정이 없습니다.')
-                else:
-                    base = alt.Chart(buckets).encode(x=alt.X('시각:T', title=None, axis=alt.Axis(format='%H:%M')))
-                    bars = base.mark_bar(color=NORMAL, opacity=.35).encode(
-                        y=alt.Y('total:Q', title='판정 수'), tooltip=['시각:T', 'total:Q', 'anomalies:Q', alt.Tooltip('rate:Q', format='.1%')])
-                    line = base.mark_line(color=ANOMALY, point=alt.OverlayMarkDef(size=18)).encode(
-                        y=alt.Y('rate:Q', title='이상 판정률', axis=alt.Axis(format='%'), scale=alt.Scale(domain=[0, max(.2, (rollback_rate or 0) * 1.3)])))
-                    layers = [line]
-                    for value, dash in ((alert_rate, [4, 3]), (rollback_rate, [1, 2])):
-                        if value is not None:
-                            layers.append(alt.Chart(pd.DataFrame({'y': [value]})).mark_rule(color=ANOMALY, strokeDash=dash, opacity=.7)
-                                          .encode(y='y:Q'))
-                    chart(alt.layer(bars, alt.layer(*layers)).resolve_scale(y='independent'), key='rt_flow')
-        with right:
-            with panel('rt-anoms', '최근 이상 판정', '새 판정이 위로 · 최대 50건', height=L.main):
-                frame = pd.DataFrame(data['anomalies'])
-                if frame.empty:
-                    empty('이 구간에 이상 판정이 없습니다.')
-                else:
-                    frame['시각'] = frame['ts'].map(kst)
-                    table(frame[['시각', 'block_id', 'anomaly_prob', 'model_version']].rename(
-                        columns={'block_id': '블록', 'anomaly_prob': '확률', 'model_version': '모델'}), 'rt_anoms',
-                        {'확률': st.column_config.ProgressColumn('확률', min_value=0, max_value=1, format='%.2f')})
-    with st.container(key='sub-rt'):
-        a, b, c = st.columns([1.15, 1.15, 1])
-        with a:
-            with panel('rt-prob', '이상 확률 분포', f'최근 {minutes}분 판정 · 최대 5,000건', height=L.sub):
-                probs = pd.DataFrame({'확률': data.get('probabilities') or []})
-                if probs.empty:
-                    empty('표시할 확률 값이 없습니다.')
-                else:
-                    chart(alt.Chart(probs).mark_bar(color=NORMAL).encode(
-                        x=alt.X('확률:Q', bin=alt.Bin(extent=[0, 1], step=.05), title='이상 확률'),
-                        y=alt.Y('count():Q', title='건수', scale=alt.Scale(type='symlog'))), key='rt_prob')
-        with b:
-            with panel('rt-alerts', '최근 알림', data['alert_error'] or f'최근 {minutes}분 · 새 알림이 위로', height=L.sub):
-                frame = pd.DataFrame(data['alerts'])
-                if data['alert_error']:
-                    st.warning('alerts 표가 없어 알림을 조회하지 못했습니다.')
-                elif frame.empty:
-                    empty('이 구간에 알림이 없습니다.')
-                else:
-                    frame['시각'] = frame['ts'].map(kst)
-                    table(frame[['시각', 'kind', 'message']].rename(columns={'kind': '종류', 'message': '내용'}), 'rt_alerts')
-        with c:
-            with panel('rt-state', '유입 상태', '재생 상태·정답 도착', height=L.sub):
-                replay = live.read_replay_state()
-                st.markdown(f"**재생** · {replay or '재생 상태 파일 없음'}")
-                st.markdown(f"**정답 도착 (이 구간)** · {num(data.get('labels_in_window'))}건")
-                st.markdown(f"**누적 판정 행** · {num(data.get('total_rows'))}행")
-                if data['invalid_timestamps']:
-                    st.warning(f"시각 형식 미확인 {data['invalid_timestamps']:,}행은 시간 집계에서 뺐습니다.")
-
-
 # ---------- 누적 ----------
 
 def cumulative_tab():
     L = layout()
     try:
-        data = monitor.cumulative(db_path())
+        data, computed, running = monitor.cumulative_cached(db_path())
     except Exception as error:      # noqa: BLE001
         db_error(error)
         return
+    if data is None:
+        # 처음 한 번은 판정 전체를 집계하느라 시간이 걸린다. 빈 화면 대신 안내를 보여 주고 끝나면 자동으로 채운다
+        with st.container(key='full-cum-wait'):
+            st.info('누적 집계 중입니다. 판정이 많으면 처음 한 번은 수십 초 걸릴 수 있어요. 끝나면 이 화면이 자동으로 채워집니다.',
+                    icon=':material/hourglass_top:')
+        for _ in range(60):                       # 다 되면 바로 다시 그린다 (자동 갱신 15초를 기다리지 않게)
+            time.sleep(1)
+            if monitor.cumulative_cached(db_path())[0] is not None:
+                st.rerun()
+        return
+    if data.get('error'):
+        db_error(RuntimeError(data['error']))
+        return
+    asof = (f" · 집계 {kst(datetime.fromtimestamp(computed, timezone.utc).isoformat())[6:]} 기준"
+            + (' (새 판정 다시 집계 중)' if running else '')) if computed else ''
     t, conf, labels = data['totals'], data['confusion'], data['labels']
     with st.container(key='kpi-cum'):
-        cols = st.columns(6)
+        cols = kpi_columns(L, 6)
         series = pd.DataFrame(data['by_date'])
         cols[0].metric('누적 판정', num(t['total']), border=True, height=L.kpi,
                        help=f"블록 {num(t['blocks'])}개 · {kst(t['first_ts'])} ~ {kst(t['last_ts'])} KST")
@@ -332,7 +275,7 @@ def cumulative_tab():
     with st.container(key='main-cum'):
         left, right = st.columns([2.1, 1])
         with left:
-            with panel('cum-date', '날짜별 판정 수와 이상 판정률', '판정 시각의 KST 날짜 기준 · 표 전체 집계', height=L.main):
+            with panel('cum-date', '날짜별 판정 수와 이상 판정률', '판정 시각의 KST 날짜 기준 · 표 전체 집계' + asof, height=L.main):
                 frame = pd.DataFrame(data['by_date'])
                 if frame.empty:
                     empty('누적 판정이 없습니다.')
@@ -429,9 +372,32 @@ def unified_scores(row):
     return {'정밀도': row.get('precision'), '재현율': row.get('recall'), 'F1': row.get('f1'), 'PR-AUC': row.get('pr_auc')}
 
 
+MODEL_NAMES = {'logreg': 'Logistic Regression', 'random_forest': 'Random Forest', 'xgboost': 'XGBoost',
+               'isolation_forest': 'Isolation Forest', 'operated': '운영 평가'}
+GATE_NAMES = {'passed': '통과', 'forced': '강제 투입', 'rejected': '거부', 'failed': '거부'}
+
+
+def model_name(row):
+    """MLflow model_type 태그를 사람이 읽는 이름으로. 모르면 None."""
+    kind = (row or {}).get('model_type')
+    return MODEL_NAMES.get(kind, kind) if kind else None
+
+
+def version_label(row, champion=None):
+    """'v15 · Random Forest · 운영 중' (이름·운영 여부는 아는 것만)."""
+    parts = [f"v{row['model_version']}"]
+    if name := model_name(row):
+        parts.append(name)
+    if is_stream_model(row):
+        parts.append('로그 단위')
+    if champion and str(row['model_version']) == str(champion.get('model_version')):
+        parts.append('운영 중')
+    return ' · '.join(parts)
+
+
 def model_tab(health=None):
-    """health 가 주어지면(로그 단위 화면) 마지막 칸에 API 서비스 버전을 champion 과 대조해 보인다.
-    champion 이 로그 단위 모델(태그 pipeline=stream)이면 KPI 를 블록 F1·오경보·탐지 지연으로 바꾼다."""
+    """버전을 골라서 보는 화면 (12/22 요청). 처음에는 운영 중인 모델(champion)이 골라져 있고,
+    고른 버전으로 큰 지표 4개 · 심사 결과 · 혼동행렬이 함께 바뀐다. health 가 있으면 API 버전을 대조해 보인다."""
     L = layout()
     uri = os.getenv('MLFLOW_TRACKING_URI', 'http://localhost:5000')
     try:
@@ -445,89 +411,64 @@ def model_tab(health=None):
     regular = [row for row in rows if not str(row.get('purpose') or '').startswith('EXAMPLE')] or rows
     by_alias = {alias: row for row in regular for alias in str(row.get('alias') or '').split(', ') if alias}
     champion = by_alias.get('champion') or {}
-    stream = is_stream_model(champion)
+    options = {str(row['model_version']): row for row in regular}
+    default = str(champion.get('model_version') or regular[0]['model_version'])
     with st.container(key='kpi-model'):
-        cols = st.columns(5)
-        for col, alias, name in ((cols[0], 'champion', '운영 모델 (champion)'), (cols[1], 'previous', '직전 모델 (previous)')):
-            row = by_alias.get(alias)
-            kind = '로그 단위' if is_stream_model(row) else '블록 단위'
-            col.metric(name, f"v{row['model_version']}" if row else '—', border=True, height=L.kpi,
-                       delta=f"{kind} · F1 {score(unified_scores(row)['F1'])}" if row else None, delta_color='off', delta_arrow='off',
-                       help=(row.get('version_reason') or row.get('reason')) if row else '별칭이 없습니다.')
-        if stream:
-            per_1k = champion.get('false_alerts_per_1k_normal')
-            cols[2].metric('정상 1,000개당 오경보', '—' if per_1k is None else f'{per_1k:.1f}', border=True, height=L.kpi,
-                           delta=None if per_1k is None else ('게이트 40 이하' if per_1k <= 40 else '게이트 40 초과'),
-                           delta_color='off' if per_1k is None or per_1k <= 40 else 'inverse', delta_arrow='off',
-                           help='① 검증 블록을 로그 단위로 재생해 잰 값입니다(MLflow false_alerts_per_1k_normal).')
-            delay, seconds = champion.get('detect_delay_logs_p50'), champion.get('detect_delay_sec_p50')
-            cols[3].metric('탐지 지연 중앙값', '—' if delay is None else f'{delay:.0f}번째 로그', border=True, height=L.kpi,
-                           delta=None if seconds is None else f'{seconds:,.0f}초', delta_color='off', delta_arrow='off',
-                           help='이상 블록을 처음 경보한 로그 순번·경과 시간의 중앙값입니다.')
-        else:
-            cols[2].metric('champion 재현율', score(champion.get('recall')), border=True, height=L.kpi)
-            cols[3].metric('champion 1,000건당 이상 판정', '—' if champion.get('alerts_per_1k') is None else f"{champion['alerts_per_1k']:.1f}",
-                           border=True, height=L.kpi, help='경보 예산 기준과 비교해 보세요.')
-        if health is None:
-            cols[4].metric('등록 버전 수', num(len(regular)), border=True, height=L.kpi,
-                           help='일반 버전은 최대 100개까지 조회합니다.' if truncated else None)
-        else:
+        cols = kpi_columns(L, [1.5, 1, 1, 1, 1] + ([1] if health is not None else []))
+        with cols[0]:
+            version = st.selectbox('볼 버전', list(options), index=list(options).index(default) if default in options else 0,
+                                   format_func=lambda key: version_label(options[key], champion), key='model_version_pick')
+            picked = options[version]
+            gate = picked.get('gate_result')
+            note = f"심사 {GATE_NAMES.get(gate, gate) if gate else '기록 없음'}"
+            if why := (picked.get('reason') or picked.get('version_reason')):
+                note += f' · {why}'
+            if champion and version != str(champion.get('model_version')):
+                st.markdown(f"<div class='model-note warn'>운영 중이 아닌 버전입니다 · 운영: {html.escape(version_label(champion))}</div>"
+                            f"<div class='model-note' title='{html.escape(note)}'>{html.escape(note)}</div>", unsafe_allow_html=True)
+            else:
+                st.markdown(f"<div class='model-note' title='{html.escape(note)}'>{html.escape(note)}</div>", unsafe_allow_html=True)
+        scores = unified_scores(picked)
+        for col, name in zip(cols[1:5], ('정밀도', '재현율', 'F1', 'PR-AUC')):
+            col.metric(name, score(scores[name]), border=True, height=L.kpi,
+                       help='로그 단위 모델은 블록 재생 지표(block_*)입니다. 값이 없으면 — 로 둡니다.')
+        if health is not None:
             served = health.get('model_version') if isinstance(health, dict) else None
             same = None if served is None or not champion else str(served) == str(champion.get('model_version'))
-            cols[4].metric('API 서비스 버전 (/health)', f'v{served}' if served is not None else '—', border=True, height=L.kpi,
-                           delta={True: 'champion 과 같음', False: 'champion 과 다름', None: '대조 불가'}[same],
-                           delta_color={True: 'normal', False: 'inverse', None: 'off'}[same], delta_arrow='off',
-                           help=health.get('error') if isinstance(health, dict) and health.get('error') else
-                           ' · '.join(f'{k} {health.get(k)}' for k in ('rules_version', 'template_dict_version', 'threshold', 'mode')))
-    frame = pd.DataFrame(regular)
-    frame['방식'] = frame.apply(lambda r: '로그' if is_stream_model(r) else '블록', axis=1)
-    frame['버전'] = 'v' + frame['model_version'].astype(str) + frame['방식'].map({'로그': ' (로그)', '블록': ''})
+            cols[5].metric('API 서비스 버전', f'v{served}' if served is not None else '—', border=True, height=L.kpi,
+                           delta={True: '운영 모델과 같음', False: '운영 모델과 다름', None: '대조 불가'}[same],
+                           delta_color={True: 'normal', False: 'inverse', None: 'off'}[same], delta_arrow='off')
+    tall = L.main + L.sub + GAP          # 버전 목록 표를 뺀 자리를 그래프·혼동행렬에 준다
     with st.container(key='main-model'):
-        left, right = st.columns([1.6, 1])
+        left, right = st.columns([1.25, 1])
         with left:
-            with panel('model-scores', '버전별 검증 성능', '로그 단위 모델은 블록 재생 지표(block_*) · 없는 지표는 비워 둠', height=L.main):
+            with panel('model-scores', '버전별 검증 성능', '고른 버전은 진하게 · 로그 단위 모델은 블록 재생 지표 · 없는 지표는 비워 둠'
+                       + (' · 최대 100개 버전' if truncated else ''), height=tall):
                 names = ['정밀도', '재현율', 'F1', 'PR-AUC']
-                long = pd.DataFrame([{'버전': r['버전'], '지표': k, '값': v}
-                                     for _, r in frame.iterrows() for k, v in unified_scores(r).items()])
+                order = [version_label(r) for r in regular]
+                long = pd.DataFrame([{'버전': version_label(r), '지표': k, '값': v, '고름': str(r['model_version']) == version}
+                                     for r in regular for k, v in unified_scores(r).items()])
                 long['값'] = pd.to_numeric(long['값'], errors='coerce')
                 long = long[long['값'].between(0, 1)]
                 if long.empty:
                     empty('검증 지표가 없습니다.')
                 else:
                     chart(alt.Chart(long).mark_bar().encode(
-                        x=alt.X('버전:N', title=None, sort=list(frame['버전']), axis=alt.Axis(labelAngle=0)),
-                        xOffset=alt.XOffset('지표:N', sort=names),
-                        y=alt.Y('값:Q', scale=alt.Scale(domain=[0, 1]), title=None),
+                        y=alt.Y('버전:N', title=None, sort=order, axis=alt.Axis(labelLimit=220)),
+                        yOffset=alt.YOffset('지표:N', sort=names),
+                        x=alt.X('값:Q', scale=alt.Scale(domain=[0, 1]), title=None),
                         color=alt.Color('지표:N', title=None, sort=names, legend=alt.Legend(orient='top')),
+                        opacity=alt.condition('datum.고름', alt.value(1), alt.value(.3)),
                         tooltip=['버전', '지표', alt.Tooltip('값:Q', format='.3f')]), key='model_scores')
         with right:
-            with panel('model-eval', '평가 자료', '선택한 버전의 MLflow evaluation/', height=L.main):
-                evaluation_panel(uri, regular, by_alias)
-    with st.container(key='sub-model'):
-        with panel('model-table', '버전 목록', '별칭·방식·게이트 결과·사유', height=L.sub):
-            frame['F1'] = frame.apply(lambda r: unified_scores(r)['F1'], axis=1)
-            frame['재현율'] = frame.apply(lambda r: unified_scores(r)['재현율'], axis=1)
-            cols = [c for c in ['버전', 'alias', '방식', 'gate_result', 'F1', '재현율', 'false_alerts_per_1k_normal',
-                                'detect_delay_logs_p50', 'alerts_per_1k', 'reason', 'template_dict_version', 'ts'] if c in frame]
-            if 'ts' in frame:
-                frame['ts'] = frame['ts'].map(kst)
-            table(frame[cols].rename(columns={'alias': '별칭', 'gate_result': '게이트', 'alerts_per_1k': '1k당 판정',
-                                              'false_alerts_per_1k_normal': '정상 1k당 오경보', 'detect_delay_logs_p50': '지연(로그)',
-                                              'reason': '사유', 'template_dict_version': '템플릿 사전', 'ts': '갱신(KST)'}), 'model_table',
-                  {'F1': st.column_config.NumberColumn('F1', format='%.3f'), '재현율': st.column_config.NumberColumn('재현율', format='%.3f')})
+            with panel('model-eval', f'혼동행렬 · {version_label(picked)}', '선택한 버전의 MLflow evaluation/confusion_matrix.png',
+                       height=tall):
+                confusion_panel(uri, picked)
 
 
-def _csv(files, name):
-    return pd.read_csv(io.BytesIO(files[name]), encoding='utf-8-sig')
-
-
-def evaluation_panel(uri, regular, by_alias):
-    options = {row['model_version']: row for row in regular}
-    default = by_alias.get('champion', regular[0])['model_version']
-    version = st.selectbox('버전', list(options), index=list(options).index(default), label_visibility='collapsed',
-                           format_func=lambda key: f"v{key} · {options[key]['alias'] or '별칭 없음'}"
-                           + (' · 로그 단위' if is_stream_model(options[key]) else ''), key='eval_version')
-    run_id = options[version].get('run_id')
+def confusion_panel(uri, row):
+    """혼동행렬만 크게 보인다 (특징 중요도·자료 선택 버튼은 12/22 요청으로 뺐다)."""
+    run_id = row.get('run_id')
     if not run_id:
         empty('연결된 MLflow 실행이 없습니다.')
         return
@@ -535,63 +476,13 @@ def evaluation_panel(uri, regular, by_alias):
         files = evaluation_files(uri, run_id)
     except Exception as error:      # noqa: BLE001
         st.error(f'평가 자료 조회 실패 ({type(error).__name__}).')
-        files = {}
-    views = [name for name, present in (
-        ('혼동행렬', (files.get('confusion_matrix.png') or b'').startswith(b'\x89PNG\r\n\x1a\n')),
-        ('임계값 비교', 'thresholds.csv' in files),
-        ('Type별 탐지', 'types.csv' in files or 'recall_by_anomaly_type.csv' in files),
-        ('특징 중요도', 'feature_importance.csv' in files),
-        ('오탐·미탐 사례', 'error_cases.csv' in files)) if present]
-    if not views:
-        empty('혼동행렬·임계값 비교·Type별 탐지·특징 중요도 자료가 없습니다.')
         return
-    shown = st.segmented_control('평가 자료', views, default=views[0], key=f'eval_view_{run_id}',
-                                 label_visibility='collapsed') or views[0]
-    _inner[0] = max(80, _inner[0] - 100)   # 버전 선택·자료 선택 줄 높이
-    try:
-        if shown == '혼동행렬':
-            st.image(files['confusion_matrix.png'], width=fit_width(files['confusion_matrix.png'], _inner[0] - 8))
-        elif shown == '임계값 비교':
-            frame = _csv(files, 'thresholds.csv')
-            frame = frame[pd.to_numeric(frame['threshold'], errors='coerce').notna()]
-            if 'config' in frame and frame['config'].nunique() > 1:
-                frame = frame[frame['config'] == frame['config'].iloc[0]]
-            base = alt.Chart(frame).encode(x=alt.X('threshold:Q', title='임계값'))
-            alarms = base.mark_line(point=True, color=ANOMALY).encode(
-                y=alt.Y('false_alerts_per_1k_normal:Q', title='정상 1k당 오경보'),
-                tooltip=['threshold', alt.Tooltip('false_alerts_per_1k_normal:Q', format='.1f'),
-                         alt.Tooltip('block_f1:Q', format='.3f')])
-            budget = alt.Chart(pd.DataFrame({'y': [40]})).mark_rule(color=ANOMALY, strokeDash=[4, 3]).encode(y='y:Q')
-            f1 = base.mark_line(point=True, color=NORMAL).encode(
-                y=alt.Y('block_f1:Q', title='블록 F1 (파랑)', scale=alt.Scale(domain=[0, 1])))
-            chart(alt.layer(alt.layer(alarms, budget), f1).resolve_scale(y='independent'), key='model_eval_thr')
-        elif shown == 'Type별 탐지':
-            if 'types.csv' in files:
-                frame = _csv(files, 'types.csv')
-                frame = frame.rename(columns={frame.columns[0]: '항목'}) if 'type' not in frame else frame.rename(columns={'type': '항목'})
-                frame['항목'] = 'Type ' + frame['항목'].astype(str)
-                values = frame.set_index('항목')['recall']
-            else:
-                values = pd.read_csv(io.BytesIO(files['recall_by_anomaly_type.csv']), index_col=0).iloc[:, 0]
-                values.index.name = '항목'
-            top = pd.to_numeric(values, errors='coerce').dropna().head(12).rename('재현율').reset_index()
-            chart(alt.Chart(top).mark_bar(color=NORMAL).encode(
-                y=alt.Y('항목:N', sort='-x', title=None), x=alt.X('재현율:Q', scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(tickCount=5)),
-                tooltip=['항목', alt.Tooltip('재현율:Q', format='.3f')]), key='model_eval_type')
-        elif shown == '특징 중요도':
-            values = pd.read_csv(io.BytesIO(files['feature_importance.csv']), index_col=0)
-            values = pd.to_numeric(values['importance'] if 'importance' in values else values.iloc[:, 0], errors='coerce').dropna()
-            top = values.sort_values(ascending=False).head(12).rename('중요도').rename_axis('항목').reset_index()
-            chart(alt.Chart(top).mark_bar(color=NORMAL).encode(
-                y=alt.Y('항목:N', sort='-x', title=None), x=alt.X('중요도:Q', axis=alt.Axis(tickCount=5)),
-                tooltip=['항목', alt.Tooltip('중요도:Q', format='.3f')]), key='model_eval_fi')
-        else:
-            frame = _csv(files, 'error_cases.csv')
-            cols = [c for c in ('kind', 'block_id', 'type', 'decision', 'decision_n_events', 'close_reason', 'cause') if c in frame]
-            table(frame[cols].rename(columns={'kind': '종류', 'block_id': '블록', 'type': 'Type', 'decision': '판정',
-                                              'decision_n_events': 'n번째', 'close_reason': '종료', 'cause': '원인 추정'}), 'model_eval_cases')
-    except (ValueError, KeyError, IndexError) as error:
-        st.error(f'평가 자료 형식을 읽지 못했습니다 ({type(error).__name__}).')
+    png = files.get('confusion_matrix.png') or b''
+    if not png.startswith(b'\x89PNG\r\n\x1a\n'):
+        empty('이 버전에는 혼동행렬 그림이 없습니다.')
+        return
+    # 패널 높이에 맞춘 폭을 주면, 패널이 더 좁을 때는 Streamlit 이 패널 폭으로 줄인다 → 높이·폭 모두 넘치지 않음
+    st.image(png, width=fit_width(png, _inner[0] - 8))
 
 
 # ---------- 자동화 ----------
@@ -608,7 +499,7 @@ def automation_tab():
     frame = pd.DataFrame(runs)
     with st.container(key='kpi-auto'):
         dags = live.dag_ids()
-        cols = st.columns(len(dags))
+        cols = kpi_columns(L, len(dags))
         for col, dag in zip(cols, dags):
             latest = frame[frame['dag_id'] == dag].head(1) if not frame.empty else frame
             state = latest.iloc[0]['state'] if not latest.empty else None
@@ -635,7 +526,10 @@ def automation_tab():
         with right:
             with panel('auto-alerts', '알림 종류별 누적', 'alerts 표 전체', height=L.main):
                 try:
-                    kinds = pd.DataFrame(monitor.cumulative(db_path())['alerts_by_kind'])
+                    counts = monitor.alert_counts(db_path())       # 누적 탭의 전체 집계를 부르지 않는 가벼운 조회
+                    kinds = None if counts is None else pd.DataFrame(counts)
+                    if counts is None:
+                        empty('alerts 표가 없습니다.')
                 except Exception as error:      # noqa: BLE001
                     db_error(error)
                     kinds = None
@@ -709,100 +603,320 @@ def drift_patterns(items):
     return frame
 
 
+PATTERN_NOTES = {'쓰기 멈춤': '이벤트 종류가 E22·E5 뿐', '복제·여분 삭제': 'E25·E18·E16·E6 있음, 또는 E21 4번 이상·E23 보다 먼저',
+                 '삭제 오류': 'E20 있음', '삭제 뒤 저장': 'E28 있음'}     # ④ monitoring/blocks.py 설명과 같은 말
+
+
+def _ratio_text(value):
+    if value is None or pd.isna(value):
+        return '—'
+    return f'{value:.2%}' if 0 <= value <= 1 else f'{value:.4g}'
+
+
+def _baseline_at(ts, retrains):
+    """그 검사 때의 기준 모델 = 검사 전 마지막 재학습 기록의 champion. 기록이 없으면 모름(None)."""
+    when = pd.to_datetime(ts, errors='coerce', utc=True)
+    best = None
+    for row in retrains:
+        done = pd.to_datetime(row.get('checked_at'), errors='coerce', utc=True)
+        if row.get('champion') and not pd.isna(done) and not pd.isna(when) and done < when and (best is None or done > best[0]):
+            best = (done, str(row['champion']))
+    return best[1] if best else None
+
+
+def drift_checks(rows, patterns, retrains):
+    """검사(drift 한 행)마다 넘은 패턴 수·이름·판정·기준 모델을 한 줄로. 오래된 것부터."""
+    checks = []
+    for order, row in enumerate(reversed(rows), 1):
+        items = patterns[(patterns['ts'] == row['ts']) & (patterns['batch'].astype(str) == str(row['batch']))] if not patterns.empty else pd.DataFrame()
+        judged = len(items) if not items.empty else None
+        over = _ordered(items)[items['exceeded'].eq(True)]['name'].tolist() if not items.empty else None
+        share = pd.to_numeric(row.get('drift_share'), errors='coerce')
+        count = len(over) if over is not None else (None if pd.isna(share) else int(round(share * 4)))
+        detected = row.get('detected')
+        detected = None if detected is None or pd.isna(detected) else bool(int(detected))
+        checks.append({'order': order, 'batch': row.get('batch'), 'ts': row.get('ts'), 'judged': judged or 4, 'count': count,
+                       'names': over, 'detected': detected, 'items': _ordered(items) if not items.empty else items, 'baseline': _baseline_at(row.get('ts'), retrains),
+                       'report_path': row.get('report_path'), 'recall': row.get('recall'),
+                       'pred_rate': row.get('pred_rate'), 'true_rate': row.get('true_rate')})
+    return checks
+
+
+def _flag(value):
+    """초과 여부를 True/False/None 으로 (numpy bool·0/1 도 받는다). 모르면 None."""
+    if value is None or (not isinstance(value, (bool, str)) and pd.isna(value)):
+        return None
+    return bool(value)
+
+
+def _ordered(items):
+    """패턴을 늘 같은 순서로 (④ 설명 순서, 모르는 이름은 뒤에)."""
+    order = {name: i for i, name in enumerate(PATTERN_NOTES)}
+    return items.assign(_o=items['name'].map(lambda n: order.get(n, 99))).sort_values('_o').drop(columns='_o')
+
+
+def _verdict(detected):
+    if detected is None:
+        return "<span class='dz unk'>● 알 수 없음</span>"
+    return "<span class='dz hit'>● 드리프트</span>" if detected else "<span class='dz ok'>● 정상</span>"
+
+
+def evidence_table(check):
+    """패턴별 근거: 기준 비율 · 이번 배치 · 거리 · 임계값 · 거리÷임계값 막대(1.0배 선) · 초과 여부."""
+    items = check['items']
+    top = max(2.0, float((items['distance'] / items['threshold']).max() or 0) * 1.1)
+    rows = []
+    for _, item in items.iterrows():
+        ratio = item['distance'] / item['threshold'] if item['threshold'] else None
+        over = _flag(item['exceeded'])
+        width = 0 if ratio is None or pd.isna(ratio) else min(100, ratio / top * 100)
+        color = ANOMALY if over else NORMAL
+        state = "<span class='dz hit'>● 초과</span>" if over is True else ("<span class='dz ok'>● 이내</span>" if over is False else '—')
+        rows.append(f"<tr><td title='{html.escape(PATTERN_NOTES.get(item['name'], ''))}'><b>{html.escape(str(item['name']))}</b>"
+                    f"<small>{html.escape(PATTERN_NOTES.get(item['name'], ''))}</small></td>"
+                    f"<td class='n'>{_ratio_text(item['ref_value'])}</td><td class='n'>{_ratio_text(item['cur_value'])}</td>"
+                    f"<td class='n'>{item['distance']:.4f}</td><td class='n'>{item['threshold']:.4f}</td>"
+                    f"<td class='bar'><div class='track'><i style='width:{width:.1f}%;background:{color}'></i>"
+                    f"<em style='left:{100 / top:.1f}%'></em></div><span>{'—' if ratio is None or pd.isna(ratio) else f'{ratio:.1f}배'}</span></td>"
+                    f"<td>{state}</td></tr>")
+    head = ("<tr><th>패턴</th><th class='n'>기준 비율</th><th class='n'>이번 배치</th><th class='n'>거리</th><th class='n'>임계값</th>"
+            "<th>거리 ÷ 임계값 (세로선 = 1.0배)</th><th>초과 여부</th></tr>")
+    return f"<table class='dz-table'>{head}{''.join(rows)}</table>"
+
+
+def evidence_summary(check):
+    """한 줄 결론: n개 중 m개 초과 → 감지 기준을 채웠는지."""
+    count, judged = check['count'], check['judged']
+    if count is None:
+        return "<div class='dz-sum'>넘은 패턴 수를 알 수 없습니다.</div>"
+    verdict = ('감지 기준(2개 이상)을 채움 → <b>드리프트</b>' if count >= DRIFT_MIN_EXCEEDED
+               else '감지 기준(2개 이상)에 못 미침 → <b>정상</b>')
+    return (f"<div class='dz-sum'>{judged}개 중 <b>{count}개가 임계값을 넘음</b> → {verdict}. "
+            f"<span>임계값은 패턴마다 다릅니다 (기준 모델 {version(check['baseline'])}).</span></div>")
+
+
+def _count_text(check):
+    return '—' if check['count'] is None else str(check['count']) + ' / ' + str(check['judged'])
+
+
+def record_table(checks, unit):
+    """검사 기록: 최신순, 판정은 색 점으로."""
+    head = (f"<tr><th class='n'>검사 순서</th><th class='n'>{unit}</th><th>검사 시각 (KST)</th><th>기준 모델</th>"
+            "<th class='n'>넘은 패턴</th><th>판정</th><th>넘은 패턴 이름</th></tr>")
+    body = ''.join(
+        f"<tr><td class='n'>{c['order']}</td><td class='n'>{html.escape(str(c['batch']))}</td><td>{kst(c['ts'])}</td>"
+        f"<td>{version(c['baseline'])}</td><td class='n'>{_count_text(c)}</td>"
+        f"<td>{_verdict(c['detected'])}</td>"
+        f"<td>{'—' if c['names'] is None else html.escape(', '.join(c['names']) or '없음')}</td></tr>" for c in checks[::-1])
+    return f"<table class='dz-table rec'>{head}{body}</table>"
+
+
+def trend_table(checks):
+    """배치별 추이: 열 = 검사, 행 = 넘은 패턴 수 막대 · 판정 · 패턴별 초과 · 기준 모델."""
+    names = []
+    for check in checks:
+        if not check['items'].empty:
+            names += [n for n in check['items']['name'] if n not in names]
+    head = ''.join(f"<th>{html.escape(str(c['batch']))}</th>" for c in checks)
+    bars = ''
+    for c in checks:
+        height = 0 if c['count'] is None else c['count'] / max(c['judged'], 1) * 100
+        color = ANOMALY if (c['count'] or 0) >= DRIFT_MIN_EXCEEDED else NORMAL
+        bars += (f"<td class='col'><div class='colbox'><em style='bottom:{DRIFT_MIN_EXCEEDED / 4 * 100:.0f}%'></em>"
+                 f"<i style='height:{height:.0f}%;background:{color}'></i></div>"
+                 f"<b>{'—' if c['count'] is None else c['count']}</b></td>")
+    rows = [f"<tr><th class='rh'>배치</th>{head}</tr>",
+            f"<tr><td class='rh'>넘은 패턴 수<small>점선 = 감지 기준 2개</small></td>{bars}</tr>",
+            "<tr><td class='rh'>판정</td>" + ''.join('<td>' + _verdict(c['detected']) + '</td>' for c in checks) + '</tr>']
+    for name in names:
+        cells = ''
+        for c in checks:
+            hit = c['items'][c['items']['name'] == name]['exceeded'] if not c['items'].empty else pd.Series(dtype=object)
+            value = _flag(hit.iloc[0]) if len(hit) else None
+            cells += "<td class='hit'>초과</td>" if value is True else ("<td class='dim'>–</td>" if value is False else "<td class='dim'>?</td>")
+        rows.append(f"<tr><td class='rh'>{html.escape(str(name))}</td>{cells}</tr>")
+    rows.append("<tr><td class='rh'>기준 모델</td>" + ''.join('<td>' + version(c['baseline']) + '</td>' for c in checks) + '</tr>')
+    return (f"<table class='dz-trend'>{''.join(rows)}</table>"
+            "<div class='dz-foot'>한 패턴만 넘으면 판정은 정상입니다. 이 표에서 그런 검사를 따로 볼 수 있습니다.</div>")
+
+
+def version(value):
+    return '—' if value in (None, '') else f'v{value}'
+
+
+DECISIONS = {'promoted': '승격', 'promote': '승격', 'rejected': '거부', 'reject': '거부', 'kept': '유지', 'keep': '유지',
+             'skipped': '건너뜀', 'failed': '실패'}
+
+
+def retrain_links(checks, retrains):
+    """감지된 검사마다 그 뒤 재학습이 어떻게 됐는지 칩으로 잇는다 (retrain_runs.batch 로 연결)."""
+    out = []
+    for c in [c for c in checks if c['detected']][::-1][:4]:
+        runs = [r for r in retrains if str(r.get('batch')) == str(c['batch'])]
+        chips = [f"배치 {html.escape(str(c['batch']))} 감지"]
+        if runs:
+            run = sorted(runs, key=lambda r: str(r.get('checked_at')))[-1]
+            if run.get('candidate'):
+                chips.append(f"후보 {version(run['candidate'])}")
+            if run.get('decision'):
+                chips.append(html.escape(DECISIONS.get(str(run['decision']), str(run['decision']))))
+            api = {1: ' · API 확인', 0: ' · API 불일치'}.get(run.get('api_ok'), '')
+            if run.get('champion'):
+                chips.append(f"운영 {version(run['champion'])}{api}")
+            tail = ''
+        else:
+            tail = "<span class='chip wait'>재학습 기록 없음</span>"
+        line = ' → '.join(f"<span class='chip'>{chip}</span>" for chip in chips) + (f' → {tail}' if tail else '')
+        out.append(f"<div class='dz-link'><small>배치 {html.escape(str(c['batch']))} · {kst(c['ts'])}</small><div>{line}</div></div>")
+    return ''.join(out) or "<div class='dz-link'><small>감지된 검사가 없습니다.</small></div>"
+
+
+def threshold_table(checks):
+    """기준 모델별 패턴 임계값 (같은 기준 모델의 검사에서 기록된 값)."""
+    by_model = {}
+    for c in checks:
+        if c['items'].empty:
+            continue
+        key = version(c['baseline'])
+        for _, item in c['items'].iterrows():
+            by_model.setdefault(key, {})[item['name']] = item['threshold']
+    if not by_model:
+        return ''
+    models = list(by_model)
+    names = list(dict.fromkeys(n for m in models for n in by_model[m]))
+    head = ''.join(f"<th class='n'>{'기준 모름' if m == '—' else html.escape(m)}</th>" for m in models)
+    body = ''.join(f"<tr><td>{html.escape(n)}</td>" + ''.join(
+        f"<td class='n'>{'—' if by_model[m].get(n) is None else f'{by_model[m][n]:.4f}'}</td>" for m in models) + '</tr>' for n in names)
+    return f"<table class='dz-table small'><tr><th>패턴별 임계값</th>{head}</tr>{body}</table>"
+
+
+DRIFT_CSS = """<style>
+.dz { font-weight: 600; white-space: nowrap; } .dz.hit { color: #e03131; } .dz.ok { color: #1c7ed6; } .dz.unk { color: #868e96; }
+.dz-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+.dz-table th { font-size: .72rem; color: #868e96; font-weight: 600; text-align: left; padding: 4px 6px; border-bottom: 1px solid #dee2e6; }
+.dz-table td { padding: 3px 6px; border-bottom: 1px solid #f1f3f5; vertical-align: middle; }
+.dz-table td small { display: block; color: #868e96; font-size: .66rem; line-height: 1.2; max-width: 230px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dz-table .n { text-align: right; white-space: nowrap; }
+.dz-table td.bar { min-width: 160px; } .dz-table td.bar span { font-size: .74rem; }
+.dz-table .track { position: relative; display: inline-block; width: calc(100% - 44px); height: 12px; vertical-align: middle; }
+.dz-table .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; }
+.dz-table .track em { position: absolute; top: -4px; bottom: -4px; border-left: 1px dashed #495057; }
+.dz-table.small { font-size: .74rem; } .dz-table.small td { padding: 2px 4px; }
+.dz-sum { padding: 6px 10px; border: 1px solid #dee2e6; border-radius: 6px; font-size: .8rem; line-height: 1.35; }
+.dz-sum span { color: #868e96; font-size: .74rem; }
+.dz-foot { color: #868e96; font-size: .7rem; margin-top: 4px; }
+.dz-table.rec td { padding: 3px 6px; } .dz-table.rec th { padding: 3px 6px; }
+.dz-trend { width: 100%; border-collapse: collapse; font-size: .75rem; table-layout: fixed; line-height: 1.25; }
+.dz-trend th, .dz-trend td { text-align: center; padding: 2px 4px; border-bottom: 1px solid #f1f3f5; }
+.dz-trend th { font-size: .74rem; color: #495057; }
+.dz-trend .rh { text-align: left; width: 26%; color: #495057; font-weight: 500; }
+.dz-trend .rh small { display: block; color: #868e96; font-size: .66rem; }
+.dz-trend td.hit { font-weight: 700; color: #212529; } .dz-trend td.dim { color: #adb5bd; }
+.dz-trend .colbox { position: relative; height: 38px; width: 22px; margin: 0 auto; }
+.dz-trend .colbox i { position: absolute; bottom: 0; left: 0; right: 0; border-radius: 2px 2px 0 0; }
+.dz-trend .colbox em { position: absolute; left: -40px; right: -40px; border-top: 1px dashed #868e96; }
+.dz-link { margin-bottom: 8px; } .dz-link small { color: #868e96; font-size: .72rem; }
+.chip { display: inline-block; border: 1px solid #ced4da; border-radius: 6px; padding: 0 6px; font-size: .72rem; margin: 2px 0; white-space: nowrap; }
+.chip.wait { border-style: dashed; color: #868e96; }
+</style>"""
+
+
 def drift_tab():
+    """드리프트 탭 (12/22 시안): 카드 5개 → 패턴별 근거 · 배치별 추이 → 검사 기록 · 재학습 연결."""
     L = layout()
     try:
         total, rows = live.read_table(db_path(), 'drift', 1000)
         _, item_rows = live.read_optional(db_path(), 'drift_items', 5000)
+        _, retrains = live.read_optional(db_path(), 'retrain_runs', 200)
     except Exception as error:      # noqa: BLE001
         db_error(error)
         return
-    patterns = drift_patterns(item_rows)
-    frame = pd.DataFrame(list(reversed(rows)))
+    st.markdown(DRIFT_CSS, unsafe_allow_html=True)
     unit = '배치'
-    if 'batch' not in frame and 'day' in frame:      # 12/22 이전 일차 DB: 배치와 다른 값이라 "일차"로 적는다  day-ok
-        frame, unit = frame.rename(columns={'day': 'batch'}), '일차'  # day-ok: 12/22 이전 일차 DB 를 "일차"로 읽기만 함
-        rows = [{**row, 'batch': row.get('day')} for row in rows]  # day-ok: 12/22 이전 일차 DB 를 "일차"로 읽기만 함
-    if not frame.empty:
-        frame['검사 순서'] = range(1, len(frame) + 1)
-        for key in ('drift_share', 'recall', 'pred_rate', 'true_rate'):
-            frame[key] = pd.to_numeric(frame.get(key), errors='coerce').where(lambda s: s.between(0, 1))
-    last = frame.iloc[-1] if not frame.empty else None
-    last_items = pd.DataFrame()
-    if last is not None and not patterns.empty:
-        last_items = patterns[(patterns['ts'] == last['ts']) & (patterns['batch'].astype(str) == str(last['batch']))]
-    judged = len(last_items) if not last_items.empty else 4
-    threshold = DRIFT_MIN_EXCEEDED / judged
-    exceeded = int(last_items['exceeded'].eq(True).sum()) if not last_items.empty else (
-        None if last is None or pd.isna(last['drift_share']) else int(round(last['drift_share'] * judged)))
+    if rows and 'batch' not in rows[0] and 'day' in rows[0]:      # 12/22 이전 일차 DB: 배치와 다른 값이라 "일차"로 적는다  day-ok
+        rows, unit = [{**row, 'batch': row.get('day')} for row in rows], '일차'  # day-ok: 12/22 이전 일차 DB 를 "일차"로 읽기만 함
+    patterns = drift_patterns(item_rows)
+    checks = drift_checks(rows, patterns, retrains)
+    last = checks[-1] if checks else None
     with st.container(key='kpi-drift'):
-        cols = st.columns(5)
-        cols[0].metric('마지막 검사 초과 패턴', '—' if exceeded is None else f'{exceeded} / {judged}', border=True, height=L.kpi,
-                       help=f'핵심 패턴 {judged}개 중 {DRIFT_MIN_EXCEEDED}개 이상이 임계값을 넘으면 드리프트')
-        detected = None if last is None or pd.isna(last.get('detected')) else bool(last['detected'])
-        cols[1].metric('마지막 판정', '—' if detected is None else ('드리프트' if detected else '정상'), border=True, height=L.kpi,
-                       delta=f"{unit} {last['batch']} · {kst(last['ts'])}" if last is not None else None, delta_color='off', delta_arrow='off')
-        cols[2].metric('검사 횟수', num(total), border=True, height=L.kpi)
-        hits = int(frame['detected'].eq(True).sum()) if not frame.empty and 'detected' in frame else None
-        cols[3].metric('드리프트 감지', num(hits), border=True, height=L.kpi)
-        cols[4].metric('마지막 검사 재현율', score(last['recall']) if last is not None else '—', border=True, height=L.kpi)
+        cols = kpi_columns(L, 5)
+        verdict = None if last is None or last['detected'] is None else (':red[●] 드리프트' if last['detected'] else ':blue[●] 정상')
+        cols[0].metric('마지막 판정', verdict or '—', border=True, height=L.kpi,
+                       delta=f"{unit} {last['batch']} · {kst(last['ts'])}" if last else None, delta_color='off', delta_arrow='off')
+        cols[1].metric('넘은 패턴', '—' if not last or last['count'] is None else f"{last['count']} / {last['judged']}", border=True,
+                       height=L.kpi, delta=f'{DRIFT_MIN_EXCEEDED}개 이상이면 드리프트', delta_color='off', delta_arrow='off')
+        names = last['names'] if last else None
+        cols[2].metric('넘은 패턴 이름', '—' if names is None else (' · '.join(names) or '없음'), border=True, height=L.kpi,
+                       delta='마지막 검사 기준' if last else None, delta_color='off', delta_arrow='off')
+        batches = [str(c['batch']) for c in checks]
+        cols[3].metric('검사 횟수', num(total), border=True, height=L.kpi,
+                       delta=f'{unit} {batches[0]} ~ {batches[-1]}' if batches else None, delta_color='off', delta_arrow='off')
+        hits = [c for c in checks if c['detected']]
+        cols[4].metric('드리프트 감지', num(len(hits)) if checks else '—', border=True, height=L.kpi,
+                       delta=', '.join(f"{unit} {c['batch']}" for c in hits) or None, delta_color='off', delta_arrow='off')
+    if not checks:
+        with st.container(key='main-drift'):
+            empty('드리프트 검사 기록이 없습니다.')
+        return
     with st.container(key='main-drift'):
-        left, right = st.columns([1.5, 1])
+        left, right = st.columns([1.75, 1])
         with left:
-            with panel('drift-share', '검사별 초과 패턴 비율', f'점선 = 기준({DRIFT_MIN_EXCEEDED}/{judged}) · 빨간 점 = 감지', height=L.main):
-                if frame.empty or frame['drift_share'].isna().all():
-                    empty('드리프트 검사 기록이 없습니다.')
-                else:
-                    base = alt.Chart(frame).encode(x=alt.X('검사 순서:Q', axis=alt.Axis(tickMinStep=1)))
-                    layers = [base.mark_line(color=NORMAL).encode(y=alt.Y('drift_share:Q', scale=alt.Scale(domain=[0, 1]), title='초과 비율', axis=alt.Axis(format='%'))),
-                              base.mark_circle(size=70).encode(y='drift_share:Q',
-                                  color=alt.condition('datum.detected == true', alt.value(ANOMALY), alt.value(NORMAL)),
-                                  tooltip=['검사 순서', alt.Tooltip('batch:N', title=unit), 'ts', alt.Tooltip('drift_share:Q', format='.0%'), 'detected']),
-                              alt.Chart(pd.DataFrame({'y': [threshold]})).mark_rule(strokeDash=[4, 3], color=ANOMALY).encode(y='y:Q')]
-                    chart(alt.layer(*layers), key='drift_share')
+            with panel('drift-evidence', '패턴별 근거', '주요 패턴 4개의 블록 비율을 기준 모델이 학습한 블록과 비교 · 거리 = Jensen-Shannon · 자료: drift_items 표',
+                       height=L.main):
+                labels = {c['order']: f"검사 {c['order']} · {unit} {c['batch']} · {kst(c['ts'])}" for c in checks}
+                say, choose = st.columns([2.3, 1], vertical_alignment='center')
+                pick = choose.selectbox('검사', list(labels)[::-1], format_func=labels.get, label_visibility='collapsed', key='drift_pick')
+                check = next(c for c in checks if c['order'] == pick)
+                say.markdown(evidence_summary(check), unsafe_allow_html=True)
+                with st.container(height=max(80, _inner[0] - 52), border=False):
+                    if check['items'].empty:
+                        empty('이 검사의 패턴별 결과(drift_items)가 없습니다.')
+                    else:
+                        st.markdown(evidence_table(check), unsafe_allow_html=True)
         with right:
-            with panel('drift-items', '마지막 검사의 핵심 패턴', '막대 = 기준과의 거리 · 눈금 = 임계값 · 빨강 = 초과', height=L.main):
-                if last_items.empty:
-                    empty('항목별 결과(drift_items)가 없습니다.' if patterns.empty else '마지막 검사의 항목별 결과가 없습니다.')
-                else:
-                    view = last_items.assign(초과=last_items['exceeded'].map({True: '초과', False: '정상'}).fillna('알 수 없음'))
-                    bars = alt.Chart(view).mark_bar().encode(
-                        y=alt.Y('name:N', title=None, sort=None), x=alt.X('distance:Q', title='거리(JS)'),
-                        color=alt.Color('초과:N', legend=None, scale=alt.Scale(domain=['초과', '정상', '알 수 없음'], range=[ANOMALY, NORMAL, '#9aa0a6'])),
-                        tooltip=['name', alt.Tooltip('ref_value:Q', title='기준', format='.2f'), alt.Tooltip('cur_value:Q', title='배치', format='.2f'),
-                                 alt.Tooltip('distance:Q', format='.3f'), alt.Tooltip('threshold:Q', format='.3f'), '초과'])
-                    ticks = alt.Chart(view).mark_tick(color='#202124', thickness=2, size=22).encode(y=alt.Y('name:N', sort=None), x='threshold:Q')
-                    chart(alt.layer(bars, ticks), key='drift_items')
+            with panel('drift-trend', f'{unit}별 추이', '검사마다 넘은 패턴 수와 패턴별 초과 여부 · 자료: drift, drift_items 표', height=L.main):
+                with st.container(height=_inner[0], border=False):
+                    st.markdown(trend_table(checks[-6:]), unsafe_allow_html=True)
+    sub = max(MIN_SUB - 40, L.sub - REF_ROW)
     with st.container(key='sub-drift'):
-        a, b = st.columns([1.5, 1])
+        a, b = st.columns([1.75, 1])
         with a:
-            with panel('drift-table', '검사 기록', '최신순 · 최대 1,000건', height=L.sub):
-                if frame.empty:
-                    empty('검사 기록이 없습니다.')
-                else:
-                    view = frame.iloc[::-1][['검사 순서', 'batch', 'ts', 'drift_share', 'detected', 'recall', 'pred_rate', 'true_rate']].copy()
-                    view['ts'] = view['ts'].map(kst)
-                    view['detected'] = view['detected'].map(lambda v: '감지' if v in (1, True, '1') else ('없음' if v in (0, False, '0') else '알 수 없음'))
-                    table(view, 'drift_table',
-                          {'batch': st.column_config.TextColumn(unit), 'ts': st.column_config.TextColumn('검사 시각'),
-                           'drift_share': st.column_config.NumberColumn('초과 비율', format='percent'),
-                           'detected': st.column_config.TextColumn('판정'),
-                           'recall': st.column_config.NumberColumn('재현율', format='percent'),
-                           'pred_rate': st.column_config.NumberColumn('예측 이상률', format='percent'),
-                           'true_rate': st.column_config.NumberColumn('실제 이상률', format='percent')})
+            with panel('drift-table', '검사 기록', '최신순 · 넘은 패턴 = drift_items(없으면 drift_share × 4) · 최대 1,000건', height=sub):
+                with st.container(height=_inner[0], border=False):
+                    st.markdown(record_table(checks, unit), unsafe_allow_html=True)
         with b:
-            with panel('drift-report', 'Evidently 리포트', '공유 reports 폴더의 HTML', height=L.sub):
-                reports = {row['report_path']: row for row in rows if row.get('report_path')}
-                if not reports:
-                    empty('리포트 경로가 기록된 검사가 없습니다.')
-                else:
-                    chosen = st.selectbox('리포트', list(reports), label_visibility='collapsed', key='drift_report_pick',
-                                          format_func=lambda key: f"{unit} {reports[key]['batch']} · {kst(reports[key].get('ts'))}")
-                    directory = os.getenv('DASHBOARD_REPORTS_DIR', str(Path(__file__).resolve().parents[1] / 'reports'))
-                    try:
-                        html = read_report(chosen, directory)
-                        st.download_button('HTML 리포트 내려받기', html, file_name=Path(chosen.replace('\\', '/')).name,
-                                           mime='text/html', key='drift_report_download', width='stretch')
-                        st.caption('리포트는 내려받아 브라우저에서 엽니다.')
-                    except (ValueError, OSError, UnicodeError) as error:
-                        st.warning(f'리포트를 읽지 못했습니다 ({type(error).__name__}).')
+            with panel('drift-retrain', '재학습 연결', '감지된 뒤 일어난 일 · 자료: retrain_runs 표, 임계값은 drift_items', height=sub):
+                links, limits = st.columns([1.45, 1])
+                with links.container(height=_inner[0], border=False):
+                    st.markdown(retrain_links(checks, retrains or []), unsafe_allow_html=True)
+                with limits.container(height=_inner[0], border=False):
+                    st.markdown(threshold_table(checks), unsafe_allow_html=True)
+    with st.container(key='ref-drift'):
+        reference_popover(rows, unit, checks)
+
+
+REF_ROW = 52     # 드리프트 탭 맨 아래 '참고 자료' 버튼 줄
+
+
+def reference_popover(rows, unit, checks):
+    """판정에 쓰지 않는 참고 자료: Evidently 리포트 내려받기 · 성능 관측(재현율·예측/실제 이상률)."""
+    with st.popover('참고 자료 · 판정에 쓰지 않는 값 · Evidently 리포트 · 성능 관측(재현율, 예측 이상률, 실제 이상률)', width='stretch'):
+        perf = pd.DataFrame([{unit: c['batch'], '검사 시각': kst(c['ts']), '재현율': c['recall'],
+                              '예측 이상률': c['pred_rate'], '실제 이상률': c['true_rate']} for c in checks[::-1]])
+        for key in ('재현율', '예측 이상률', '실제 이상률'):
+            perf[key] = pd.to_numeric(perf[key], errors='coerce').where(lambda s: s.between(0, 1))
+        st.dataframe(perf, hide_index=True, width='stretch', column_config={
+            key: st.column_config.NumberColumn(format='percent') for key in ('재현율', '예측 이상률', '실제 이상률')})
+        reports = {row['report_path']: row for row in rows if row.get('report_path')}
+        if not reports:
+            st.caption('리포트 경로가 기록된 검사가 없습니다.')
+            return
+        chosen = st.selectbox('리포트', list(reports), key='drift_report_pick',
+                              format_func=lambda key: f"{unit} {reports[key]['batch']} · {kst(reports[key].get('ts'))}")
+        directory = os.getenv('DASHBOARD_REPORTS_DIR', str(Path(__file__).resolve().parents[1] / 'reports'))
+        try:
+            page = read_report(chosen, directory)
+            st.download_button('HTML 리포트 내려받기', page, file_name=Path(chosen.replace('\\', '/')).name,
+                               mime='text/html', key='drift_report_download', width='stretch')
+        except (ValueError, OSError, UnicodeError) as error:
+            st.warning(f'리포트를 읽지 못했습니다 ({type(error).__name__}).')

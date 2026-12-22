@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -48,6 +49,19 @@ def unit_column(connection, table):
 
 
 UNIT_LABEL = {'batch': '배치', 'day': '일차'}  # day-ok: 12/22 이전 일차 DB 를 "일차"로 읽기만 함
+
+
+def _min(a, b):
+    return b if a is None else (a if b is None else min(a, b))
+
+
+def _max(a, b):
+    return b if a is None else (a if b is None else max(a, b))
+
+
+def _add(target, row):
+    for key in ('total', 'known', 'anomalies'):
+        target[key] += row[key] or 0
 
 
 def _rate(part, whole):
@@ -116,42 +130,52 @@ def realtime(path, minutes=60, bucket_seconds=60, now=None, feed=50):
 
 
 def cumulative(path):
-    """표 전체 누적 집계. 정답은 블록별 마지막 판정과 마지막 정답을 연결해 계산한다."""
+    """표 전체 누적 집계. 정답은 블록별 마지막 판정과 마지막 정답을 연결해 계산한다.
+
+    판정 표는 한 번만 훑는다(날짜 × 모델 × 배치로 묶은 뒤 파이썬에서 다시 합친다). 47만 건 DB 에서
+    날짜별·모델별·배치별을 따로 훑으면 PC 에서 13초 넘게 걸렸다 (12/22).
+    """
     with _readonly(path) as db:
-        totals = dict(db.execute("""SELECT COUNT(*) AS total,
-            SUM(CASE WHEN is_anomaly IN (0, 1) THEN 1 ELSE 0 END) AS known,
-            SUM(CASE WHEN is_anomaly = 1 THEN 1 ELSE 0 END) AS anomalies,
-            COUNT(DISTINCT block_id) AS blocks, MIN(ts) AS first_ts, MAX(ts) AS last_ts
-            FROM predictions""").fetchone())
         unit, label_unit = unit_column(db, 'predictions'), unit_column(db, 'labels')
-        result = {'totals': totals, 'by_date': [], 'by_batch': [], 'unit': UNIT_LABEL.get(unit), 'by_model': [],
-                  'confusion': None, 'labels': None, 'alerts_by_kind': [], 'alert_error': None}
-        result['by_date'] = [dict(row) for row in db.execute("""
-            SELECT date(ts, '+9 hours') AS date, COUNT(*) AS total,
-                SUM(CASE WHEN is_anomaly IN (0, 1) THEN 1 ELSE 0 END) AS known,
-                SUM(CASE WHEN is_anomaly = 1 THEN 1 ELSE 0 END) AS anomalies
-            FROM predictions WHERE date(ts) IS NOT NULL GROUP BY 1 ORDER BY 1""")]
-        result['by_model'] = [dict(row) for row in db.execute("""
-            SELECT COALESCE(model_version, '미확인') AS model_version, COUNT(*) AS total,
+        groups = db.execute(f"""
+            SELECT date(ts, '+9 hours') AS date, COALESCE(model_version, '미확인') AS model_version,
+                {unit or 'NULL'} AS batch, COUNT(*) AS total,
                 SUM(CASE WHEN is_anomaly IN (0, 1) THEN 1 ELSE 0 END) AS known,
                 SUM(CASE WHEN is_anomaly = 1 THEN 1 ELSE 0 END) AS anomalies,
-                MIN(ts) AS first_ts, MAX(ts) AS last_ts
-            FROM predictions GROUP BY 1 ORDER BY MIN(rowid)""")]
+                MIN(ts) AS first_ts, MAX(ts) AS last_ts, MIN(rowid) AS first_row
+            FROM predictions GROUP BY 1, 2, 3""").fetchall()
+        blocks = db.execute('SELECT COUNT(DISTINCT block_id) FROM predictions').fetchone()[0]
+        totals = {'total': 0, 'known': 0, 'anomalies': 0, 'blocks': blocks, 'first_ts': None, 'last_ts': None}
+        by_date, by_model, by_batch = {}, {}, {}
+        for row in groups:
+            for key in ('total', 'known', 'anomalies'):
+                totals[key] += row[key] or 0
+            totals['first_ts'] = _min(totals['first_ts'], row['first_ts'])
+            totals['last_ts'] = _max(totals['last_ts'], row['last_ts'])
+            if row['date'] is not None:
+                _add(by_date.setdefault(row['date'], {'date': row['date'], 'total': 0, 'known': 0, 'anomalies': 0}), row)
+            model = by_model.setdefault(row['model_version'], {'model_version': row['model_version'], 'total': 0, 'known': 0,
+                                                               'anomalies': 0, 'first_ts': None, 'last_ts': None, '_row': row['first_row']})
+            _add(model, row)
+            model['first_ts'], model['last_ts'] = _min(model['first_ts'], row['first_ts']), _max(model['last_ts'], row['last_ts'])
+            model['_row'] = min(model['_row'], row['first_row'])
+            if row['batch'] is not None:
+                _add(by_batch.setdefault(row['batch'], {'batch': row['batch'], 'total': 0, 'known': 0, 'anomalies': 0}), row)
+        if not groups:
+            totals.update(known=None, anomalies=None)       # 판정이 없으면 0 이 아니라 모름 (예전 SQL 의 SUM 과 같음)
+        models = sorted(by_model.values(), key=lambda m: m.pop('_row'))
+        result = {'totals': totals, 'by_date': [by_date[k] for k in sorted(by_date)], 'by_batch': [], 'unit': UNIT_LABEL.get(unit),
+                  'by_model': models, 'confusion': None, 'labels': None, 'alerts_by_kind': [], 'alert_error': None}
         has_labels = _has_table(db, 'labels')
         if unit:
-            joined = has_labels and label_unit == unit
-            label_columns = 'l.labelled, l.positives' if joined else 'NULL AS labelled, NULL AS positives'
-            label_join = (f"LEFT JOIN (SELECT {unit} AS batch, SUM(CASE WHEN label IN (0, 1) THEN 1 ELSE 0 END) AS labelled, "
-                          f"SUM(CASE WHEN label = 1 THEN 1 ELSE 0 END) AS positives "
-                          f"FROM labels WHERE {unit} IS NOT NULL GROUP BY {unit}) l ON l.batch = p.batch") if joined else ''
-            result['by_batch'] = [dict(row) for row in db.execute(f"""
-                WITH p AS (SELECT {unit} AS batch, COUNT(*) AS total,
-                        SUM(CASE WHEN is_anomaly IN (0, 1) THEN 1 ELSE 0 END) AS known,
-                        SUM(CASE WHEN is_anomaly = 1 THEN 1 ELSE 0 END) AS anomalies
-                    FROM predictions WHERE {unit} IS NOT NULL GROUP BY {unit})
-                SELECT p.*, {label_columns}
-                FROM p {label_join}
-                ORDER BY p.batch""")]
+            labelled = {}
+            if has_labels and label_unit == unit:
+                labelled = {row[0]: row for row in db.execute(f"""SELECT {unit}, SUM(CASE WHEN label IN (0, 1) THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN label = 1 THEN 1 ELSE 0 END) FROM labels WHERE {unit} IS NOT NULL GROUP BY {unit}""")}
+            for key in sorted(by_batch):
+                found = labelled.get(key)
+                result['by_batch'].append({**by_batch[key], 'labelled': found[1] if found else None,
+                                           'positives': found[2] if found else None})
         if has_labels:
             labels = dict(db.execute("""SELECT COUNT(*) AS total, COUNT(DISTINCT block_id) AS blocks
                 FROM labels""").fetchone())
@@ -182,3 +206,60 @@ def cumulative(path):
         else:
             result['alert_error'] = 'alerts 표 없음'
         return result
+
+
+def alert_counts(path):
+    """알림 종류별 건수만 센다 (자동화 탭용 가벼운 조회). alerts 표가 없으면 None."""
+    with _readonly(path) as db:
+        if not _has_table(db, 'alerts'):
+            return None
+        return [dict(row) for row in db.execute(
+            "SELECT COALESCE(kind, '미확인') AS kind, COUNT(*) AS n FROM alerts GROUP BY 1 ORDER BY 2 DESC")]
+
+
+def _signature(path):
+    """표가 바뀌었는지 싸게 알아보는 값 (표마다 마지막 rowid)."""
+    with _readonly(path) as db:
+        return tuple(db.execute(f'SELECT MAX(rowid) FROM {name}').fetchone()[0] if _has_table(db, name) else None
+                     for name in ('predictions', 'labels', 'alerts'))
+
+
+_CACHE = {}
+_LOCK = threading.Lock()
+_RUNNING = set()
+
+
+def cumulative_cached(path, max_age=60, now=None):
+    """누적 집계를 저장해 두고 다시 쓴다. (결과, 계산 시각 epoch, 새로 계산 중인지).
+
+    - 표가 그대로면 저장한 결과를 그대로 쓴다.
+    - 표가 바뀌었으면 저장한 결과를 먼저 보여 주고, max_age 초가 지났을 때만 뒤에서 다시 계산한다.
+    - 저장한 결과가 없으면 None 을 돌려주고 뒤에서 계산을 시작한다 (화면은 "집계 중"을 보여 준다).
+    """
+    key = str(Path(path).resolve())
+    now = now if now is not None else datetime.now(timezone.utc).timestamp()
+    signature = _signature(path)
+    with _LOCK:
+        cached = _CACHE.get(key)
+        if cached and cached[1] == signature:
+            return cached[2], cached[0], False
+        stale = cached is not None and now - cached[0] < max_age
+        running = key in _RUNNING
+        if not stale and not running:
+            _RUNNING.add(key)
+            threading.Thread(target=_refresh, args=(path, key, signature), daemon=True).start()
+            running = True
+    return (cached[2], cached[0], running) if cached else (None, None, running)
+
+
+def _refresh(path, key, signature):
+    try:
+        result = cumulative(path)
+        with _LOCK:
+            _CACHE[key] = (datetime.now(timezone.utc).timestamp(), signature, result)
+    except Exception as error:      # noqa: BLE001 - 화면에서 오류를 보여 줄 수 있게 남긴다
+        with _LOCK:
+            _CACHE[key] = (datetime.now(timezone.utc).timestamp(), None, {'error': f'{type(error).__name__}: {error}'})
+    finally:
+        with _LOCK:
+            _RUNNING.discard(key)

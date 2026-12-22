@@ -126,5 +126,7 @@ class StreamContractTests(unittest.TestCase):
             app.run()
             self.assertFalse(app.exception)
             labels = {metric.label: metric.value for metric in app.metric}
-            self.assertEqual(labels.get('정상 1,000개당 오경보'), '4.1')
-            self.assertEqual(labels.get('탐지 지연 중앙값'), '13번째 로그')
+            # 로그 단위 champion 은 블록 재생 지표를 같은 칸(정밀도·재현율·F1)에 보인다 (12/22 버전 선택 화면)
+            self.assertEqual((labels.get('정밀도'), labels.get('재현율'), labels.get('F1'), labels.get('PR-AUC')),
+                             ('0.930', '1.000', '0.964', '—'))
+            self.assertEqual(app.selectbox(key='model_version_pick').value, '4')

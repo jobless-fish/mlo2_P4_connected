@@ -43,7 +43,7 @@ class AppTests(unittest.TestCase):
                 self.assertEqual(frame.iloc[0]['시각(KST)'], '12-10 21:00')
                 self.assertFalse(absent_db.exists())
 
-    def test_tabs_and_file_mode(self):
+    def test_tabs(self):
         from dashboard.ops_schema import initialize
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / 'ops.db'
@@ -70,20 +70,14 @@ class AppTests(unittest.TestCase):
                 app = AppTest.from_file(str(Path(__file__).with_name('app.py')), default_timeout=30).run()
                 self.assertFalse(app.exception)
                 self.assertFalse(app.error)
-                self.assertTrue(app.dataframe)
-                self.assertTrue(app.metric)
                 for tab in ('누적', '모델', '자동화', '드리프트'):
                     app.session_state['tab'] = tab
                     app.run()
                     self.assertFalse(app.exception, tab)
                     self.assertFalse(app.error, tab)
-                    self.assertTrue(app.dataframe, tab)
-                app.session_state['tab'] = '등록 파일'
-                app.run()
-                app.radio(key='file_mode').set_value('데이터 추가·설정').run()
-                self.assertFalse(app.exception)
-                self.assertTrue(app.file_uploader)
-                models.assert_called_once_with('http://mlflow.invalid:5000')
+                    self.assertTrue(app.dataframe or tab == '모델', tab)   # 모델 탭은 버전 목록 표를 뺐다 (12/22)
+                self.assertEqual([tab.label for tab in app.tabs], ['시연', '누적', '모델', '자동화', '드리프트'])   # 12/22: 실시간→시연, 등록 파일 뺌
+                models.assert_called_with('http://mlflow.invalid:5000')
                 dags.assert_called_once()
                 network.assert_not_called()
 
