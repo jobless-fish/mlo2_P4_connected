@@ -17,7 +17,7 @@ drift_dag 가 부르면 실행 ID 가 `drift__<drift_dag 실행 ID>` 이고 conf
 드리프트 감지 → 정답 대기 → 후보 평가 → 승격/거부 → API 확인이 이 실행 ID 하나로 이어진다 (알림 꼬리표 "실행 train_dag/<ID>").
 
 설정(conf): `{"model_type": "auto", "day": "1"}`
-- model_type: 기본 auto (① 이 Logistic Regression 과 Random Forest 를 비교해 더 좋은 쪽). logistic_regression 등 ① 이 받는 이름도 된다.
+- model_type: 기본 auto (① 이 Logistic Regression 과 Random Forest 를 비교해 더 좋은 쪽). 하나로 정하려면 ① 이름 그대로 logreg 또는 random_forest.
 - day: 재학습할 배치 번호 (일차 = ④ 배치). drift_dag 는 검사한 배치를 넘긴다.
   비었거나 "drift"(변형 배치)면 송신이 끝난 마지막 숫자 배치, 그런 배치가 없으면 재학습 폴더 없이 run(model_type).
 """
