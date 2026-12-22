@@ -137,10 +137,13 @@ def batch_table(batches, totals):
     by = {int(b['batch']): b for b in batches}
     numbers = sorted(set(totals) | set(by)) or [1, 2, 3, 4]
     cells = {k: [] for k in ('bar', 'state', 'labels', 'missing', 'took', 'anom', 'p95', 'total')}
+    # 전체 블록 수(batches.json)를 모르는 배치는 보이는 배치 중 가장 많은 판정 수를 기준으로 막대 높이를 잡는다
+    top = max([b['n'] for b in by.values() if b.get('n')] or [0])
     for n in numbers:
         b, total = by.get(n), totals.get(n)
         done = b and total and b['n'] >= total and b.get('labels', 0) >= total
-        h = 0 if not b or not total else min(100, b['n'] / total * 100)
+        base = total or top
+        h = 0 if not b or not base else min(100, b['n'] / base * 100)
         cells['bar'].append(f"<td class='col'><div class='colbox'><i style='height:{h:.0f}%;background:{OK}'></i></div>"
                             f"<b>{S.num(b['n']) if b else 0}</b></td>")
         state = ('<span class="dz ok">● 완료</span>' if done else '<span class="dz">● 보내는 중</span>' if b
@@ -154,7 +157,7 @@ def batch_table(batches, totals):
         p95 = b.get('p95') if b else None
         cells['p95'].append(f"<td>{'–' if p95 is None else f'{p95:.0f} ms'}</td>")
         cells['total'].append(f"<td>{S.num(total) if total else '—'}</td>")
-    head = ''.join(f"<th>{n}<small>{S.num(totals.get(n)) if totals.get(n) else ''}블록</small></th>" for n in numbers)
+    head = ''.join(f"<th>{n}<small>{S.num(totals[n]) + '블록' if totals.get(n) else ''}</small></th>" for n in numbers)
     names = [('bar', '판정 블록'), ('state', '상태'), ('labels', '정답 블록'), ('missing', '빠진 블록<small>전체 − 판정</small>'),
              ('took', '걸린 시간'), ('anom', '이상 판정'), ('p95', '요청 p95')]
     rows = [f"<tr><th class='rh'>배치</th>{head}</tr>"] + [f"<tr><td class='rh'>{label}</td>{''.join(cells[k])}</tr>" for k, label in names]

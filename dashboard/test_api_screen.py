@@ -78,5 +78,17 @@ class ApiTabTests(unittest.TestCase):
             self.assertIn('응답 없음', cards['API 상태'].value)
 
 
+class BatchTableTests(unittest.TestCase):
+    def test_unknown_total_keeps_header_blank_and_draws_bar(self):
+        from dashboard.api_screen import batch_table
+        rows = [{'batch': 1, 'n': 100, 'labels': 100, 'a': 1, 't0': '2026-12-22T00:00:00', 't1': '2026-12-22T00:00:10'},
+                {'batch': 5, 'n': 50, 'labels': 0, 'a': 0, 't0': '2026-12-22T00:00:00', 't1': '2026-12-22T00:00:10'}]
+        html = batch_table(rows, {1: 100})
+        self.assertIn('<th>1<small>100블록</small></th>', html)
+        self.assertIn('<th>5<small></small></th>', html)       # 전체 수를 모르면 "블록" 만 남기지 않음
+        self.assertIn('height:50%', html)                        # 최대 판정 100 기준 50
+        self.assertNotIn('height:0%', html)
+
+
 if __name__ == '__main__':
     unittest.main()
