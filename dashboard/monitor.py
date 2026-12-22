@@ -140,15 +140,17 @@ def cumulative(path):
         has_labels = _has_table(db, 'labels')
         if unit:
             joined = has_labels and label_unit == unit
+            label_columns = 'l.labelled, l.positives' if joined else 'NULL AS labelled, NULL AS positives'
+            label_join = (f"LEFT JOIN (SELECT {unit} AS batch, SUM(CASE WHEN label IN (0, 1) THEN 1 ELSE 0 END) AS labelled, "
+                          f"SUM(CASE WHEN label = 1 THEN 1 ELSE 0 END) AS positives "
+                          f"FROM labels WHERE {unit} IS NOT NULL GROUP BY {unit}) l ON l.batch = p.batch") if joined else ''
             result['by_batch'] = [dict(row) for row in db.execute(f"""
                 WITH p AS (SELECT {unit} AS batch, COUNT(*) AS total,
                         SUM(CASE WHEN is_anomaly IN (0, 1) THEN 1 ELSE 0 END) AS known,
                         SUM(CASE WHEN is_anomaly = 1 THEN 1 ELSE 0 END) AS anomalies
                     FROM predictions WHERE {unit} IS NOT NULL GROUP BY {unit})
-                SELECT p.*, {'l.labelled, l.positives' if joined else 'NULL AS labelled, NULL AS positives'}
-                FROM p {f"""LEFT JOIN (SELECT {unit} AS batch, SUM(CASE WHEN label IN (0, 1) THEN 1 ELSE 0 END) AS labelled,
-                        SUM(CASE WHEN label = 1 THEN 1 ELSE 0 END) AS positives
-                    FROM labels WHERE {unit} IS NOT NULL GROUP BY {unit}) l ON l.batch = p.batch""" if joined else ''}
+                SELECT p.*, {label_columns}
+                FROM p {label_join}
                 ORDER BY p.batch""")]
         if has_labels:
             labels = dict(db.execute("""SELECT COUNT(*) AS total, COUNT(DISTINCT block_id) AS blocks
