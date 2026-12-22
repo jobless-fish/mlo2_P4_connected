@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import pandas as pd
+
 from dashboard import demo_screen as D
 
 STATE = {
@@ -28,9 +30,17 @@ class DemoScreenTest(unittest.TestCase):
 
     def test_batch_results_sorted_and_unknown_stays_empty(self):
         frame = D.batch_results(STATE['cm'])
-        self.assertEqual(list(frame['배치']), ['배치 1', '배치 2'])
+        self.assertEqual(list(frame['배치']), ['배치 1', '배치 2', '누계'])
         self.assertTrue(frame.loc[0, ['정밀도', '재현율', 'F1']].isna().all())   # 모르는 값은 0 이 아니라 비움
         self.assertAlmostEqual(frame.loc[1, '정밀도'], 50.0)
+        self.assertEqual(frame.loc[2, '판정'], 20)
+        self.assertTrue(pd.isna(frame.loc[2, '잡은 이상']))    # 배치 1 의 잡은 이상을 모르면 합계도 모름
+
+    def test_total_row_adds_up_known_batches(self):
+        cm = {'1': {'tp': 3340, 'fp': 630, 'fn': 0, 'judged': 120000}, '2': {'tp': 2301, 'fp': 1154, 'fn': 4, 'judged': 120000}}
+        total = D.batch_results(cm).iloc[-1]
+        self.assertEqual((total['배치'], total['판정'], total['잡은 이상'], total['오경보'], total['놓침']), ('누계', 240000, 5641, 1784, 4))
+        self.assertAlmostEqual(total['F1'], 2 * 5641 / (2 * 5641 + 1784 + 4))
 
     def test_drift_matrix_uses_only_judged_patterns_and_two_of_four_rule(self):
         values, over = D.drift_matrix(STATE['cycles'])

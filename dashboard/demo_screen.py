@@ -36,7 +36,8 @@ CSS = """
 .stage-grid { width: 100%; border-collapse: separate; border-spacing: 4px; table-layout: fixed; }
 .stage-grid th { font-size: .74rem; color: #495057; font-weight: 600; text-align: left; padding: 0 4px; white-space: nowrap; overflow: hidden; }
 .stage-grid td { border-radius: 6px; padding: 3px 5px; vertical-align: top; overflow: hidden; }
-.stage-grid td b { display: block; font-size: .72rem; }
+.stage-grid td b { display: block; font-size: .72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage-grid.names-only td span { display: none; }
 .stage-grid td span { display: -webkit-box; -webkit-line-clamp: var(--lines, 2); -webkit-box-orient: vertical; font-size: .66rem; line-height: 1.2; overflow: hidden; }
 .stage-grid td.row-head { background: none; font-size: .8rem; font-weight: 700; color: #212529; width: 58px; white-space: nowrap; }
 .demo-list { font-size: .78rem; line-height: 1.35; }
@@ -118,11 +119,27 @@ def batch_results(cm):
         judged = c.get('judged')
         rows.append({'배치': f'배치 {day}', '판정': judged,
                      '잡은 이상': tp, '오경보': fp, '놓침': fn, '정밀도': precision, '재현율': recall, 'F1': f1})
+    if len(rows) > 1:
+        rows.append(_total_row(rows, cm))
     frame = pd.DataFrame(rows)
     for key in ('정밀도', '재현율'):
         if key in frame:
             frame[key] = frame[key] * 100
     return frame
+
+
+def _total_row(rows, cm):
+    """지금까지 끝난 배치의 합계. 한 칸이라도 모르는 값이 있으면 그 칸 합계도 모름으로 둔다."""
+    def total(key):
+        values = [r[key] for r in rows]
+        return None if any(v is None for v in values) else sum(values)
+    tp, fp, fn = total('잡은 이상'), total('오경보'), total('놓침')
+    known = None not in (tp, fp, fn)
+    precision = tp / (tp + fp) if known and tp + fp else None
+    recall = tp / (tp + fn) if known and tp + fn else None
+    f1 = 2 * precision * recall / (precision + recall) if precision and recall else None
+    return {'배치': '누계', '판정': total('판정'), '잡은 이상': tp, '오경보': fp, '놓침': fn,
+            '정밀도': precision, '재현율': recall, 'F1': f1}
 
 
 def drift_matrix(cycles):
@@ -160,7 +177,10 @@ def bins_frame(bins):
 
 def demo_tab():
     L = S.layout()
-    L.main, L.sub = L.main - 26, L.sub - 26          # 버튼 줄 높이만큼 줄인다 (한 화면에 맞추기)
+    # 버튼 줄(26px)만큼 줄이고, 아래 줄(로그·누계·모델 변화)에 위 줄과 비슷한 자리를 준다
+    spare = L.main + L.sub - 52
+    L.main = int(spare * .47)
+    L.sub = spare - L.main
     st.markdown(CSS, unsafe_allow_html=True)
     state, source, error = load_state()
     with st.container(key='topbar-demo', horizontal=True, vertical_alignment='center', gap='small'):
@@ -179,11 +199,13 @@ def demo_tab():
     current = models.get(str(state.get('version')), {})
     sizes = state.get('sizes') or {}
     bad = state.get('bad') or {}
+    flagged = sum(int(c.get('flag') or 0) for c in (state.get('cm') or {}).values())
     with st.container(key='kpi-demo'):
         cols = st.columns(5)
         cols[0].metric('지금 판정하는 모델', version(state.get('version')), border=True, height=L.kpi,
                        delta=current.get('type') or None, delta_color='off', delta_arrow='off')
-        cols[1].metric('총 판정', S.num(state.get('total')), border=True, height=L.kpi)
+        cols[1].metric('누적 판정', S.num(state.get('total')), border=True, height=L.kpi,
+                       delta=f'이상 판정 {S.num(flagged)}건 (배치 기준)' if flagged else None, delta_color='off', delta_arrow='off')
         cols[2].metric('끝난 배치', f"{sum(1 for c in cycles if c.get('ended'))} / {len(sizes) or '—'}", border=True, height=L.kpi)
         hits = sum(1 for c in cycles for s in c.get('stages') or [] if s.get('n') == '드리프트 검사' and s.get('s') == 'warn')
         cols[3].metric('드리프트 감지', f'{hits}회', border=True, height=L.kpi)
@@ -195,47 +217,52 @@ def demo_tab():
         with left:
             with S.panel('demo-stages', '지금 어디까지 왔나', '배치마다 9단계 · 초록 완료 · 주황 눈여겨볼 것 · 회색 필요 없음', height=L.main):
                 rows = len(cycles) + (1 if bad.get('start') else 0)
-                lines = 2 if rows and (L.main - 80) / rows >= 52 else 1     # 창이 낮으면 설명을 한 줄로 줄여 다 보이게
+                room = (L.main - 80) / rows if rows else 99
+                lines = 2 if room >= 52 else (1 if room >= 38 else 0)     # 창이 낮으면 설명을 줄이고, 더 낮으면 단계 이름만 (마우스를 올리면 설명)
                 st.markdown(stage_grid(cycles, bad, lines), unsafe_allow_html=True)
         with right:
-            with S.panel('demo-rate', '이상으로 판정한 비율', '5초 단위(100건 이상) · 세로선 = 모델이 바뀐 곳 · 점선 = 롤백 기준', height=L.main):
+            with S.panel('demo-rate', '들어오는 데이터 · 이상으로 판정한 비율', '5초 단위(100건 이상) · 세로선 = 모델이 바뀐 곳 · 점선 = 롤백 기준', height=L.main):
                 rate_chart(state.get('bins'))
+    # 아래 줄: 들어오는 로그 · 누계 · 모델 변화를 탭 전환 없이 한 화면에 나란히 둔다
     with st.container(key='sub-demo'):
-        a, b, c = st.columns([1.25, 1, 1.15])
+        a, b, c, d = st.columns([1.05, 1.25, 1, 1])
         with a:
-            with S.panel('demo-cm', '배치별 결과', '정답과 비교 · 배치 밖 판정(로그 비교·나쁜 모델 실험)은 뺌', height=L.sub):
+            with S.panel('demo-feed', '들어오는 로그', '최근 들어온 블록부터 · 실제 HDFS 로그 일부', height=L.sub):
+                with st.container(height=S._inner[0], border=False):
+                    st.markdown(feed_list(state.get('feed')), unsafe_allow_html=True)
+        with b:
+            with S.panel('demo-cm', '누계 · 배치별 결과', '정답과 비교 · 맨 아래 = 지금까지 합계 · 배치 밖 판정은 뺌', height=L.sub):
                 frame = batch_results(state.get('cm'))
                 if frame.empty:
                     S.empty('아직 끝난 배치가 없습니다.')
                 else:
-                    S.table(frame, 'demo_cm', {
+                    st.dataframe(frame[['배치', '판정', '잡은 이상', '오경보', '놓침', 'F1']], hide_index=True, width='stretch',
+                                 height=S._inner[0], row_height=30, key='demo_cm', column_config={
                         '판정': st.column_config.NumberColumn(format='localized'),
                         '잡은 이상': st.column_config.NumberColumn(format='localized'),
                         '오경보': st.column_config.NumberColumn(format='localized'),
                         '놓침': st.column_config.NumberColumn(format='localized'),
-                        '정밀도': st.column_config.NumberColumn(format='%.1f%%'),
-                        '재현율': st.column_config.NumberColumn(format='%.1f%%'),
                         'F1': st.column_config.NumberColumn(format='%.3f')})
-        with b:
-            with S.panel('demo-drift', '드리프트 검사', '기준과의 거리 ÷ 임계값 · 1배 넘으면 빨강 · 4개 중 2개 이상이면 감지', height=L.sub):
-                values, over = drift_matrix(cycles)
-                if values.empty:
-                    S.empty('드리프트 검사 기록이 없습니다.')
-                else:
-                    styled = values.style.apply(lambda col: ['color:#d9480f;font-weight:700' if bool(over.at[i, col.name]) else ''
-                                                             for i in col.index])
-                    st.dataframe(styled, hide_index=True, width='stretch', height=S._inner[0], key='demo_drift')
         with c:
-            with S.panel('demo-feed', '알림 · 모델 기록 · 들어오는 로그', None, height=L.sub):
-                pick = st.segmented_control('보기', ['알림', '모델 기록', '들어오는 로그'], default='알림',
+            with S.panel('demo-models', '모델 변화', '최근 것부터 · 교체·거부·롤백 기록', height=L.sub):
+                with st.container(height=S._inner[0], border=False):
+                    st.markdown(model_list(state.get('models')), unsafe_allow_html=True)
+        with d:
+            with S.panel('demo-side', '드리프트 · 알림', '거리 ÷ 임계값 · 1배 넘으면 빨강 · 2/4 이상 감지', height=L.sub):
+                pick = st.segmented_control('보기', ['드리프트 검사', '알림'], default='드리프트 검사',
                                             key='demo_side', label_visibility='collapsed')
-                with st.container(height=max(80, S._inner[0] - 44), border=False):
-                    if pick == '모델 기록':
-                        st.markdown(model_list(state.get('models')), unsafe_allow_html=True)
-                    elif pick == '들어오는 로그':
-                        st.markdown(feed_list(state.get('feed')), unsafe_allow_html=True)
-                    else:
+                inner = max(80, S._inner[0] - 44)
+                if pick == '알림':
+                    with st.container(height=inner, border=False):
                         st.markdown(alert_list(state.get('alerts')), unsafe_allow_html=True)
+                else:
+                    values, over = drift_matrix(cycles)
+                    if values.empty:
+                        S.empty('드리프트 검사 기록이 없습니다.')
+                    else:
+                        styled = values.style.apply(lambda col: ['color:#d9480f;font-weight:700' if bool(over.at[i, col.name]) else ''
+                                                                 for i in col.index])
+                        st.dataframe(styled, hide_index=True, width='stretch', height=inner, row_height=30, key='demo_drift')
 
 
 def status_text(state, source, error):
@@ -263,7 +290,7 @@ def rollback_text(bad):
 
 def _cell(stage):
     background, color = STAGE_COLORS.get(stage.get('s'), STAGE_COLORS['todo'])
-    return (f"<td style='background:{background};color:{color}' title='{html.escape(STAGE_NAMES.get(stage.get('s'), '상태 미확인'))}'>"
+    return (f"<td style='background:{background};color:{color}' title='{html.escape(STAGE_NAMES.get(stage.get('s'), '상태 미확인'))} · {html.escape(str(stage.get('t') or ''))}'>"
             f"<b>{html.escape(str(stage.get('n') or ''))}</b><span>{html.escape(str(stage.get('t') or ''))}</span></td>")
 
 
@@ -284,7 +311,7 @@ def stage_grid(cycles, bad, lines=2):
         span = max(1, width // 4)
         cells = ''.join(_cell(s).replace('<td ', f"<td colspan='{span}' ", 1) for s in steps)
         rows.append(f"<tr><td class='row-head'>롤백 실험</td>{cells}</tr>")
-    return f"<table class='stage-grid' style='--lines:{lines}'>{''.join(rows)}</table>"
+    return f"<table class='stage-grid{' names-only' if lines == 0 else ''}' style='--lines:{max(lines, 1)}'>{''.join(rows)}</table>"
 
 
 def rate_chart(bins):
