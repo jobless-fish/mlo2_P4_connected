@@ -167,7 +167,7 @@ def demo_tab():
         live = source == 'server' and state is not None
         busy = bool(state and (state.get('busy') or state.get('auto')))
         for name, label, kind in BUTTONS:
-            if st.button(label, key=f'demo-{name}', type=kind, disabled=not live or busy and name != 'reset'):
+            if st.button(label, key=f'demo-{name}', type=kind, disabled=not live or busy):
                 ok, why = run(name)
                 (st.toast if ok else st.warning)(why)
         st.caption(status_text(state, source, error))
