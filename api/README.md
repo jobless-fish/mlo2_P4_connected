@@ -3,7 +3,9 @@
 champion 모델로 HDFS 블록을 판정하는 FastAPI 서버와, 배치 파일을 보내는 송신기다.
 기준 문서: 파트별 상세기획서 4장, 수정안 #4·#5·#7.
 
-## 상태 (2026-12-10, 팀 공통 명세서 v1.0 반영)
+## 상태 (2026-12-10 처음 구현했을 때의 기록)
+
+그 뒤 ①의 실제 모델로 배치 1~4 전체를 판정한 결과는 아래 [배치 실측](#배치-실측-streamermeasurepy)에 있다.
 
 | 항목 | 상태 | 근거 |
 | --- | --- | --- |
@@ -17,9 +19,9 @@ champion 모델로 HDFS 블록을 판정하는 FastAPI 서버와, 배치 파일�
 | API 중단 중 송신 | 로컬 검증 | 송신 중 API를 12초 중지 → 2건 건너뛰고 계속 송신, 재기동 후 자동 로드 |
 | 응답시간 측정 (요구사항 R3) | 구현 | 응답 헤더 `X-Process-Time-ms`, 송신기 p50/p95 출력 (로컬 p50 약 15ms) |
 | Docker 이미지 빌드, compose 편입 | 미검증 | 이 PC에서 Docker를 실행하지 않음. ⑤와 함께 확인 |
-| ①의 실제 모델로 판정 | 미착수 | 현재는 `dev/make_dummy_model.py`의 임시 모델로만 확인 |
+| ①의 실제 모델로 판정 | 확인 (12/22) | 배치 1~4 455,061블록, 실패 0 |
 
-위 수치는 개발용 임시 모델(랜덤 포레스트 50그루, 기준값 0.5)로 낸 값이며 ①의 모델 성능이 아니다.
+12/10 수치는 개발용 임시 모델(랜덤 포레스트 50그루, 기준값 0.5)로 낸 값이며 ①의 모델 성능이 아니다.
 
 ## 파일
 
@@ -32,10 +34,10 @@ champion 모델로 HDFS 블록을 판정하는 FastAPI 서버와, 배치 파일�
 | `api/features.py` | E1~E29 순서. API 이미지는 `api/`만 담으므로 여기에 두고, ①의 목록과 같은지는 시험으로 확인한다 |
 | `api/Dockerfile`, `api/requirements.txt` | API 이미지 |
 | `streamer/send.py` | 배치 파일(`--batch N`) → `/predict/batch`(save=true) 1,000건씩, `--single` 이면 `/predict` 1건씩. 샘플 파일은 `--file`. 정답은 `labels` 표에 따로 |
-| `streamer/export_csv.py` | `ops.db` → 대시보드 등록용 CSV (`predictions`, `labels`, 시각은 ISO UTC `Z`) |
+| `streamer/export_csv.py` | `ops.db` → 확인용 CSV (`predictions`, `labels`, 시각은 ISO UTC `Z`) |
 | `dev/make_dummy_model.py` | [임시] ①의 모델 전까지 쓸 모델을 MLflow에 등록하고 champion 지정 |
-| `tests/test_api.py` | 단위 테스트 13개 (MLflow 없이 동작) |
-| `tests/test_features_contract.py` | 특징 목록 계약 시험 4개 |
+| `tests/test_api.py` | 단위 테스트 (MLflow 없이 동작) |
+| `tests/test_features_contract.py` | 특징 목록 계약 시험 |
 
 ## 로컬 실행 (Windows PowerShell, 저장소 루트)
 
@@ -61,7 +63,7 @@ $env:MLFLOW_TRACKING_URI="http://127.0.0.1:5000"
 # 5) 다른 창에서: 송신 (배치 1 앞 2,000건을 한 건씩)
 .venv/Scripts/python streamer/send.py --batch 1 --single --rate 10 --limit 2000 --api http://localhost:8000
 
-# 6) 대시보드 등록용 CSV
+# 6) (선택) 판정을 CSV 로 뽑아 확인
 .venv/Scripts/python streamer/export_csv.py --out reports/part2 --batch 1
 ```
 
@@ -99,7 +101,6 @@ $env:MLFLOW_TRACKING_URI="http://127.0.0.1:5000"
 - MLflow 서버는 `--artifacts-destination`으로 아티팩트를 HTTP로 내려주게 띄워야 API 컨테이너가 모델을 받을 수 있다.
   (로컬 `./mlruns` 경로로 저장하면 다른 컨테이너에서 경로를 못 찾는다.)
 - 대시보드는 `ops.db`와 API(`/health`, `/model`)를 직접 읽는다. 따로 파일을 올리지 않는다. `streamer/export_csv.py`는 판정을 CSV로 뽑아 확인할 때만 쓴다.
-- `.gitignore`에 `db/`, `mlruns/`, `mlartifacts/`, `mlflow.db`, `reports/part2/` 추가를 제안한다.
 
 ## 미지 템플릿 · 깨진 입력 처리 (predict_api v2, 평가서 2-5 · 3-2)
 

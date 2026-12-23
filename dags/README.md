@@ -23,7 +23,7 @@ Airflow DAG 3개로 운영을 자동화한다. 5분마다 판정 결과를 점�
 | `dags/common/jobs.py` | DAG 태스크의 실제 일. Airflow 없이도 실행 (`loop` 은 순수 Python 스케줄러) |
 | `dags/common/checks.py` | 알림·롤백 판단과 알림 문구 (입출력 없음) |
 | `dags/common/opsdb.py` · `api.py` | ops.db 읽고 쓰기 · ② API 호출 |
-| `dags/common/export.py` | `alerts.csv` · `dag_runs.csv` 만들기 (⑤ 대시보드 파일 등록용 보조. 대시보드 기본은 직접 조회) |
+| `dags/common/export.py` | `alerts.csv` · `dag_runs.csv` 만들기 (표를 파일로 뽑아 볼 때. 대시보드는 운영 DB 를 직접 읽는다) |
 | `dags/common/fullrun.py` · `dags/fullrun_server.sh` | 전체 흐름 한 번 실행 기록: 배치 1 → 드리프트 → 재학습 → 나쁜 모델 → 롤백 → API 복귀 (아래 9장) |
 | `dags/common/alertsim.py` | 배치 정답 파일로 [이상] 알림 수·첫 알림 지연 모의 계산 (운영과 같은 판단 코드) |
 | `compose.airflow.yml` | 공식 compose 기반 Airflow 2.10.5 (LocalExecutor + PostgreSQL) + MailHog |
@@ -225,7 +225,7 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
 - **① training**
   - `train.run(model_type, retrain_dir=폴더)` 는 새 버전 번호를 돌려준다. 폴더는 ④ 가 만든다 — 아래 "재학습 순서".  `registry.gate(ver)` 는 `"promote"` 또는 `"reject"` 를 돌려주고 사유는 버전 태그 `gate_reason` 에 남긴다 (③ 이 읽어 `[거부]` 알림에 넣는다). `rollback()` 은 되돌린 버전을 돌려준다.
   - `make_bad_model()` 은 나쁜 버전을 champion 으로 지정하기 **전에 지금 champion 을 previous 로 옮긴다** (이슈 #1 요청 → 팀 공통 명세서 5-6 에 반영). 그래야 롤백하면 원래 champion(v6)으로 돌아간다.
-  - 승격 알림의 F1 은 학습 run 지표 `f1` 을 읽는다 (명세서 5-3. ① 이 지금 쓰는 `valid_f1` 은 `f1` 으로 바꾸기로 함).
+  - 승격 알림의 F1 은 학습 run 지표 `f1` 을 읽는다 (명세서 5-3).
 - **② API** (part2-api 1차 구현 06e9cc9 과 맞춰 봄)
   - `GET /health` 는 정상이면 200, 모델이 없으면 503. `POST /reload` 응답에 `{"model_version": "4", "changed": true, …}`, `GET /model` 응답에 `version`. ③ 은 /reload 뒤 버전이 맞는지 확인하고, 다르면 오류로 재시도한다. /reload 가 실패하면 ② 는 503 을 돌려주고 이전 모델을 계속 쓰며, ③ 은 재시도한다.
   - `predictions.ts` 는 UTC `YYYY-MM-DD HH:MM:SS` (시간대 표시 없음). ③ 은 시간대가 없으면 UTC 로 읽는다.
@@ -277,7 +277,7 @@ train 로그에 `재학습 데이터: 배치 1 재학습 폴더 …/data/retrain
 | 15장 로그·CLI | 로그 형식 `%(asctime)s %(levelname)s %(message)s`, `notify.py` 결과도 JSON |
 | 16장 #7 DB 경로 | 통일 전까지 `OPS_DB` 와 ② 의 `DB_PATH` 둘 다 받는다 (위 3절) |
 
-'합의 필요' 중 ③ 이 걸린 것은 #8 시각 형식뿐이다: 합의되면 alerts.ts 쓰는 곳만 바꾸면 되고, 읽을 때는 이미 두 형식을 다 읽는다.
+'합의 필요' 중 ③ 이 걸렸던 #8 시각 형식은 DB 저장 UTC · 화면 표시 KST 로 정해졌다 (허브 결정 #14). 읽을 때는 두 형식을 다 읽는다.
 
 ## 6. 시험
 
@@ -302,7 +302,7 @@ python -m unittest discover -s tests -p "test_automation*.py" -v
 
 - `predictions.ts`(시간대 없는 UTC)·`model_version`·`/reload`·`/health` 503 모두 ③ 과 맞았다.
 - mlflow 3.18.1·scikit-learn 1.9.1·pandas 를 Airflow 2.10.5(Python 3.11)에 넣어도 Airflow 핵심 패키지(SQLAlchemy 1.4 등)는 그대로이고, 위 시험 42개가 그대로 통과했다.
-- ①④ 의 실제 코드가 나오면 같은 순서로 다시 확인한다 (WBS 3.6, 12.18).
+- ①④ 의 실제 코드로 처음부터 끝까지 다시 확인한 기록은 [12/22 전체 흐름](../docs/evidence/fullrun-local-20261222/README.md)이다.
 
 ## 7. 24시간 운영 (k3s + compose + D1)
 
@@ -334,7 +334,7 @@ python dags/common/replay.py             # 지금 칸 보내기 (k3s CronJob 이
 
 | 장면 | 언제 | 무엇을 보면 되나 |
 |---|---|---|
-| 준실시간 감시 | 1분마다 | 판정 12건/분은 알림 기준(이상 10건)에 못 미쳐 조용하다. 이상이 몰린 구간에서만 알림 (같은 알림은 30분에 한 번) |
+| 준실시간 감시 | 1분마다 | `[이상]` 은 최근 50분(약 600건)을 센다. 이상이 몰린 구간에서만 알리고, 같은 장애는 묶어 4시간마다 `[이상 지속]` 만 보낸다 |
 | 드리프트 검사 | 칸이 끝나고 5~15분 뒤 (같은 배치도 새 판정이 100건 쌓이면 다시 잰다) | 달라졌으면 `[드리프트]` → train_dag. 다만 재생은 배치의 일부(648건)만 보내므로 재학습에 필요한 정답이 다 모이지 않아 `[재학습 대기]` 뒤 24시간이 지나면 건너뛴다. 재학습까지 보려면 배치 전체를 보낸다 (`send.py --batch 1`) |
 | 나쁜 모델 → 롤백 | 사람이 `python dags/common/jobs.py bad-model` 할 때 | 다음 1~2분 감시에서 `[롤백] … champion vN → vM` |
 | 정리 | 매일 03:30 (한국) | cleanup_dag: 판정·정답 7일, Airflow 로그·실행 기록 3일 |

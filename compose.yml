@@ -1,4 +1,4 @@
-# 통합 실행. main 병합 전 파일 준비: python -m dashboard.prepare_integration
+# 통합 실행. 저장소 루트에서 docker compose up --build -d (docs/INTEGRATION.md)
 x-airflow-build: &airflow-build
   context: .
   dockerfile: dashboard/Dockerfile.airflow

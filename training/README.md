@@ -4,7 +4,7 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 검증 게이트를 거쳐 운영 모델(champion)로 올리고, 문제가 생기면 이전 버전으로 롤백합니다.
 기준 문서: [팀 공통 명세서](../docs/spec/팀_공통_명세서.pdf) 4·5·6장.
 
-## 상태 (2026-12-10)
+## 상태 (2026-12-10 기록, ③ 연결은 12/22 갱신)
 
 | 항목 | 상태 | 근거 |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 | 대시보드 내보내기 (`training/export.py`) | 구현·검증 | `reports/part1/experiments.csv`, `model_history.csv` |
 | HTTP MLflow 서버 + ② API `/reload` | 검증 (로컬) | 13장 명령으로 띄운 서버에 데모 6단계 통과, ② fde1433 을 붙여 나쁜 모델 투입·롤백 때 `/reload` 버전 = champion. 통합 compose 에서는 미검증 |
 | 시연용 나쁜 모델 경보율 | 구현·검증 | 기본 `threshold` 0.0 → 모든 블록 경보 100%. 명세서 16장 #12 |
-| ③ 실제 DAG 와 연결 | 미검증 | ③ 은 가짜 ① 로 시험함. 통합 때 `dags/common/jobs.py train`, `bad-model` 로 확인 |
+| ③ 실제 DAG 와 연결 | 검증 (로컬, 12/22) | 드리프트 감지 → 재학습 → 승격 → 나쁜 모델 → 롤백을 Airflow 로 실행: [전체 흐름 기록](../docs/evidence/fullrun-local-20261222/README.md) |
 | Python 3.11 | 검증 | 3.11.18 가상환경에서 계약 시험·데모 통과 |
 
 ## 파일
@@ -26,7 +26,7 @@ HDFS 블록 이벤트 데이터를 시간순으로 나누고, 모델을 학습�
 | `training/features.py` | `FEATURES`(E1~E29), `to_xy`, `assert_no_leakage`, `time_split` |
 | `training/train.py` | `run(model_type) -> str` (계약), `train_and_register() -> dict` (자세한 결과) |
 | `training/registry.py` | `gate`, `promote`, `reject`, `rollback`, `make_bad_model`, `load_champion` (계약) + `gate_detail`, `status` |
-| `training/export.py` | 대시보드 등록용 CSV |
+| `training/export.py` | 실험·모델 이력을 CSV 로 뽑기 (대시보드는 MLflow 를 직접 읽음) |
 | `training/ops_eval.py` | 운영 기준 검증: 기준값별 검출률·알림 수·지연·비용, 오탐·미탐 사례 |
 | `training/dataset.py` | 드리프트 재학습 폴더(`retrain_dir`) 읽기, 데이터 지문 |
 | `training/compare.py` | 최초 모델 고르기: 4종 비교 → `reports/part1/model_comparison.csv|png`. `--promote` 를 붙이면 고른 모델을 등록·심사·승격 |
@@ -97,7 +97,7 @@ py -3.11 -m venv .venv            # 팀 기준 Python 3.11 (없으면: uv python
 # 전체 확인 (로컬 SQLite 레지스트리를 비우고 처음부터, 약 1~2분)
 .venv\Scripts\python -m training.demo --reset
 
-# 대시보드용 CSV
+# 실험·모델 이력 CSV
 .venv\Scripts\python -m training.export
 
 # 4종 비교만 (등록 없음)
