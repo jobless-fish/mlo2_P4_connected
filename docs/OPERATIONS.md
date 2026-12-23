@@ -1,6 +1,6 @@
 # 대시보드 실행·공동 사용·저장 관리
 
-통합 실행과 운영 DB·MLflow 조회 설정은 [통합 실행 README](INTEGRATION.md)를 따른다. 아래 Compose 명령은 대시보드 단독 실행용이다.
+통합 실행과 운영 DB·MLflow 조회 설정은 [통합 실행 README](INTEGRATION.md)를 따른다. 아래 Compose 명령은 대시보드 하나만 다룰 때 쓴다. 단독으로 띄운 대시보드에는 운영 DB와 MLflow가 연결되지 않으므로, 실제 자료를 보려면 명령에서 `-f compose.dashboard.yml`을 빼고 통합 실행으로 켠다.
 
 서버 한 대에서 k3s와 Airflow Compose를 함께 사용하는 구성은 [24시간 운영 안내](OPERATIONS-24H.md)를 따른다.
 
@@ -12,7 +12,7 @@
 | 공용 PC 한 대 실행 | 공용 PC 주소 | 공용 PC의 한 저장소 |
 | 외부 서버 실행 | 서버에 연결한 주소 | 서버의 영구 저장소 |
 
-공동 자료는 같은 공용 URL에서 등록한다. 가상화·Docker 설치만으로 외부에서 접속 가능한 주소가 생기지는 않는다.
+같은 자료를 함께 보려면 같은 공용 URL을 연다. 가상화·Docker 설치만으로 외부에서 접속 가능한 주소가 생기지는 않는다.
 
 ## 2. 실행 설정
 
@@ -49,7 +49,7 @@ docker compose -f compose.dashboard.yml down
 
 ```powershell
 git status
-git pull --ff-only origin part5-dashboard
+git pull --ff-only origin main
 docker compose -f compose.dashboard.yml up --build -d
 ```
 
@@ -105,11 +105,8 @@ python dev/retire_day_data.py --apply    # 실제로 옮기기
 
 ## 6. 현재 지원 범위
 
-- CSV/JSON 등록, 열 연결·형식 검증, 원본·설정 저장, 목록·표·일부 그래프 조회.
-- 데이터 상한: 기본 파일당 20MB·100,000행.
-- 설정 상한을 바꾸려면 `DASHBOARD_MAX_UPLOAD_MB`, `DASHBOARD_MAX_ROWS`와 Streamlit의 업로드 크기를 함께 맞춘다.
-- 실시간 조회: 운영 DB·MLflow·선택한 Airflow API를 15초마다 조회. 파일 간 조인, 등록 수정/삭제, 모델 제어, DAG 실행, 알림 발송은 미제공.
-- 등록 파일 화면은 해당 파일 기준이다. 실시간 화면은 서비스 직접 조회 결과이며, 두 방식을 구분해 표시한다.
+- 실시간 조회: 운영 DB·MLflow·선택한 Airflow API를 15초마다 조회. 모델 제어, DAG 실행, 알림 발송은 미제공.
+- CSV/JSON 등록: 등록 파일 탭을 12/22에 빼서 지금 화면에서는 쓰지 않는다. 저장 코드와 전에 등록한 자료는 남아 있다.
 
 ## 7. Python 직접 실행 (선택)
 
@@ -129,13 +126,12 @@ python -m venv .venv
 공용 대시보드 주소: 실제 접속 확인을 마친 URL
 접속 비밀번호: 별도 전달
 
-본인 메뉴 → 데이터 추가·설정 → 종류·이름 지정
-→ CSV/JSON 선택 → 열 연결·정상/이상 표현 지정
-→ 연결 확인 → 서버에 등록 → 등록 데이터 보기
+위쪽 탭(시연·누적·모델·자동화·드리프트·API·송신)에서 골라 봅니다.
+파일을 올릴 필요는 없습니다. 운영 DB와 MLflow를 바로 읽습니다.
 
 공용 화면 이용만 할 때 Docker/WSL 설치는 필요 없습니다.
 개인 localhost와 공용 서버는 별도 저장소입니다.
-새 등록 자료가 보이지 않으면 화면을 새로고침해 주세요.
+새 자료가 보이지 않으면 화면 설정 → 지금 새로 조회를 눌러 주세요.
 ```
 
 

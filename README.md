@@ -173,6 +173,6 @@ docker compose --profile automation up --build -d
 | 모델 | MLflow 버전별 성능과 심사 결과 |
 | 자동화 | Airflow DAG 실행 흐름, 재학습 기록, 알림 전달 결과 |
 | 드리프트 | 항목별 거리와 기준, 배치별 추이, 재학습 연결 |
-| API·송신 | API 요청 처리와 배치 송신 상태 |
+| API·송신 | API 응답 종류, 배치별 송신, 보류·거절된 요청, 모델 교체 확인 |
 
 화면별 설명은 [대시보드 설명서](dashboard/README.md), 팀원과 함께 접속하는 방법은 [팀원 공동 접속](dashboard/README.md#3-팀원-공동-접속)에 있습니다.

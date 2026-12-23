@@ -1,6 +1,6 @@
 # 가상화 실행 환경 설치
 
-Windows PC에서 대시보드를 직접 실행하기 위한 안내다. 공용 URL에서 등록·조회만 하는 이용자는 설치하지 않는다.
+Windows PC에서 대시보드를 직접 실행하기 위한 안내다. 공용 URL에서 화면만 보는 이용자는 설치하지 않는다.
 
 ## 1. 필요한 환경
 
@@ -97,22 +97,20 @@ GitHub Desktop에서:
 
 1. File → Clone repository → URL에 `https://github.com/jobless-fish/mlo2_P4_connected`를 입력한다.
 2. 로컬 저장 위치를 고르고 Clone한다.
-3. Fetch origin 후 **Current branch → part5-dashboard**를 선택한다.
+3. Fetch origin 후 **Current branch → main**을 선택한다.
 4. 이미 로컬 저장소가 있다면 중복 Clone하지 않고 기존 저장소에서 변경사항을 확인한 뒤 브랜치를 전환한다.
 5. Repository → Show in Explorer로 폴더를 연다. 주소창에 `powershell`을 입력해 저장소 루트에서 터미널을 연다.
 
 CLI로 새로 받을 경우:
 
 ```powershell
-git clone --branch part5-dashboard https://github.com/jobless-fish/mlo2_P4_connected.git
+git clone https://github.com/jobless-fish/mlo2_P4_connected.git
 Set-Location mlo2_P4_connected
 ```
 
 ## 7. 설정하고 실행
 
-MLflow·API·대시보드를 함께 실행하려면 [통합 실행 README](INTEGRATION.md)를 따른다. 아래는 파일 등록용 대시보드 단독 실행이며, 실시간 조회 대상은 별도로 설정해야 한다.
-
-`compose.dashboard.yml`이 있는 저장소 루트에서 실행한다.
+저장소 루트에서 실행한다. MLflow·API·대시보드가 함께 켜진다. 대시보드는 운영 DB와 MLflow를 읽어 보여 주므로 따로 올릴 파일은 없다.
 
 ```powershell
 if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
@@ -130,13 +128,15 @@ DASHBOARD_PASSWORD=
 개인 확인은 기본값으로 실행한다. 공용 실행의 접속 주소·비밀번호는 [운영 설명서](OPERATIONS.md)를 따른다.
 
 ```powershell
-docker compose -f compose.dashboard.yml config --quiet
-docker compose -f compose.dashboard.yml up --build -d
-docker compose -f compose.dashboard.yml ps
-docker compose -f compose.dashboard.yml logs --tail 100 dashboard
+docker compose config --quiet
+docker compose up --build -d
+docker compose ps
+docker compose logs --tail 100 dashboard
 ```
 
 브라우저에서 `http://localhost:8501`을 연다. 포트를 바꿨다면 그 포트를 사용한다. 최초 빌드는 다운로드 시간이 필요하다. 이 경로에서는 PC에 Python·Streamlit을 따로 설치하지 않는다.
+
+처음에는 판정 기록과 모델이 없어 화면이 비어 있다. 데이터 준비, 최초 모델, 자동화, 배치 송신은 [루트 README의 실행 순서](../README.md#실행-순서)를 따른다.
 
 ## 8. 문제 해결
 
