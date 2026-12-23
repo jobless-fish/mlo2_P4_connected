@@ -98,7 +98,7 @@ $env:MLFLOW_TRACKING_URI="http://127.0.0.1:5000"
   ```
 - MLflow 서버는 `--artifacts-destination`으로 아티팩트를 HTTP로 내려주게 띄워야 API 컨테이너가 모델을 받을 수 있다.
   (로컬 `./mlruns` 경로로 저장하면 다른 컨테이너에서 경로를 못 찾는다.)
-- 지금 대시보드는 파일 등록 방식이라 `streamer/export_csv.py`로 만든 CSV를 등록하면 된다. 열 이름이 예시와 같다.
+- 대시보드는 `ops.db`와 API(`/health`, `/model`)를 직접 읽는다. 따로 파일을 올리지 않는다. `streamer/export_csv.py`는 판정을 CSV로 뽑아 확인할 때만 쓴다.
 - `.gitignore`에 `db/`, `mlruns/`, `mlartifacts/`, `mlflow.db`, `reports/part2/` 추가를 제안한다.
 
 ## 미지 템플릿 · 깨진 입력 처리 (predict_api v2, 평가서 2-5 · 3-2)
