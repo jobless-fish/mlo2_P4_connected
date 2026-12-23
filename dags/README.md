@@ -242,7 +242,7 @@ docker compose -f compose.airflow.yml exec airflow-scheduler python /opt/project
   - `alert_timing` 표(③ 만 쓰는 덧붙임 표): `[이상]` 알림의 판정 창·첫 이상 판정·조건 충족·발송 시각 (위 2절). ② 는 탐지 지연 측정(평가 2-4)에, ⑤ 는 화면의 탐지 지연 표시(평가 3-5)에 읽기 전용으로 쓴다.
   - 대시보드는 **직접 조회가 기본**이다 (합의 #11 → 허브 결정 #12, dashboard_files 계약 v2): `alerts` 표를 읽기 전용으로 읽고, DAG 상태는 Airflow 2.x REST API `/api/v1/dags/{id}/dagRuns` (basic auth)에서 DAG 다섯 개(monitor·train·drift·export·cleanup)를 읽는다. 그래서 `compose.airflow.yml` 은 `AIRFLOW__API__AUTH_BACKENDS` 에 basic_auth 를 켜 둔다.
   - 재생 상태 `reports/replay/state.json` 의 `label, status, slot_start, slot_end, rows` 을 ⑤ 가 읽는다. 시각은 시간대가 붙은 ISO(UTC)로 쓴다.
-  - 파일 등록은 보조로 남아 있다. 파일로 올릴 때는 `python dags/common/export.py --out reports/automation` → `alerts.csv`·`dag_runs.csv` (대시보드의 '알림 이력'·'DAG 실행 상태' 형식).
+  - 대시보드의 등록 파일 탭은 12/22에 빠졌다. 표를 파일로 뽑아 볼 때는 `python dags/common/export.py --out reports/automation` → `alerts.csv`·`dag_runs.csv` (예전 대시보드 '알림 이력'·'DAG 실행 상태' 등록 형식).
 
 ### 재학습 순서 (블록 단위 운영, monitoring/README.md "train_dag에서 부르는 순서")
 
