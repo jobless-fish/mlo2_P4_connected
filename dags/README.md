@@ -96,6 +96,9 @@ MailHog 두 곳에 도착한 것이다. 빠진 곳이 있으면 `"hint"` 대로 
 docker compose -f compose.slack.yml run --rm --build slack-live
 ```
 
+Docker 없는 서버에서는 저장소 폴더에서 `sudo bash dags/slacklive_server.sh` 를 쓴다. 웹훅 주소를 물어 `.env` 에 넣고,
+메모리 상한 1GB 를 걸어 같은 서버의 다른 서비스를 밀어내지 않는다. 한 번 돌고 끝나며 상시 감시는 아니다.
+
 - 실제 HDFS 블록 표본을 보내 `[이상]` 을 받고, 나쁜 모델을 넣어 `[롤백]` 을 받은 뒤 API 가 직전 버전으로 돌아오는 것까지 확인한다.
 - 임시 폴더에서 따로 돌아 운영 DB·champion·켜져 있는 서비스는 바뀌지 않는다. DAG 대신 스크립트가 같은 감시 코드를 30초마다 부른다.
 - 기록은 `reports/slack-live/<시각>/RUN.md` 에 남는다. 웹훅 주소는 남지 않는다.
