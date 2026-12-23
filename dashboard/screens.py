@@ -1029,7 +1029,7 @@ def drift_tab():
             with panel('drift-trend', f'{unit}별 추이', '검사마다 넘은 패턴 수와 패턴별 초과 여부 · 자료: drift, drift_items 표', height=L.main):
                 with st.container(height=_inner[0], border=False):
                     st.markdown(trend_table(checks[-6:], unit), unsafe_allow_html=True)
-    sub = max(DRIFT_SUB, L.sub - REF_ROW)   # 검사 기록 4줄 · 재학습 칩 · 임계값 표가 잘리지 않는 높이 (창이 낮으면 아래로 내려 봄)
+    sub = max(MIN_SUB, L.sub) - REF_ROW   # 다른 탭과 같은 전체 높이 (참고 자료 줄만큼 뺌) · 넘치는 검사 기록·임계값 표는 칸 안에서 스크롤
     with st.container(key='sub-drift'):
         a, b = st.columns([1.75, 1])
         with a:
@@ -1044,8 +1044,7 @@ def drift_tab():
         reference_popover(rows, unit, checks)
 
 
-REF_ROW = 52     # 드리프트 탭 맨 아래 '참고 자료' 줄
-DRIFT_SUB = 360
+REF_ROW = 56     # 드리프트 탭 맨 아래 '참고 자료' 줄
 
 
 def reference_popover(rows, unit, checks):
