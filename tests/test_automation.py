@@ -18,6 +18,7 @@ WBS 완료 기준과 맞춘 시험
 """
 from __future__ import annotations
 
+import dataclasses
 import contextlib
 import email
 import email.policy
@@ -324,6 +325,30 @@ class NotifyTests(Base):
         self.assertEqual([(r["channel"], r["status"]) for r in rows], [("slack#alerts", "delivered"), ("email", "delivered")])
         self.assertTrue(all(r["at"] and r["alert_ts"] == out["ts"] and r["elapsed_ms"] >= 0 for r in rows), rows)
         self.assertEqual([d["status"] for d in out["delivery"]], ["delivered", "delivered"])
+
+    def test_receiving_environment_in_sent_text_and_record(self):
+        """피드백 2차 1: 받는 글과 alert_delivery 에 수신 환경이 있고, alerts 문구는 그대로다."""
+        notify.notify("anomaly", "[이상] 시험")
+        line = self.w.slack.texts("alerts")[0].splitlines()[-1]
+        for part in ("수신 환경: 평소 운영", "감시 5분마다", "판정 창 5분", "받는 곳 로컬 수신기", "KST"):
+            self.assertIn(part, line)
+        self.assertEqual(self.w.alerts("anomaly")[0]["message"], "[이상] 시험")
+        self.assertEqual([r["detail"].split(" · ")[-1] for r in self.deliveries()], ["로컬 수신기", "시험 메일함"])
+
+    def test_receiver_is_told_by_address_without_leaking_it(self):
+        def of(route, **kw):
+            return notify.receiver(route, dataclasses.replace(cfg.S, **kw))
+
+        hook = "https://hooks.slack.com/services/T0/B0/secret"
+        self.assertEqual(of("alerts", slack_alerts=hook), "실제 Slack")
+        self.assertEqual(of("alerts", slack_alerts="https://hooks.slack.com.example.test/x"), "Slack 이 아닌 주소")
+        self.assertEqual(of("pipeline", slack_pipeline=""), "설정 없음")
+        self.assertEqual(of("email", smtp_host="mailhog"), "시험 메일함")
+        self.assertEqual(of("email", smtp_host="smtp.example.test"), "실제 메일 서버")
+        s = dataclasses.replace(cfg.S, slack_alerts=hook, demo=True)
+        line = notify.environment_line("alerts", T0, s)
+        self.assertIn("시연 모드", line)
+        self.assertNotIn("secret", line)
 
     def test_delivery_recorded_without_destination(self):
         """발송처가 하나도 없어도 alerts 와 alert_delivery 에 '안 보냄' 이 남는다."""

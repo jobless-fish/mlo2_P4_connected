@@ -281,11 +281,15 @@ def cumulative_tab():
                     empty('누적 판정이 없습니다.')
                 else:
                     frame['rate'] = frame.apply(lambda r: r['anomalies'] / r['known'] if r['known'] else None, axis=1)
-                    base = alt.Chart(frame).encode(x=alt.X('date:O', title=None, axis=alt.Axis(labelAngle=0)))
-                    bars = base.mark_bar(color=NORMAL, opacity=.45).encode(y=alt.Y('total:Q', title='판정 수'),
-                                                                          tooltip=['date', 'total', 'anomalies', alt.Tooltip('rate:Q', format='.1%')])
-                    line = base.mark_line(color=ANOMALY, point=True).encode(y=alt.Y('rate:Q', title='이상 판정률', axis=alt.Axis(format='%')))
-                    chart(alt.layer(bars, line).resolve_scale(y='independent'), key='cum_date')
+                    # 눈금이 다른 두 값을 한 그래프에 겹치지 않고 위아래 두 그래프로 (12/22 어진 제안)
+                    tip = ['date', 'total', 'anomalies', alt.Tooltip('rate:Q', format='.1%')]
+                    base = alt.Chart(frame).encode(x=alt.X('date:O', title=None, axis=alt.Axis(labelAngle=0)), tooltip=tip)
+                    whole = _inner[0]
+                    _inner[0] = whole // 2 + 14
+                    chart(base.mark_bar(color=NORMAL, opacity=.6).encode(y=alt.Y('total:Q', title='판정 수')), key='cum_date_total')
+                    chart(base.mark_line(color=ANOMALY, point=True).encode(
+                        y=alt.Y('rate:Q', title='이상 판정률', axis=alt.Axis(format='%'))), key='cum_date_rate')
+                    _inner[0] = whole
         with right:
             with panel('cum-conf', '혼동행렬 (정답 도착 블록)',
                        f"연결 {num(conf['matched'])}블록 · 정답 {num(labels['blocks'])}블록" if conf else 'labels 표 없음', height=L.main):
@@ -487,35 +491,197 @@ def confusion_panel(uri, row):
 
 # ---------- 자동화 ----------
 
+AUTO_CSS = """<style>
+.auto-status { display: flex; gap: 18px; align-items: center; border: 1px solid #dee2e6; border-radius: 8px; padding: 7px 14px;
+  font-size: .84rem; margin-bottom: 8px; flex-wrap: wrap; }
+.auto-status b { font-weight: 700; } .auto-status .why { color: #868e96; font-size: .76rem; }
+.auto-status .on { color: #2f9e44; } .auto-status .off { color: #e03131; } .auto-status .unk { color: #868e96; }
+.flow { display: flex; flex-direction: column; gap: 6px; }
+.flow .step { display: grid; grid-template-columns: 22px 120px 1fr; align-items: center; gap: 8px; font-size: .82rem; }
+.flow .dot { width: 14px; height: 14px; border-radius: 50%; background: #dee2e6; margin: 0 auto; }
+.flow .dot.done { background: #2f9e44; } .flow .dot.bad { background: #e03131; } .flow .dot.wait { background: #f59f00; }
+.flow .name { font-weight: 600; } .flow .what { color: #495057; } .flow .what small { color: #868e96; }
+.flow .rid { color: #868e96; font-size: .72rem; margin-bottom: 4px; word-break: break-all; }
+.need { font-size: .8rem; } .need li { margin: 2px 0; } .need .ok { color: #2f9e44; }
+</style>"""
+
+DECISION_NAMES = {'promoted': '승격', 'promote': '승격', 'rejected': '거부', 'reject': '거부', 'kept': '유지', 'keep': '유지',
+                  'skipped': '건너뜀', 'failed': '실패', 'pending': '대기'}
+
+
+def airflow_status(url, switches, health, run_error):
+    """상태 줄 문구: 동작 중/멈춤과 이유. 꺼짐과 할 일 없음을 구분한다."""
+    if not url:
+        return 'unk', '알 수 없음', 'Airflow API 주소(AIRFLOW_API_URL)가 없어 확인할 수 없습니다'
+    if run_error:
+        return 'off', '확인 실패', run_error
+    if health not in (None, 'healthy'):
+        return 'off', '멈춤', f'스케줄러 상태 {health}'
+    known = {k: v for k, v in switches.items() if v is not None}
+    off = [k for k, v in known.items() if v is False]
+    if known and len(off) == len(known):
+        return 'off', '멈춤', '모든 DAG 이 꺼져 있습니다 (새 DAG 은 꺼진 채 등록됩니다)'
+    if off:
+        return 'on', '동작 중', '꺼진 DAG: ' + ', '.join(off)
+    if not known:
+        return 'unk', '알 수 없음', 'DAG 켜짐/꺼짐을 읽지 못했습니다'
+    return 'on', '동작 중', '모든 DAG 켜짐' + ('' if health else ' · 스케줄러 상태는 읽지 못함')
+
+
+def version_match(last_run, api_version):
+    """운영 모델(마지막 재학습의 champion)과 API 가 쓰는 버전이 같은지."""
+    champion = None if last_run is None else last_run.get('champion')
+    if champion in (None, '') or api_version in (None, ''):
+        return 'unk', f"운영 {version(champion)} · API {version(api_version)}", '한쪽 값을 읽지 못해 비교할 수 없습니다'
+    same = str(champion).lstrip('v') == str(api_version).lstrip('v')
+    return ('on' if same else 'off'), f"운영 {version(champion)} · API {version(api_version)}", '일치' if same else '불일치'
+
+
+def retrain_flow(run, drift_rows):
+    """마지막 재학습 흐름: 감지 → 라벨 대기 → 평가 → 승격/거부 → API 확인 (Run ID 로 연결)."""
+    if run is None:
+        return "<div class='flow'><div class='rid'>재학습 기록(retrain_runs)이 아직 없습니다. ③ 이 처음 기록할 때 표가 생깁니다.</div></div>"
+    batch = run.get('batch')
+    hit = [r for r in drift_rows if str(r.get('batch')) == str(batch)]
+    decision = DECISION_NAMES.get(str(run.get('decision') or ''), run.get('decision'))
+    api_ok = run.get('api_ok')
+    steps = [
+        ('done' if hit or run.get('reason') else '', '감지', f"{run.get('reason') or '이유 미기록'} · 배치 {batch if batch is not None else '—'}"
+         + (f" <small>({kst(hit[-1].get('ts'))})</small>" if hit else '')),
+        ('done' if run.get('folder') else 'wait', '라벨 대기', f"학습 자료 {html.escape(str(run.get('folder')))}" if run.get('folder') else '정답 도착 전'),
+        ('done' if run.get('candidate') else 'wait', '평가', f"후보 {version(run.get('candidate'))}" if run.get('candidate') else '후보 없음'),
+        ('done' if decision in ('승격', '유지') else ('bad' if decision in ('거부', '실패') else 'wait'), '승격 / 거부',
+         f"{html.escape(str(decision or '—'))} · 운영 {version(run.get('champion'))}"),
+        ('done' if api_ok in (1, True) else ('bad' if api_ok in (0, False) else 'wait'), 'API 확인',
+         f"API {version(run.get('api_version'))} · " + ('확인' if api_ok in (1, True) else ('불일치' if api_ok in (0, False) else '확인 전'))
+         + (f" <small>({kst(run.get('checked_at'))})</small>" if run.get('checked_at') else '')),
+    ]
+    body = ''.join(f"<div class='step'><div class='dot {state}'></div><div class='name'>{name}</div><div class='what'>{what}</div></div>"
+                   for state, name, what in steps)
+    rid = html.escape(str(run.get('run_id') or '—'))
+    drift_id = html.escape(str(run.get('drift_run_id') or '—'))
+    return f"<div class='flow'><div class='rid'>Run ID {rid} · 드리프트 실행 {drift_id}</div>{body}</div>"
+
+
+LOCAL_HOSTS = ('mailhog', '127.0.0.1', 'localhost', 'host.docker.internal')
+
+
+def receiver(channel, details):
+    """알림을 받은 곳 (12/22 2차 피드백 1: 수신 환경을 밝힌다).
+    메일은 alert_delivery.detail 의 서버 주소로 가린다. Slack 은 detail 이 'HTTP 200' 뿐이라
+    배포 때 ALERT_RECEIVER_SLACK(예: '실제 Slack 채널', '이 PC 안 로컬 수신기')을 적어 두지 않으면 모름으로 둔다."""
+    kind = str(channel).split('#')[0].lower()
+    label = os.getenv(f'ALERT_RECEIVER_{kind.upper()}', '').strip()
+    if label:
+        return label
+    text = ' '.join(str(d) for d in details if d)
+    if kind == 'email':
+        if any(h in text for h in LOCAL_HOSTS):
+            return '시험 메일함 (이 PC 안 · 실제 메일함 아님)'
+        return '메일 서버 (실제 메일함 도착은 확인 안 됨)' if text else '모름'
+    return '모름 (실제 Slack 인지 확인 안 됨)'
+
+
+def _took(ms):
+    return f'{ms:.0f} ms' if ms < 1000 else f'{ms / 1000:.1f}초'
+
+
+def alert_summary(timing, delivery):
+    """조건 충족 대비 발송, 채널별 받는 곳·전달 성공·보낸 때→받았다는 응답까지 (alert_timing · alert_delivery)."""
+    rows = []
+    if timing is not None and not timing.empty:
+        sent = timing['sent_at'].notna() & (timing['skipped'].fillna('') == '')
+        rows.append({'항목': '알림 조건 충족', '값': f'{len(timing):,}회'})
+        rows.append({'항목': '그중 발송', '값': f'{int(sent.sum()):,}회'})
+        for reason, n in timing.loc[~sent, 'skipped'].fillna('미기록').replace('', '미기록').value_counts().items():
+            rows.append({'항목': f'건너뜀 · {reason}', '값': f'{n:,}회'})
+    if delivery is not None and not delivery.empty:
+        for channel, part in delivery.groupby('channel'):
+            ok = int((part['status'] == 'delivered').sum())
+            details = part['detail'].dropna().unique().tolist() if 'detail' in part else []
+            rows.append({'항목': f'{channel} 받는 곳', '값': receiver(channel, details)})
+            rows.append({'항목': f'{channel} 전달 성공', '값': f'{ok:,} / {len(part):,}'})
+            took = pd.to_numeric(part.get('elapsed_ms'), errors='coerce').dropna() if 'elapsed_ms' in part else pd.Series(dtype=float)
+            if len(took):
+                rows.append({'항목': f'{channel} 보낸 때→받았다는 응답', '값': f'평균 {_took(took.mean())} · 최대 {_took(took.max())}'})
+            arrived = part['at'].dropna() if 'at' in part else pd.Series(dtype=object)
+            if len(arrived):
+                rows.append({'항목': f'{channel} 마지막 도착', '값': kst(max(arrived))})
+    return pd.DataFrame(rows)
+
+
 def automation_tab():
+    """자동화 탭 (12/22 어진 제안 1·2·6 우선): 상태 줄 → DAG 카드 → 실행 흐름 · 마지막 재학습 흐름 → 알림 · 재학습 기록 · 확인 필요."""
     L = layout()
+    st.markdown(AUTO_CSS, unsafe_allow_html=True)
     url = os.getenv('AIRFLOW_API_URL', '')
-    runs, run_error = [], None
+    user, password = os.getenv('AIRFLOW_API_USER', ''), os.getenv('AIRFLOW_API_PASSWORD', '')
+    runs, run_error, switches, health, info = [], None, {}, None, {}
     if url:
         try:
-            runs = live.read_dag_runs(url, os.getenv('AIRFLOW_API_USER', ''), os.getenv('AIRFLOW_API_PASSWORD', ''))
+            runs = live.read_dag_runs(url, user, password)
         except Exception as error:      # noqa: BLE001
             run_error = f'Airflow API 조회 실패 ({type(error).__name__})'
+        try:
+            info = live.read_dag_info(url, user, password)
+            switches = {dag: value['on'] for dag, value in info.items()}
+            health = live.read_airflow_health(url, user, password)
+        except Exception:      # noqa: BLE001  켜짐/꺼짐·스케줄러는 못 읽어도 나머지 화면은 그린다
+            info, switches, health = {}, {}, None
     frame = pd.DataFrame(runs)
+
+    def optional(table, limit):
+        try:
+            total, rows = live.read_optional(db_path(), table, limit)
+            return None if total is None else pd.DataFrame(rows)
+        except Exception:      # noqa: BLE001
+            return None
+    retrains, delivery, timing = optional('retrain_runs', 50), optional('alert_delivery', 1000), optional('alert_timing', 5000)
+    drift_rows = optional('drift', 100)
+    last_run = None if retrains is None or retrains.empty else retrains.sort_values('checked_at').iloc[-1].to_dict()
+    try:
+        api_version = live.read_health(os.getenv('API_URL', 'http://api:8000').rstrip('/') + '/health', timeout=2).get('model_version')
+    except Exception:      # noqa: BLE001
+        api_version = None
+
+    # 1) 상태 줄
+    tone, word, why = airflow_status(url, switches, health, run_error)
+    vtone, vtext, vwhy = version_match(last_run, api_version)
+    st.markdown(f"<div class='auto-status'><span>자동화 <b class='{tone}'>● {word}</b> <span class='why'>{html.escape(why)}</span></span>"
+                f"<span>모델 버전 <b class='{vtone}'>{vtext}</b> <span class='why'>{vwhy}</span></span>"
+                f"<span>감시 주기 <b>{html.escape(str((info.get('monitor_dag') or {}).get('schedule') or '—'))}</b> "
+                "<span class='why'>monitor_dag</span></span></div>", unsafe_allow_html=True)
+
+    # 2) DAG 카드: 켜짐/꺼짐 · 성공률 · 걸린 시간 · 마지막 결과
     with st.container(key='kpi-auto'):
         dags = live.dag_ids()
         cols = kpi_columns(L, len(dags))
         for col, dag in zip(cols, dags):
-            latest = frame[frame['dag_id'] == dag].head(1) if not frame.empty else frame
-            state = latest.iloc[0]['state'] if not latest.empty else None
-            col.metric(dag, state or '—', border=True, height=L.kpi,
-                       delta=kst(latest.iloc[0]['ts']) if not latest.empty else ('API 미설정' if not url else run_error and '조회 실패'),
-                       delta_color='off', delta_arrow='off')
+            part = frame[frame['dag_id'] == dag] if not frame.empty else frame
+            switch = switches.get(dag)
+            value = {True: '켜짐', False: '꺼짐'}.get(switch, '—')
+            if part.empty:
+                note = 'API 미설정' if not url else ('조회 실패' if run_error else '실행 0회')
+            else:
+                done = part[part['state'].isin(['success', 'failed'])]
+                rate = f"성공 {int((done['state'] == 'success').sum())}/{len(done)}" if len(done) else '끝난 실행 없음'
+                secs = pd.to_numeric(part.get('seconds'), errors='coerce').dropna() if 'seconds' in part else pd.Series(dtype=float)
+                took = f" · 평균 {secs.mean():.0f}초" if len(secs) else ''
+                note = f"{rate}{took} · 마지막 {part.iloc[0]['state'] or '—'}"
+            col.metric(dag, value, border=True, height=L.kpi, delta=note, delta_color='off', delta_arrow='off',
+                       help=f'최근 {len(part)}회 기준 (DAG 마다 최근 100회까지 읽음)')
+
+    main = max(MIN_MAIN, L.main - 40)
     with st.container(key='main-auto'):
-        left, right = st.columns([2.1, 1])
+        left, right = st.columns([1.7, 1])
         with left:
-            with panel('auto-runs', 'DAG 실행 흐름', 'DAG별 최근 20회 · 점 색 = 결과', height=L.main):
+            with panel('auto-runs', 'DAG 실행 흐름', 'DAG별 최근 100회 · 점 색 = 결과', height=main):
                 if not url:
                     empty('Airflow API 주소(AIRFLOW_API_URL)가 설정되지 않았습니다.')
                 elif run_error:
                     st.error(run_error + '. 실행 상태·계정·DAG 등록 여부를 확인해 주세요.')
                 elif frame.empty:
-                    empty('DAG 실행 기록이 없습니다.')
+                    empty('DAG 실행 기록이 없습니다. 위 상태 줄에서 DAG 이 꺼져 있는지 확인해 주세요.')
                 else:
                     plot = frame.assign(state=frame['state'].fillna('상태 미확인'),
                                         시각=pd.to_datetime(frame['ts'], errors='coerce', utc=True).dt.tz_convert('Asia/Seoul').dt.tz_localize(None))
@@ -524,64 +690,47 @@ def automation_tab():
                         color=alt.Color('state:N', title=None, scale=alt.Scale(domain=list(STATE_COLORS), range=list(STATE_COLORS.values()))),
                         tooltip=['dag_id', 'state', 'run_id', 'ts']), key='auto_runs')
         with right:
-            with panel('auto-alerts', '알림 종류별 누적', 'alerts 표 전체', height=L.main):
-                try:
-                    counts = monitor.alert_counts(db_path())       # 누적 탭의 전체 집계를 부르지 않는 가벼운 조회
-                    kinds = None if counts is None else pd.DataFrame(counts)
-                    if counts is None:
-                        empty('alerts 표가 없습니다.')
-                except Exception as error:      # noqa: BLE001
-                    db_error(error)
-                    kinds = None
-                if kinds is not None:
-                    if kinds.empty:
-                        empty('알림 기록이 없습니다.')
-                    else:
-                        chart(alt.Chart(kinds).mark_bar(color=ANOMALY).encode(
-                            y=alt.Y('kind:N', sort='-x', title=None), x=alt.X('n:Q', title='건수')), key='auto_kinds')
+            with panel('auto-flow', '마지막 재학습 흐름', '감지 → 라벨 대기 → 평가 → 승격/거부 → API 확인 · 자료: retrain_runs', height=main):
+                st.markdown(retrain_flow(last_run, [] if drift_rows is None else drift_rows.to_dict('records')), unsafe_allow_html=True)
     with st.container(key='sub-auto'):
-        a, b, c = st.columns([1, 1.15, 1.15])
+        a, b, c = st.columns([1, 1.25, 1])
         with a:
-            with panel('auto-table', '최근 DAG 실행', '최신순', height=L.sub):
-                if frame.empty:
-                    empty('표시할 실행이 없습니다.')
+            every = (info.get('monitor_dag') or {}).get('schedule')
+            with panel('auto-alerts', '알림', f"받는 곳 · 전달 성공 · 도착까지 시간 · 감시 주기 {every or '모름'} · 자료: alert_timing, alert_delivery", height=L.sub):
+                summary = alert_summary(timing, delivery)
+                if summary.empty:
+                    empty('알림 기록 표(alert_timing·alert_delivery)가 아직 없습니다. ③ 이 처음 알림을 보낼 때 생깁니다.')
                 else:
-                    shown = frame.assign(ts=frame['ts'].map(kst)).sort_values('ts', ascending=False)
-                    table(shown[['dag_id', 'state', 'ts', 'run_id']].rename(columns={'ts': '시각(KST)'}), 'auto_table')
+                    table(summary, 'auto_alert_summary')
         with b:
-            with panel('auto-retrain', '재학습 기록', 'retrain_runs · 드리프트 → 재학습 → 결정 · 최신 50건', height=L.sub):
-                try:
-                    total, rows = live.read_optional(db_path(), 'retrain_runs', 50)
-                    runs_view = pd.DataFrame(rows)
-                    if total is None:
-                        empty('재학습 기록 표(retrain_runs)가 아직 없습니다.')
-                    elif runs_view.empty:
-                        empty('재학습 기록이 없습니다.')
-                    else:
-                        runs_view['시각'] = runs_view['checked_at'].map(kst)
-                        runs_view['API 확인'] = runs_view['api_ok'].map(lambda v: '확인' if v in (1, True) else ('불일치' if v in (0, False) else '알 수 없음'))
-                        table(runs_view[['시각', 'reason', 'batch', 'candidate', 'decision', 'champion', 'api_version', 'API 확인']].rename(columns={
-                            'reason': '이유', 'batch': '배치', 'candidate': '후보', 'decision': '결정', 'champion': 'champion', 'api_version': 'API 버전'}),
-                            'auto_retrain')
-                except Exception as error:      # noqa: BLE001
-                    db_error(error)
+            with panel('auto-retrain', '재학습 기록', 'retrain_runs · 최신 50건', height=L.sub):
+                if retrains is None:
+                    empty('재학습 기록 표(retrain_runs)가 아직 없습니다.')
+                elif retrains.empty:
+                    empty('재학습 기록이 없습니다.')
+                else:
+                    view = retrains.sort_values('checked_at', ascending=False).copy()
+                    view['시각'] = view['checked_at'].map(kst)
+                    view['결정'] = view['decision'].map(lambda v: DECISION_NAMES.get(str(v), v))
+                    view['API 확인'] = view['api_ok'].map(lambda v: '확인' if v in (1, True) else ('불일치' if v in (0, False) else '알 수 없음'))
+                    table(view[['시각', 'reason', 'batch', 'candidate', '결정', 'champion', 'api_version', 'API 확인', 'run_id']].rename(columns={
+                        'reason': '이유', 'batch': '배치', 'candidate': '후보', 'champion': '운영', 'api_version': 'API 버전', 'run_id': 'Run ID'}),
+                        'auto_retrain')
         with c:
-            with panel('auto-delivery', '알림 전달 결과', 'alert_delivery · 채널별 결과 · 최신 100건', height=L.sub):
-                try:
-                    total, rows = live.read_optional(db_path(), 'alert_delivery', 100)
-                    sent = pd.DataFrame(rows)
-                    if total is None:
-                        empty('알림 전달 표(alert_delivery)가 아직 없습니다.')
-                    elif sent.empty:
-                        empty('알림 전달 기록이 없습니다.')
-                    else:
-                        status = {'delivered': '전달', 'failed': '실패', 'not_configured': '채널 미설정'}
-                        sent['시각'] = sent['alert_ts'].map(kst)
-                        sent['결과'] = sent['status'].map(lambda v: status.get(v, v or '알 수 없음'))
-                        table(sent[['시각', 'kind', 'title', 'channel', '결과']].rename(columns={'kind': '종류', 'title': '제목', 'channel': '채널'}),
-                              'auto_delivery')
-                except Exception as error:      # noqa: BLE001
-                    db_error(error)
+            with panel('auto-need', '확인 필요', '실패한 실행 · 전달 못 한 알림 · 버전 불일치', height=L.sub):
+                items = []
+                if not frame.empty:
+                    for dag, n in frame[frame['state'] == 'failed'].groupby('dag_id').size().items():
+                        items.append(f'{dag} 실패 {n}회 (최근 100회 중)')
+                if delivery is not None and not delivery.empty:
+                    bad = delivery[delivery['status'] != 'delivered']
+                    for (channel, status), n in bad.groupby(['channel', 'status']).size().items():
+                        items.append(f"{channel} 알림 {'채널 미설정' if status == 'not_configured' else '전달 실패'} {n}건")
+                if vwhy == '불일치':
+                    items.append(f'모델 버전 불일치: {vtext}')
+                unknown = [] if url and not run_error else ['DAG 실행 기록을 읽지 못해 실패 여부를 모릅니다']
+                text = ''.join(f'<li>{html.escape(i)}</li>' for i in items + unknown) or "<li class='ok'>확인이 필요한 항목이 없습니다</li>"
+                st.markdown(f"<ul class='need'>{text}</ul>", unsafe_allow_html=True)
 
 
 # ---------- 드리프트 ----------
@@ -711,21 +860,20 @@ def record_table(checks, unit):
     return f"<table class='dz-table rec'>{head}{body}</table>"
 
 
-def trend_table(checks):
+def trend_table(checks, unit='배치'):
     """배치별 추이: 열 = 검사, 행 = 넘은 패턴 수 막대 · 판정 · 패턴별 초과 · 기준 모델."""
     names = []
     for check in checks:
         if not check['items'].empty:
             names += [n for n in check['items']['name'] if n not in names]
-    head = ''.join(f"<th>{html.escape(str(c['batch']))}</th>" for c in checks)
+    head = ''.join(f"<th>{unit} {html.escape(str(c['batch']))}</th>" for c in checks)
     bars = ''
     for c in checks:
         height = 0 if c['count'] is None else c['count'] / max(c['judged'], 1) * 100
         color = ANOMALY if (c['count'] or 0) >= DRIFT_MIN_EXCEEDED else NORMAL
-        bars += (f"<td class='col'><div class='colbox'><em style='bottom:{DRIFT_MIN_EXCEEDED / 4 * 100:.0f}%'></em>"
-                 f"<i style='height:{height:.0f}%;background:{color}'></i></div>"
-                 f"<b>{'—' if c['count'] is None else c['count']}</b></td>")
-    rows = [f"<tr><th class='rh'>배치</th>{head}</tr>",
+        bars += (f"<td class='col'><b>{'—' if c['count'] is None else c['count']}</b><div class='colbox'><em style='bottom:{DRIFT_MIN_EXCEEDED / 4 * 100:.0f}%'></em>"
+                 f"<i style='height:{height:.0f}%;background:{color}'></i></div></td>")
+    rows = [f"<tr><th class='rh'></th>{head}</tr>",
             f"<tr><td class='rh'>넘은 패턴 수<small>점선 = 감지 기준 2개</small></td>{bars}</tr>",
             "<tr><td class='rh'>판정</td>" + ''.join('<td>' + _verdict(c['detected']) + '</td>' for c in checks) + '</tr>']
     for name in names:
@@ -794,29 +942,31 @@ DRIFT_CSS = """<style>
 .dz { font-weight: 600; white-space: nowrap; } .dz.hit { color: #e03131; } .dz.ok { color: #1c7ed6; } .dz.unk { color: #868e96; }
 .dz-table { width: 100%; border-collapse: collapse; font-size: .8rem; }
 .dz-table th { font-size: .72rem; color: #868e96; font-weight: 600; text-align: left; padding: 4px 6px; border-bottom: 1px solid #dee2e6; }
-.dz-table td { padding: 3px 6px; border-bottom: 1px solid #f1f3f5; vertical-align: middle; }
+.dz-table td { padding: 7px 6px; border-bottom: 1px solid #f1f3f5; vertical-align: middle; }
 .dz-table td small { display: block; color: #868e96; font-size: .66rem; line-height: 1.2; max-width: 230px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dz-table .n { text-align: right; white-space: nowrap; }
 .dz-table td.bar { min-width: 160px; } .dz-table td.bar span { font-size: .74rem; }
 .dz-table .track { position: relative; display: inline-block; width: calc(100% - 44px); height: 12px; vertical-align: middle; }
 .dz-table .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; }
 .dz-table .track em { position: absolute; top: -4px; bottom: -4px; border-left: 1px dashed #495057; }
-.dz-table.small { font-size: .74rem; } .dz-table.small td { padding: 2px 4px; }
-.dz-sum { padding: 6px 10px; border: 1px solid #dee2e6; border-radius: 6px; font-size: .8rem; line-height: 1.35; }
+.dz-table.small { font-size: .78rem; margin-top: 8px; } .dz-table.small td { padding: 4px 6px; }
+.st-key-panel-drift-evidence .dz-sum { margin-top: 4px; }
+.st-key-kpi-drift [data-testid='stMetricValue'] { font-weight: 700; font-size: 1.6rem; }
+.dz-sum { padding: 8px 12px; border: 1px solid #dee2e6; border-radius: 6px; font-size: .8rem; line-height: 1.35; }
 .dz-sum span { color: #868e96; font-size: .74rem; }
 .dz-foot { color: #868e96; font-size: .7rem; margin-top: 4px; }
-.dz-table.rec td { padding: 3px 6px; } .dz-table.rec th { padding: 3px 6px; }
-.dz-trend { width: 100%; border-collapse: collapse; font-size: .75rem; table-layout: fixed; line-height: 1.25; }
-.dz-trend th, .dz-trend td { text-align: center; padding: 2px 4px; border-bottom: 1px solid #f1f3f5; }
+.dz-table.rec td { padding: 6px 6px; } .dz-table.rec th { padding: 5px 6px; }
+.dz-trend { width: 100%; border-collapse: collapse; font-size: .78rem; table-layout: fixed; line-height: 1.3; }
+.dz-trend th, .dz-trend td { text-align: center; padding: 4px 4px; border-bottom: 1px solid #f1f3f5; }
 .dz-trend th { font-size: .74rem; color: #495057; }
 .dz-trend .rh { text-align: left; width: 26%; color: #495057; font-weight: 500; }
 .dz-trend .rh small { display: block; color: #868e96; font-size: .66rem; }
 .dz-trend td.hit { font-weight: 700; color: #212529; } .dz-trend td.dim { color: #adb5bd; }
-.dz-trend .colbox { position: relative; height: 38px; width: 22px; margin: 0 auto; }
+.dz-trend .colbox { position: relative; height: 56px; width: 22px; margin: 0 auto; }
 .dz-trend .colbox i { position: absolute; bottom: 0; left: 0; right: 0; border-radius: 2px 2px 0 0; }
 .dz-trend .colbox em { position: absolute; left: -40px; right: -40px; border-top: 1px dashed #868e96; }
 .dz-link { margin-bottom: 8px; } .dz-link small { color: #868e96; font-size: .72rem; }
-.chip { display: inline-block; border: 1px solid #ced4da; border-radius: 6px; padding: 0 6px; font-size: .72rem; margin: 2px 0; white-space: nowrap; }
+.chip { display: inline-block; border: 1px solid #ced4da; border-radius: 6px; padding: 1px 8px; font-size: .76rem; margin: 2px 0; white-space: nowrap; }
 .chip.wait { border-style: dashed; color: #868e96; }
 </style>"""
 
@@ -861,23 +1011,25 @@ def drift_tab():
     with st.container(key='main-drift'):
         left, right = st.columns([1.75, 1])
         with left:
-            with panel('drift-evidence', '패턴별 근거', '주요 패턴 4개의 블록 비율을 기준 모델이 학습한 블록과 비교 · 거리 = Jensen-Shannon · 자료: drift_items 표',
-                       height=L.main):
-                labels = {c['order']: f"검사 {c['order']} · {unit} {c['batch']} · {kst(c['ts'])}" for c in checks}
-                say, choose = st.columns([2.3, 1], vertical_alignment='center')
+            with st.container(border=True, key='panel-drift-evidence', height=L.main, gap='xxsmall'):
+                labels = {c['order']: f"검사: {unit} {c['batch']} · {kst(c['ts'])}" for c in checks}
+                head, choose = st.columns([2.6, 1], vertical_alignment='top')
+                head.markdown("<div class='panel-head' style='height:38px'><div class='panel-title'>패턴별 근거</div>"
+                              "<div class='panel-note'>주요 패턴 4개의 블록 비율을 기준 모델이 학습한 블록과 비교 · 거리는 Jensen-Shannon 거리 · "
+                              "자료: drift_items 표</div></div>", unsafe_allow_html=True)
                 pick = choose.selectbox('검사', list(labels)[::-1], format_func=labels.get, label_visibility='collapsed', key='drift_pick')
                 check = next(c for c in checks if c['order'] == pick)
-                say.markdown(evidence_summary(check), unsafe_allow_html=True)
-                with st.container(height=max(80, _inner[0] - 52), border=False):
+                with st.container(height=max(80, L.main - 128), border=False):
                     if check['items'].empty:
                         empty('이 검사의 패턴별 결과(drift_items)가 없습니다.')
                     else:
                         st.markdown(evidence_table(check), unsafe_allow_html=True)
+                st.markdown(evidence_summary(check), unsafe_allow_html=True)
         with right:
             with panel('drift-trend', f'{unit}별 추이', '검사마다 넘은 패턴 수와 패턴별 초과 여부 · 자료: drift, drift_items 표', height=L.main):
                 with st.container(height=_inner[0], border=False):
-                    st.markdown(trend_table(checks[-6:]), unsafe_allow_html=True)
-    sub = max(MIN_SUB - 40, L.sub - REF_ROW)
+                    st.markdown(trend_table(checks[-6:], unit), unsafe_allow_html=True)
+    sub = max(DRIFT_SUB, L.sub - REF_ROW)   # 검사 기록 4줄 · 재학습 칩 · 임계값 표가 잘리지 않는 높이 (창이 낮으면 아래로 내려 봄)
     with st.container(key='sub-drift'):
         a, b = st.columns([1.75, 1])
         with a:
@@ -886,21 +1038,19 @@ def drift_tab():
                     st.markdown(record_table(checks, unit), unsafe_allow_html=True)
         with b:
             with panel('drift-retrain', '재학습 연결', '감지된 뒤 일어난 일 · 자료: retrain_runs 표, 임계값은 drift_items', height=sub):
-                links, limits = st.columns([1.45, 1])
-                with links.container(height=_inner[0], border=False):
-                    st.markdown(retrain_links(checks, retrains or []), unsafe_allow_html=True)
-                with limits.container(height=_inner[0], border=False):
-                    st.markdown(threshold_table(checks), unsafe_allow_html=True)
+                with st.container(height=_inner[0], border=False):
+                    st.markdown(retrain_links(checks, retrains or []) + threshold_table(checks), unsafe_allow_html=True)
     with st.container(key='ref-drift'):
         reference_popover(rows, unit, checks)
 
 
-REF_ROW = 52     # 드리프트 탭 맨 아래 '참고 자료' 버튼 줄
+REF_ROW = 52     # 드리프트 탭 맨 아래 '참고 자료' 줄
+DRIFT_SUB = 360
 
 
 def reference_popover(rows, unit, checks):
     """판정에 쓰지 않는 참고 자료: Evidently 리포트 내려받기 · 성능 관측(재현율·예측/실제 이상률)."""
-    with st.popover('참고 자료 · 판정에 쓰지 않는 값 · Evidently 리포트 · 성능 관측(재현율, 예측 이상률, 실제 이상률)', width='stretch'):
+    with st.expander('**참고 자료** · 판정에 쓰지 않는 값 · Evidently 리포트 · 성능 관측(재현율, 예측 이상률, 실제 이상률)', expanded=False):
         perf = pd.DataFrame([{unit: c['batch'], '검사 시각': kst(c['ts']), '재현율': c['recall'],
                               '예측 이상률': c['pred_rate'], '실제 이상률': c['true_rate']} for c in checks[::-1]])
         for key in ('재현율', '예측 이상률', '실제 이상률'):

@@ -69,7 +69,7 @@ def check_access():
 
 STREAM_TABS = ['실시간', '블록', '누적', '모델', '자동화', '드리프트']
 # 12/22: 실시간 탭 자리에 시연 탭을 두고, 등록 파일 탭은 뺐다 (보조 기능이라 운영 화면에서 제외)
-TABS = ['시연', '누적', '모델', '자동화', '드리프트']
+TABS = ['시연', '누적', '모델', '자동화', '드리프트', 'API·송신']
 
 
 def topbar():
@@ -125,6 +125,10 @@ def main():
     with tabs[4]:
         if tabs[4].open:
             screens.drift_tab()
+    with tabs[5]:
+        if tabs[5].open:
+            from dashboard import api_screen
+            st.fragment(run_every=every)(api_screen.api_tab)()
 
 
 def stream_main(every, minutes, bucket):

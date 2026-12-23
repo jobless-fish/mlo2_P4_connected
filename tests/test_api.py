@@ -187,3 +187,27 @@ def test_old_day_db_is_refused_untouched(tmp_path, ddl):
     db.init_db(str(path))
     db.save_label("b1", 2, 0, str(path))
     assert db.present_ids("labels", 2, str(path)) == {"b1"}
+
+
+def test_request_log_records_each_judge_call(client):
+    """② 대시보드 API·송신 탭: 판정 요청마다 결과 코드·응답시간·블록 수를 api_requests 에 남긴다."""
+    client.get("/health")                                                   # 점검 요청은 남기지 않음
+    client.post("/predict", json={"block_id": "a", "counts": {"E20": 4}})  # 200 판정
+    client.post("/predict", json={"block_id": "b", "counts": {"E30": 1}})  # 202 보류
+    client.post("/predict", json={"block_id": "c", "counts": {"E5": -1}})  # 422 거절
+    client.post("/predict/batch", json={"items": [{"block_id": f"x{i}", "counts": {}} for i in range(3)]
+                                        + [{"block_id": "y", "counts": {"E31": 2}}], "save": True})
+    rows = sqlite3.connect(client.db_path).execute(
+        "SELECT path, status, items, held, model_version, ms > 0, served_by != '' FROM api_requests ORDER BY rowid").fetchall()
+    assert rows == [("/predict", 200, 1, 0, "7", 1, 1),
+                    ("/predict", 202, 1, 1, "7", 1, 1),
+                    ("/predict", 422, None, None, "7", 1, 1),
+                    ("/predict/batch", 200, 4, 1, "7", 1, 1)]
+
+
+def test_request_log_can_be_turned_off(client, monkeypatch):
+    import api.main
+    monkeypatch.setattr(api.main, "REQUEST_LOG", False)
+    client.post("/predict", json={"block_id": "a", "counts": {}})
+    n = sqlite3.connect(client.db_path).execute("SELECT COUNT(*) FROM api_requests").fetchone()[0]
+    assert n == 0

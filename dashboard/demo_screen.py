@@ -204,6 +204,14 @@ def demo_tab():
         with left:
             with st.container(horizontal=True, vertical_alignment='center', gap='small'):
                 for name, label, kind in BUTTONS:
+                    if name == 'reset':     # 시연 서버가 DB 기록과 재학습 자료를 지우므로 한 번 더 묻는다 (12/22 어진 제안)
+                        with st.popover(label, disabled=not live or busy, key='demo-reset-ask'):
+                            st.markdown('**시연 기록을 모두 지우고 처음으로 돌아갑니다.**  \n'
+                                        '시연 서버의 판정·정답·알림 기록과 재학습 자료가 지워지고 되돌릴 수 없습니다.')
+                            if st.button('지우고 처음으로', key='demo-reset', type='primary'):
+                                ok, why = run(name)
+                                (st.toast if ok else st.warning)(why)
+                        continue
                     if st.button(label, key=f'demo-{name}', type=kind, disabled=not live or busy):
                         ok, why = run(name)
                         (st.toast if ok else st.warning)(why)
@@ -293,6 +301,8 @@ def status_text(state, source, error):
 
 
 def rollback_text(bad):
+    """롤백 소요 시간 (12/22 2차 피드백 2): 나쁜 모델이 API 에 반영된 때(시연 서버 bad.in)
+    → API 가 이전 버전으로 돌아온 것을 확인한 때(bad.end). 감시 주기 2번이 들어가므로 실행마다 다르다."""
     try:
         start = datetime.fromisoformat(bad['in'].replace('Z', '+00:00'))
         end = datetime.fromisoformat(bad['end'].replace('Z', '+00:00'))
@@ -320,7 +330,7 @@ def stage_grid(cycles, bad, lines=2):
         steps = [{'n': '나쁜 모델 투입', 's': 'done', 't': f"{version(bad.get('from'))} → {version(bad.get('bad'))}"},
                  {'n': '이상 판정 급증', 's': 'warn' if bad.get('end') else 'run', 't': '롤백 기준을 두 번 연속 넘음' if bad.get('end') else '감시 중'},
                  {'n': '자동 롤백', 's': 'done' if bad.get('back') else 'todo', 't': f"{version(bad.get('bad'))} → {version(bad.get('back'))}" if bad.get('back') else '대기'},
-                 {'n': 'API 복귀 확인', 's': 'done' if bad.get('end') else 'todo', 't': f"API {version(bad.get('back'))} · {rollback_text(bad)}" if bad.get('end') else '대기'}]
+                 {'n': 'API 복귀 확인', 's': 'done' if bad.get('end') else 'todo', 't': f"API {version(bad.get('back'))} · 반영→복귀 {rollback_text(bad)}" if bad.get('end') else '대기'}]
         span = max(1, width // 4)
         cells = ''.join(_cell(s).replace('<td ', f"<td colspan='{span}' ", 1) for s in steps)
         rows.append(f"<tr><td class='row-head'>롤백 실험</td>{cells}</tr>")

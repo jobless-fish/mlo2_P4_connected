@@ -37,10 +37,9 @@ class AppTests(unittest.TestCase):
                 app.run()
                 self.assertFalse(app.exception)
                 self.assertFalse(app.error)
-                frame = app.dataframe[0].value
-                self.assertEqual(set(frame['dag_id']),
-                    {'monitor_dag', 'train_dag', 'drift_dag', 'export_dag', 'cleanup_dag'})
-                self.assertEqual(frame.iloc[0]['시각(KST)'], '12-10 21:00')
+                cards = {item.label: item for item in app.metric}   # 12/22: '최근 DAG 실행' 표 대신 DAG 카드(켜짐/꺼짐·성공률)
+                self.assertTrue({'monitor_dag', 'train_dag', 'drift_dag', 'export_dag', 'cleanup_dag'} <= set(cards))
+                self.assertIn('성공 1/1', cards['monitor_dag'].proto.delta)
                 self.assertFalse(absent_db.exists())
 
     def test_tabs(self):
@@ -66,6 +65,9 @@ class AppTests(unittest.TestCase):
                 patch('dashboard.live.read_dag_runs', return_value=[{
                     'dag_id': 'monitor_dag', 'state': 'success', 'run_id': 'EXAMPLE_test',
                     'ts': '2026-12-10T12:00:00+09:00'}]) as dags, \
+                patch('dashboard.live.read_dag_info', return_value={'monitor_dag': {'on': True, 'schedule': '*/1 * * * *'}}), \
+                patch('dashboard.live.read_airflow_health', return_value='healthy'), \
+                patch('dashboard.live.read_health', return_value={'model_version': '1'}), \
                 patch('urllib.request.urlopen', side_effect=AssertionError('화면 시험에서 외부 통신은 허용하지 않습니다.')) as network:
                 app = AppTest.from_file(str(Path(__file__).with_name('app.py')), default_timeout=30).run()
                 self.assertFalse(app.exception)
@@ -75,8 +77,8 @@ class AppTests(unittest.TestCase):
                     app.run()
                     self.assertFalse(app.exception, tab)
                     self.assertFalse(app.error, tab)
-                    self.assertTrue(app.dataframe or tab == '모델', tab)   # 모델 탭은 버전 목록 표를 뺐다 (12/22)
-                self.assertEqual([tab.label for tab in app.tabs], ['시연', '누적', '모델', '자동화', '드리프트'])   # 12/22: 실시간→시연, 등록 파일 뺌
+                    self.assertTrue(app.dataframe or tab in ('모델', '자동화'), tab)   # 모델: 버전 표 뺌, 자동화: 최근 실행 표 뺌 (12/22)
+                self.assertEqual([tab.label for tab in app.tabs], ['시연', '누적', '모델', '자동화', '드리프트', 'API·송신'])   # 12/22: 실시간→시연, 등록 파일 뺌, ② API·송신 탭 추가
                 models.assert_called_with('http://mlflow.invalid:5000')
                 dags.assert_called_once()
                 network.assert_not_called()

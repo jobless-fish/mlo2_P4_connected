@@ -17,6 +17,8 @@
 채널마다 결과와 응답 시각은 alert_delivery 표에 따로 남긴다: delivered(Slack 2xx·SMTP 수락) · failed · not_configured
 (발송처 설정이 없어도 '안 보냈다'는 줄이 남는다). Slack 은 웹훅이 받은 시각, 메일은 메일 서버가 받은 시각이다.
 Slack 웹훅 주소·메일 비밀번호는 비밀이라 로그·기록에 남기지 않는다.
+수신 환경 (피드백 2차 1): 보내는 글 끝줄에 모드·감시 주기·판정 창·받는 곳·보낸 시각을 적고, 받는 곳은 alert_delivery.detail 에도 남긴다.
+받는 곳은 주소로 가린다: 실제 Slack · 실제 메일 서버 · 로컬 수신기 · 시험 메일함 (주소 자체는 적지 않는다). alerts.message 는 그대로다.
 
 메일 (settings: SMTP_HOST·SMTP_PORT·SMTP_SECURITY·SMTP_USER·SMTP_PASSWORD)
 - 기본은 MailHog(mailhog:1025, 로그인·암호화 없음). 받은 메일은 http://localhost:8025 에서 본다.
@@ -33,6 +35,7 @@ import smtplib
 import sqlite3
 import ssl
 import sys
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
 from email.message import EmailMessage
@@ -53,6 +56,40 @@ ROUTES = {
     "model": ("pipeline",),
     "drift": ("alerts",),
 }
+
+
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1", "host.docker.internal")
+TEST_MAILBOXES = ("mailhog", "mailpit")
+
+
+def receiver(route: str, s: cfg.Settings | None = None) -> str:
+    """알림을 받는 곳의 종류. 웹훅 주소는 비밀이라 종류만 돌려준다. route 는 ROUTES 의 값(alerts·pipeline·email)."""
+    s = s or cfg.S
+    if route == "email":
+        if not s.smtp_host:
+            return "설정 없음"
+        host = s.smtp_host.lower()
+        return "시험 메일함" if host in LOCAL_HOSTS or host in TEST_MAILBOXES else "실제 메일 서버"
+    url = s.slack_alerts if route == "alerts" else s.slack_pipeline
+    if not url:
+        return "설정 없음"
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    if host == "slack.com" or host.endswith(".slack.com"):
+        return "실제 Slack"
+    return "로컬 수신기" if host in LOCAL_HOSTS else "Slack 이 아닌 주소"
+
+
+def environment_line(route: str, at: datetime, s: cfg.Settings | None = None) -> str:
+    """수신 환경: 시연 모드 · 감시 30초마다 · 판정 창 30초 · 받는 곳 로컬 수신기 · 보낸 시각 12-22 10:32:36 KST"""
+    s = s or cfg.S
+    mode = "시연 모드" if s.demo else "24시간 운영" if s.always_on else "평소 운영"
+    return SEP.join([f"수신 환경: {mode}", f"감시 {_span(s.monitor_every)}마다", f"판정 창 {_span(s.alert_window)}",
+                     f"받는 곳 {receiver(route, s)}", f"보낸 시각 {at.astimezone(cfg.KST):%m-%d %H:%M:%S} KST"])
+
+
+def _span(td: timedelta) -> str:
+    sec = int(td.total_seconds())
+    return f"{sec // 60}분" if sec % 60 == 0 else f"{sec}초"
 
 
 def slack_result(text: str, channel: str = "alerts", s: cfg.Settings | None = None) -> tuple[str, str]:
@@ -172,13 +209,16 @@ def notify(kind: str, message: str, *, tag: str | None = None, cooldown: timedel
         for route in ROUTES[kind]:
             channel = "email" if route == "email" else f"slack#{route}"
             began = utcnow()
+            body = f"{text}\n{environment_line(route, began, s)}"
             if route == "email":
-                status, detail = email_result(f"[HDFS 운영] {title}", text, s)
+                status, detail = email_result(f"[HDFS 운영] {title}", body, s)
             else:
-                status, detail = slack_result(text, route, s)
+                status, detail = slack_result(body, route, s)
             done = utcnow()
             if status == "delivered":
                 sent.append(channel)
+            if status != "not_configured":
+                detail = f"{detail}{SEP}{receiver(route, s)}"
             tries.append({"kind": kind, "title": title[:120], "channel": channel, "status": status,
                           "at": None if status == "not_configured" else done.isoformat(timespec="milliseconds"),
                           "elapsed_ms": int((done - began).total_seconds() * 1000), "detail": detail})

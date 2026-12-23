@@ -1,0 +1,51 @@
+# 시연 화면 전용 덧붙임 (이 PC 의 tmp/demo-run 에서만 쓴다)
+# 운영 DB 를 도커 볼륨에 둔다: Windows 폴더를 여러 컨테이너가 붙이면 SQLite WAL 잠금이 깨질 수 있다
+services:
+  ops-init:
+    volumes: [ops-db:/app/db]
+  api:
+    volumes: [ops-db:/app/db]
+  airflow-init:
+    volumes: [ops-db:/opt/project/db]
+    command:
+      - -c
+      - |
+        chmod 2775 /opt/project/db; chgrp -R 0 /opt/project/db
+        exec /entrypoint airflow version
+    depends_on:
+      ops-init: {condition: service_completed_successfully}
+  airflow-webserver:
+    volumes: [ops-db:/opt/project/db]
+  airflow-scheduler:
+    volumes: [ops-db:/opt/project/db]
+  demo:
+    profiles: [automation]
+    image: hdfs-airflow:team
+    pull_policy: never
+    user: "50000:0"
+    working_dir: /opt/project
+    entrypoint: ["bash", "-c", "umask 0002; exec python -u demo/server.py"]
+    environment:
+      PYTHONPATH: /opt/project:/opt/project/dags
+      PYTHONUTF8: '1'
+      PROJECT_DIR: /opt/project
+      OPS_DB: /opt/project/db/ops.db
+      DB_PATH: /opt/project/db/ops.db
+      API_URL: http://api:8000
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_DISABLE_AGENT_HINT: '1'
+      DEMO_MODE: '1'
+      SMTP_HOST: mailhog
+      ALERT_EMAIL_TO: team@hdfs-ops.local
+      AIRFLOW_REST: http://airflow-webserver:8080
+      AIRFLOW_USER: airflow
+      AIRFLOW_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
+    volumes:
+      - .:/opt/project
+      - ops-db:/opt/project/db
+    ports: ["127.0.0.1:8600:8600"]
+    depends_on:
+      airflow-init: {condition: service_completed_successfully}
+      api: {condition: service_started}
+volumes:
+  ops-db:

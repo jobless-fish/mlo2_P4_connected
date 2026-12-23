@@ -16,6 +16,7 @@ Swagger 문서: http://localhost:8000/docs
 
 import json
 import logging
+import os
 import socket
 import time
 from contextlib import asynccontextmanager
@@ -24,6 +25,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from api import db
 from api.model_loader import ModelState
@@ -35,6 +37,8 @@ log = logging.getLogger("api")
 
 state = ModelState()
 HOSTNAME = socket.gethostname()  # 쿠버네티스에서는 파드 이름. 어느 파드가 응답했는지 X-Served-By 로 보여 준다
+LOGGED_PATHS = ("/predict", "/predict/batch")   # 판정 요청만 api_requests 에 남긴다 (/health 등은 남기지 않음)
+REQUEST_LOG = os.getenv("API_REQUEST_LOG", "1") != "0"
 
 
 @asynccontextmanager
@@ -61,10 +65,30 @@ async def add_process_time(request, call_next):
     """응답시간 측정 (요구사항 R3 완료 증거). 응답 헤더 X-Process-Time-ms로 돌려준다.
     X-Served-By 에는 응답한 서버(쿠버네티스에서는 파드) 이름을 넣는다."""
     start = time.perf_counter()
-    response = await call_next(request)
-    response.headers["X-Process-Time-ms"] = f"{(time.perf_counter() - start) * 1000:.2f}"
+    try:
+        response = await call_next(request)
+    except Exception:
+        await _log_request(request, 500, (time.perf_counter() - start) * 1000)
+        raise
+    ms = (time.perf_counter() - start) * 1000
+    response.headers["X-Process-Time-ms"] = f"{ms:.2f}"
     response.headers["X-Served-By"] = HOSTNAME
+    await _log_request(request, response.status_code, ms)
     return response
+
+
+async def _log_request(request: Request, status: int, ms: float) -> None:
+    """판정 요청마다 결과 코드(200 판정·202 보류·422 거절·503 모델 없음·500)와 응답시간을 api_requests 에 남긴다.
+    기록이 실패해도 응답은 그대로 보낸다."""
+    if not REQUEST_LOG or request.url.path not in LOGGED_PATHS:
+        return
+    items = getattr(request.state, "items", None)
+    held = getattr(request.state, "held", None)
+    version = state.current.version if state.current else None
+    try:
+        await run_in_threadpool(db.save_request, (request.url.path, status, round(ms, 2), items, held, version, HOSTNAME))
+    except Exception:  # noqa: BLE001
+        log.exception("api_requests 기록 실패")
 
 
 def _require_model():
@@ -123,9 +147,11 @@ def health():
 @app.post("/predict", response_model=PredictResponse, tags=["판정"],
           responses={202: {"model": HeldResponse, "description": "미지 템플릿 → 판정 보류, quarantine 기록"},
                      422: {"description": "깨진 입력 → 거절, quarantine 기록"}})
-def predict(req: PredictRequest):
+def predict(req: PredictRequest, request: Request):
+    request.state.items = 1
     _require_model()
     res = _judge([req])[0]
+    request.state.held = int(isinstance(res, HeldResponse))
     if isinstance(res, HeldResponse):
         db.save_quarantine([_held_row(req, res)])
         return JSONResponse(status_code=202, content=res.model_dump())
@@ -134,11 +160,13 @@ def predict(req: PredictRequest):
 
 
 @app.post("/predict/batch", response_model=BatchResponse, tags=["판정"])
-def predict_batch(req: BatchRequest):
+def predict_batch(req: BatchRequest, request: Request):
+    request.state.items = len(req.items)
     _require_model()
     results = _judge(req.items)
     judged = [(r, it) for r, it in zip(results, req.items) if isinstance(r, PredictResponse)]
     held = [(r, it) for r, it in zip(results, req.items) if isinstance(r, HeldResponse)]
+    request.state.held = len(held)
     if req.save:
         db.save_predictions([(r.block_id, it.batch, r.anomaly_prob, r.is_anomaly, r.model_version) for r, it in judged])
         if held:
