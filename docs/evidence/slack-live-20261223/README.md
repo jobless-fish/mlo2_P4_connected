@@ -67,4 +67,4 @@
 - 도착은 Slack 서버가 받았다고 응답한 시각이다. 채널 화면에 보인 시각이 아니다.
 - Airflow DAG 가 아니라 스크립트가 같은 감시 코드(`jobs.monitor_once`)를 30초마다 불렀다. DAG 로 이어진 기록은 [12/22 전체 흐름](../fullrun-local-20261222/README.md)이다.
 - 시연 설정의 시간이다. 평소 운영은 감시 5분 · 판정 창 5분이라 더 걸린다.
-- 이 문서는 실행이 끝나고 화면에 나온 결과를 옮긴 것이다. 원자료(json)는 서버의 `reports/slack-live/` 에 있다.
+- 이 문서와 [SUMMARY.md](SUMMARY.md)(스크립트가 낸 결과 그대로)는 실행이 끝나고 화면에 나온 것을 옮긴 것이다. 원자료(json)는 서버의 `reports/slack-live/` 에 있다.
