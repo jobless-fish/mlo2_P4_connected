@@ -21,3 +21,6 @@ mlflow/
 
 # 분석 노트북 출력 (data_prep/hdfs/hdfs_type_analysis.ipynb 가 다시 만든다)
 data_prep/hdfs/output/
+
+# ③ 서버 Slack 시연용 파이썬 (dags/slacklive_server.sh)
+.slacklive/
