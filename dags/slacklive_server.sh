@@ -3,6 +3,7 @@
 #
 #   sudo bash dags/slacklive_server.sh            # 저장소 폴더에서. 처음에는 웹훅 주소를 물어본다 (입력은 화면에 안 보임)
 #   sudo bash dags/slacklive_server.sh --reset    # 웹훅 주소를 다시 넣는다
+#   sudo bash dags/slacklive_server.sh --repeat 10   # 10번 돌려 중앙값 (약 30분, 알림 40건)
 #
 # 같은 서버의 다른 서비스(뷰엉이 허브 등)에 영향을 주지 않게
 #   - Docker 를 쓰지 않고, 파이썬·패키지는 모두 이 폴더 안(.slacklive/, 약 1GB)에만 둔다. 포트도 열지 않는다 (127.0.0.1 만)
@@ -12,6 +13,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
+REPEAT=1; if [ "${1:-}" = "--repeat" ]; then REPEAT=${2:-10}; fi
 
 NEED_MEM_MB=${NEED_MEM_MB:-1000}
 NEED_DISK_MB=${NEED_DISK_MB:-2500}
@@ -60,10 +62,10 @@ if [ ! -f "$TOOLS/ready" ] || ! cmp -s api/requirements.txt "$TOOLS/ready"; then
 fi
 echo "준비됨"
 
-echo "== 4/4 시연 (3~5분)"
-export PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 PYTHONWARNINGS=ignore GIT_PYTHON_REFRESH=quiet
+echo "== 4/4 시연 (한 번에 약 3분 × ${REPEAT}회)"
+export PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONWARNINGS=ignore GIT_PYTHON_REFRESH=quiet
 GIT_COMMIT=$(git -c safe.directory="$PWD" rev-parse --short HEAD 2>/dev/null || true); export GIT_COMMIT
-run=("$TOOLS/venv/bin/python" dags/common/slacklive.py ${SLACKLIVE_ARGS:-})
+run=("$TOOLS/venv/bin/python" dags/common/slacklive.py --repeat "$REPEAT" ${SLACKLIVE_ARGS:-})
 if [ -d /run/systemd/system ] && [ "$(id -u)" = 0 ]; then
   exec systemd-run --scope --quiet -p MemoryMax=1G -p CPUWeight=20 nice -n 10 "${run[@]}"
 fi

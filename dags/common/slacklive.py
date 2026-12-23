@@ -11,6 +11,10 @@
 모두 운영과 같은 코드다 (training.registry · api.main · jobs.monitor_once · notify). DAG 대신 이 파일이 30초마다 감시를 부른다.
 블록은 HDFS_v1 실제 블록 표본이다 (slacklive_blocks.csv.gz: 학습 10,000개 + 배치 3 장애 구간 4,800개).
 
+여러 번 재기: --repeat 10 이면 처음부터 끝까지를 10번 따로 돌리고 중앙값·최소·최대를 낸다 (reports/slack-live/repeat-<시각>/SUMMARY.md).
+롤백 시간은 나쁜 모델이 30초 감시 주기의 어디에 들어왔는지에 따라 달라진다. 늘 같은 자리에 넣으면 한쪽으로 치우치므로,
+투입 시점을 0초, 3초, 6초 … 27초처럼 주기 안에 고르게 나눈다. 실패한 회차도 빼지 않고 적는다.
+
 기록: reports/slack-live/<시각>/RUN.md · alerts.json · alert_delivery.json · api_versions.jsonl · summary.json
 웹훅 주소는 화면에도 기록에도 남기지 않는다.
 """
@@ -24,6 +28,7 @@ import logging
 import os
 import shutil
 import socket
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -142,12 +147,72 @@ def report(out: Path, summary: dict, alerts: list[dict], deliveries: list[dict])
     return body
 
 
+def spread(values: list[float]) -> str:
+    return f"{statistics.median(values):.1f} · {min(values):.1f} · {max(values):.1f}" if values else "-"
+
+
+def repeat_report(runs: list[dict]) -> str:
+    """회차별 결과와 중앙값. runs: [{n, delay, ok, error, seconds, start, end, ms: {kind: [응답 ms]}}]"""
+    done = [r["seconds"] for r in runs if r["seconds"] is not None]
+    ms = lambda kind=None: [v for r in runs for k, vs in r["ms"].items() if kind in (None, k) for v in vs]  # noqa: E731
+    L = ["# 실제 Slack 알림 반복 시연", "",
+         f"- {len(runs)}회 중 {sum(r['ok'] for r in runs)}회 성공 · 실제 Slack 이 받은 알림 {len(ms())}건",
+         "- 시연 모드 · 감시 30초마다 · 판정 창 30초 · 나쁜 모델 투입 시점을 30초 주기 안에 고르게 나눔",
+         f"- 롤백 소요 시간: {fullrun.ROLLBACK_FROM} → {fullrun.ROLLBACK_TO}", "",
+         "| 잰 것 | 개수 | 중앙값 · 최소 · 최대 |", "|---|---|---|",
+         f"| **롤백 소요 시간 (초)** | {len(done)} | **{spread(done)}** |",
+         f"| [이상] 보낸 때 → Slack 응답 (ms) | {len(ms('anomaly'))} | {spread(ms('anomaly'))} |",
+         f"| [롤백] 보낸 때 → Slack 응답 (ms) | {len(ms('rollback'))} | {spread(ms('rollback'))} |",
+         f"| 모든 알림 보낸 때 → Slack 응답 (ms) | {len(ms())} | {spread(ms())} |", "",
+         "| 회차 | 투입 전 기다림 | 나쁜 모델 반영 | 직전 버전 복귀 | 롤백 (초) | Slack 도착 | 결과 |", "|---|---|---|---|---|---|---|"]
+    for r in runs:
+        L.append(f"| {r['n']} | {r['delay']:.0f}초 | {fullrun.kst(r['start']) or '-'} | {fullrun.kst(r['end']) or '-'} | "
+                 f"{'-' if r['seconds'] is None else r['seconds']} | {sum(map(len, r['ms'].values()))} | {'성공' if r['ok'] else '실패: ' + r['error']} |")
+    return "\n".join(L) + "\n"
+
+
+def repeat(a) -> int:
+    """--repeat: 회차마다 새 프로세스·새 임시 폴더로 처음부터 돌린다."""
+    base = a.out / f"repeat-{fullrun.now().astimezone(fullrun.KST):%Y%m%d-%H%M%S}"
+    runs = []
+    for i in range(a.repeat):
+        delay = 30 * i / a.repeat
+        print(f"\n===== {i + 1}/{a.repeat}회 (투입 전 {delay:.0f}초 기다림) =====", flush=True)
+        cmd = [sys.executable, __file__, "--out", str(base / f"{i + 1:02d}"), "--limit", str(a.limit), "--inject-delay", str(delay), "--quiet"]
+        code = subprocess.run(cmd + (["--allow-local"] if a.allow_local else [])).returncode
+        found = sorted((base / f"{i + 1:02d}").glob("*/summary.json"))
+        if not found:
+            print("시작하지 못해 멈춥니다.")
+            return code or 1
+        s = json.loads(found[-1].read_text(encoding="utf-8"))
+        sent = json.loads((found[-1].parent / "alert_delivery.json").read_text(encoding="utf-8"))
+        took, ms = s.get("rollback_time") or {}, {}
+        for d in sent:
+            if d["status"] == "delivered" and (a.allow_local or str(d["detail"]).endswith(SLACK)) and d["channel"] != "email":
+                ms.setdefault(d["kind"], []).append(d["elapsed_ms"])
+        runs.append({"n": i + 1, "delay": delay, "ok": s["ok"], "error": s.get("error", ""), "seconds": took.get("seconds"),
+                     "start": took.get("start"), "end": took.get("end"), "ms": ms})
+        (base / "runs.json").write_text(json.dumps(runs, ensure_ascii=False, indent=1), encoding="utf-8")
+        body = repeat_report(runs)          # 중간에 끊겨도 거기까지의 결과가 남는다
+        (base / "SUMMARY.md").write_text(body, encoding="utf-8")
+        if i == 0 and not s["ok"]:
+            print("첫 회가 실패해 멈춥니다.")
+            break
+    print("\n" + body + f"\n기록: {base}")
+    return 0 if len(runs) == a.repeat and all(r["ok"] for r in runs) else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="실제 Slack 으로 [이상]·[롤백] 받기")
     p.add_argument("--out", type=Path, default=ROOT / "reports" / "slack-live")
     p.add_argument("--limit", type=float, default=180, help="알림 하나를 기다리는 최대 초")
     p.add_argument("--allow-local", action="store_true", help="실제 Slack 이 아니어도 돌린다 (개발용)")
+    p.add_argument("--repeat", type=int, default=1, help="처음부터 끝까지를 이만큼 따로 돌리고 중앙값을 낸다")
+    p.add_argument("--inject-delay", type=float, default=0, help="[이상] 도착 뒤 나쁜 모델을 넣기까지 기다릴 초")
+    p.add_argument("--quiet", action="store_true", help="끝에 전체 결과를 화면에 찍지 않는다 (파일에는 남김)")
     a = p.parse_args(argv)
+    if a.repeat > 1:
+        return repeat(a)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
 
     work = Path(tempfile.mkdtemp(prefix="slack-live-"))
@@ -212,6 +277,7 @@ def main(argv: list[str] | None = None) -> int:
             log(step, f"{name} 도착: {rows[-1]['detail']} · {rows[-1]['elapsed_ms']} ms · {fullrun.kst(rows[-1]['at'])} KST")
 
         expect("3/5", "anomaly", "[이상]")
+        time.sleep(a.inject_delay)
         jobs.bad_model()
         bad = fullrun.wait_until(lambda: (v := watch.version()) not in (good, None, "None") and v, 60, 1)
         log("4/5", f"나쁜 모델 투입: API v{good} → v{bad}")
@@ -249,7 +315,8 @@ def main(argv: list[str] | None = None) -> int:
             (out / f"{name}.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
         body = report(out, summary, alerts, deliveries)
         shutil.rmtree(work, ignore_errors=True)
-    print("\n" + body + f"\n기록: {out}")
+    if not a.quiet:
+        print("\n" + body + f"\n기록: {out}")
     return 0 if summary["ok"] else 1
 
 

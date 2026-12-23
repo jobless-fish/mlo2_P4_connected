@@ -40,3 +40,14 @@ def test_report_counts_only_real_slack(tmp_path):
             {**base, "kind": "anomaly", "channel": "email", "status": "not_configured", "detail": "SMTP_HOST 없음", "at": None}]
     body = slacklive.report(tmp_path, {"ok": False, "started": "a", "ended": "b", "commit": "", "rollback_time": None}, [], rows)
     assert "[이상] 1건, [롤백] 0건" in body and "**실패**" in body
+
+
+def test_repeat_report_uses_median_and_keeps_failures():
+    ok = {"ok": True, "error": "", "start": "2026-12-23T00:33:36.039+00:00", "end": "2026-12-23T00:34:32.183+00:00"}
+    runs = [{**ok, "n": 1, "delay": 0, "seconds": 56.1, "ms": {"anomaly": [263], "rollback": [595, 213]}},
+            {**ok, "n": 2, "delay": 10, "seconds": 46.0, "ms": {"anomaly": [200], "rollback": [300, 100]}},
+            {**ok, "n": 3, "delay": 20, "seconds": 36.0, "ms": {"anomaly": [250], "rollback": [400, 200]}},
+            {"n": 4, "delay": 25, "ok": False, "error": "RuntimeError: 시험", "start": None, "end": None, "seconds": None, "ms": {}}]
+    body = slacklive.repeat_report(runs)
+    assert "4회 중 3회 성공" in body and "| 3 | **46.0 · 36.0 · 56.1** |" in body
+    assert "| 3 | 250.0 · 200.0 · 263.0 |" in body and "실패: RuntimeError: 시험" in body
