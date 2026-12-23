@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="760" viewBox="0 0 1280 760" font-family="Pretendard, 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" role="img" aria-label="드리프트 검사">
+<title>드리프트 검사</title>
+<rect x="1" y="1" width="1278" height="758" rx="16" fill="#FFFFFF" stroke="#E2E8F0"/>
+<text x="36" y="48" font-size="25" font-weight="700" fill="#0F172A" text-anchor="start">드리프트 검사</text>
+<text x="36" y="75" font-size="15.5" font-weight="400" fill="#64748B" text-anchor="start">배치 하나가 다 들어오면 학습 데이터와 비교합니다. 정답은 쓰지 않고 이벤트 순서만 봅니다</text>
+<rect x="24" y="96" width="1232" height="386" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+<text x="42" y="123" font-size="15.5" font-weight="700" fill="#64748B" text-anchor="start">1. 비교하는 주요 항목 4개</text>
+<text x="139" y="160" font-size="16" font-weight="700" fill="#0F172A" text-anchor="middle">주요 항목</text>
+<text x="258" y="160" font-size="16" font-weight="700" fill="#0F172A" text-anchor="start">이런 블록이 얼마나 있는지 봅니다</text>
+<text x="1000" y="160" font-size="16" font-weight="700" fill="#0F172A" text-anchor="middle">학습 데이터에서의 비율</text>
+<text x="1170" y="160" font-size="16" font-weight="700" fill="#0F172A" text-anchor="middle">기준 (최초 모델)</text>
+<rect x="44" y="178" width="190" height="46" rx="7" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+<text x="139" y="207" font-size="15.5" font-weight="700" fill="#0F172A" text-anchor="middle">쓰기 멈춤</text>
+<text x="258" y="207" font-size="15.5" font-weight="400" fill="#334155" text-anchor="start">이벤트 종류가 E22·E5뿐인 블록</text>
+<text x="1000" y="207" font-size="16" font-weight="600" fill="#0F172A" text-anchor="middle">1.15%</text>
+<text x="1170" y="207" font-size="16" font-weight="600" fill="#0F172A" text-anchor="middle">0.0109</text>
+<rect x="44" y="240" width="190" height="46" rx="7" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+<text x="139" y="269" font-size="15.5" font-weight="700" fill="#0F172A" text-anchor="middle">복제·여분 삭제</text>
+<text x="258" y="269" font-size="15.5" font-weight="400" fill="#334155" text-anchor="start">E25·E18·E16·E6이 있거나, E21이 4번 이상이거나, E21이 E23보다 먼저 나온 블록</text>
+<text x="1000" y="269" font-size="16" font-weight="600" fill="#0F172A" text-anchor="middle">0.23%</text>
+<text x="1170" y="269" font-size="16" font-weight="600" fill="#0F172A" text-anchor="middle">0.0660</text>
+<rect x="44" y="302" width="190" height="46" rx="7" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+<text x="139" y="331" font-size="15.5" font-weight="700" fill="#0F172A" text-anchor="middle">삭제 오류</text>
+<text x="258" y="331" font-size="15.5" font-weight="400" fill="#334155" text-anchor="start">E20이 있는 블록</text>
+<text x="1000" y="331" font-size="16" font-weight="600" fill="#0F172A" text-anchor="middle">1.25%</text>
+<text x="1170" y="331" font-size="16" font-weight="600" fill="#0F172A" text-anchor="middle">0.0100</text>
+<rect x="44" y="364" width="190" height="46" rx="7" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+<text x="139" y="393" font-size="15.5" font-weight="700" fill="#0F172A" text-anchor="middle">삭제 뒤 저장</text>
+<text x="258" y="393" font-size="15.5" font-weight="400" fill="#334155" text-anchor="start">E28이 있는 블록</text>
+<text x="1000" y="393" font-size="16" font-weight="600" fill="#0F172A" text-anchor="middle">1.16%</text>
+<text x="1170" y="393" font-size="16" font-weight="600" fill="#0F172A" text-anchor="middle">0.0200</text>
+<text x="44" y="441" font-size="14.5" font-weight="600" fill="#334155" text-anchor="start">기준 = 학습 데이터와 심사용 데이터(val)의 차이를 잰 거리. 새 배치가 이보다 더 멀어지면 그 항목은 기준을 넘은 것입니다</text>
+<text x="44" y="464" font-size="14.5" font-weight="600" fill="#334155" text-anchor="start">거리는 0(같음)부터 약 0.83(완전히 다름)까지. 기준은 0.01보다 작으면 0.01로 두고, 모델을 새로 학습하면 다시 계산합니다</text>
+<rect x="24" y="506" width="1232" height="230" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+<text x="42" y="533" font-size="15.5" font-weight="700" fill="#64748B" text-anchor="start">2. 검사 순서 (drift_dag)</text>
+<rect x="52" y="560" width="200" height="122" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+<text x="68" y="592" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">배치 읽기</text>
+<text x="68" y="621" font-size="15" font-weight="400" fill="#334155" text-anchor="start">batch_NN.csv에서</text>
+<text x="68" y="644" font-size="15" font-weight="400" fill="#334155" text-anchor="start">이벤트 순서만 읽음</text>
+<circle cx="52" cy="560" r="14" fill="#7C3AED"/>
+<text x="52" y="565.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">1</text>
+<path d="M252,621 L278.0,621.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="286,621 274.0,627.0 274.0,615.0" fill="#475569"/>
+<rect x="286" y="560" width="200" height="122" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+<text x="302" y="592" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">블록 거르기</text>
+<text x="302" y="621" font-size="15" font-weight="400" fill="#334155" text-anchor="start">확정 패턴 이벤트가</text>
+<text x="302" y="644" font-size="15" font-weight="400" fill="#334155" text-anchor="start">있는 블록은 제외</text>
+<circle cx="286" cy="560" r="14" fill="#7C3AED"/>
+<text x="286" y="565.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">2</text>
+<path d="M486,621 L512.0,621.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="520,621 508.0,627.0 508.0,615.0" fill="#475569"/>
+<rect x="520" y="560" width="200" height="122" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+<text x="536" y="592" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">항목별 비교</text>
+<text x="536" y="621" font-size="15" font-weight="400" fill="#334155" text-anchor="start">항목 4개의 비율을</text>
+<text x="536" y="644" font-size="15" font-weight="400" fill="#334155" text-anchor="start">학습 데이터와 비교</text>
+<circle cx="520" cy="560" r="14" fill="#7C3AED"/>
+<text x="520" y="565.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
+<path d="M720,621 L746.0,621.0" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="754,621 742.0,627.0 742.0,615.0" fill="#475569"/>
+<rect x="754" y="560" width="200" height="122" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2"/>
+<text x="770" y="592" font-size="18.5" font-weight="700" fill="#0F172A" text-anchor="start">판정</text>
+<text x="770" y="621" font-size="15" font-weight="400" fill="#334155" text-anchor="start">기준을 넘은 항목이</text>
+<text x="770" y="644" font-size="15" font-weight="400" fill="#334155" text-anchor="start">2개 이상인지 확인</text>
+<circle cx="754" cy="560" r="14" fill="#7C3AED"/>
+<text x="754" y="565.5" font-size="15.5" font-weight="700" fill="#FFFFFF" text-anchor="middle">4</text>
+<path d="M954,600 L983.3,581.3" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="990,577 983.1,588.5 976.7,578.4" fill="#475569"/>
+<path d="M954,642 L983.3,660.7" fill="none" stroke="#475569" stroke-width="2.2" stroke-linejoin="round"/>
+<polygon points="990,665 976.7,663.6 983.1,653.5" fill="#475569"/>
+<rect x="990" y="546" width="246" height="72" rx="10" fill="#FEF2F2" stroke="#DC2626" stroke-width="2"/>
+<text x="1006" y="575" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">감지: 재학습 시작</text>
+<text x="1006" y="600" font-size="14.5" font-weight="400" fill="#334155" text-anchor="start">train_dag가 새 모델을 학습</text>
+<rect x="990" y="632" width="246" height="72" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="2"/>
+<text x="1006" y="661" font-size="17" font-weight="700" fill="#0F172A" text-anchor="start">없음: 모델 유지</text>
+<text x="1006" y="686" font-size="14.5" font-weight="400" fill="#334155" text-anchor="start">다음 배치에서 다시 검사</text>
+<text x="52" y="716" font-size="15" font-weight="600" fill="#334155" text-anchor="start">확정 패턴 이벤트: E7·E8·E10·E12·E13·E14·E15·E17·E19·E27.  결과는 운영 DB의 drift, drift_items 표에 남고 대시보드가 읽습니다</text>
+</svg>
