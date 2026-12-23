@@ -1,6 +1,6 @@
 # 대시보드 실행·공동 사용·저장 관리
 
-통합 실행과 운영 DB·MLflow 조회 설정은 [통합 실행 README](INTEGRATION.md)를 따른다. 아래 Compose 명령은 대시보드 하나만 다룰 때 쓴다. 단독으로 띄운 대시보드에는 운영 DB와 MLflow가 연결되지 않으므로, 실제 자료를 보려면 명령에서 `-f compose.dashboard.yml`을 빼고 통합 실행으로 켠다.
+통합 실행과 운영 DB·MLflow 조회 설정은 [통합 실행 README](INTEGRATION.md)를 따른다. 아래 Compose 명령은 MLflow·API·대시보드를 함께 다룬다. `compose.dashboard.yml`로 대시보드만 띄우면 운영 DB와 MLflow가 연결되지 않아 자료가 보이지 않는다.
 
 서버 한 대에서 k3s와 Airflow Compose를 함께 사용하는 구성은 [24시간 운영 안내](OPERATIONS-24H.md)를 따른다.
 
@@ -30,19 +30,19 @@
 
 ```powershell
 # 설정 검사와 실행
-docker compose -f compose.dashboard.yml config --quiet
-docker compose -f compose.dashboard.yml up --build -d
+docker compose config --quiet
+docker compose up --build -d
 
 # 상태·로그
-docker compose -f compose.dashboard.yml ps
-docker compose -f compose.dashboard.yml logs --tail 100 dashboard
+docker compose ps
+docker compose logs --tail 100 dashboard
 
 # 잠시 중지 / 재개
-docker compose -f compose.dashboard.yml stop
-docker compose -f compose.dashboard.yml start
+docker compose stop
+docker compose start
 
 # 컨테이너 종료·제거. 기본적으로 영구 볼륨은 유지
-docker compose -f compose.dashboard.yml down
+docker compose down
 ```
 
 코드 업데이트는 본인 변경사항을 먼저 확인한 뒤 진행한다.
@@ -50,16 +50,16 @@ docker compose -f compose.dashboard.yml down
 ```powershell
 git status
 git pull --ff-only origin main
-docker compose -f compose.dashboard.yml up --build -d
+docker compose up --build -d
 ```
 
-이 실행 구성은 대시보드 하나를 띄운다. 별도 모델 서버나 워크플로 서비스를 함께 실행하지 않는다.
+Airflow까지 켜고 끄는 명령은 [통합 실행 README](INTEGRATION.md)의 3·4절에 있다.
 
 ## 4. 같은 네트워크에서 공동 접속
 
 1. 공용 실행 PC에서 `ipconfig`로 실제 네트워크 IPv4 주소를 확인한다.
 2. `.env`의 `DASHBOARD_BIND_ADDRESS`를 그 IP로 바꾼다. `DASHBOARD_PASSWORD`도 지정한다.
-3. `docker compose -f compose.dashboard.yml up --build -d`로 설정을 적용한다.
+3. `docker compose up --build -d`로 설정을 적용한다.
 4. 필요한 포트가 해당 팀 네트워크에서 허용되는지 Windows 방화벽·네트워크 관리자와 확인한다. 방화벽 전체를 끄지 않는다.
 5. 다른 PC에서 실제 IP·포트로 접속해 확인한다. 예를 들어 실제 IP가 `192.168.0.20`이면 주소는 `http://192.168.0.20:8501`이다. 이 IP는 설명용이다.
 6. 접속 주소와 비밀번호를 팀원에게 전달한다. 비밀번호는 별도로 전달한다.

@@ -29,7 +29,7 @@ nano .env
 ip -4 addr show docker0
 ```
 
-서버용 새 `DASHBOARD_PASSWORD`, `AIRFLOW_ADMIN_PASSWORD`, ④가 확정한 `EVIDENTLY_VERSION`을 입력한다. 노트북 비밀번호를 재사용하지 않는다. `AIRFLOW_ADMIN_USER` 기본은 airflow다. `.env`는 한 줄당 `KEY=value`이며 따옴표로 감싼 리터럴 값을 지원한다. 셸 명령·변수 확장을 사용하지 않는다. `$`가 포함된 비밀번호는 작은따옴표로 감싸 Compose에서도 그대로 읽히게 한다. 값이나 `.env` 전체를 채팅·로그·Git에 올리지 않는다.
+서버용 새 `DASHBOARD_PASSWORD`, `AIRFLOW_ADMIN_PASSWORD`, `EVIDENTLY_VERSION`(예시 파일에 `0.7.23`)을 확인한다. 노트북 비밀번호를 재사용하지 않는다. `AIRFLOW_ADMIN_USER` 기본은 airflow다. `.env`는 한 줄당 `KEY=value`이며 따옴표로 감싼 리터럴 값을 지원한다. 셸 명령·변수 확장을 사용하지 않는다. `$`가 포함된 비밀번호는 작은따옴표로 감싸 Compose에서도 그대로 읽히게 한다. 값이나 `.env` 전체를 채팅·로그·Git에 올리지 않는다.
 
 Docker bridge가 `172.17.0.1`인지 확인한다. 다르면 `.env`의 `AIRFLOW_BIND_ADDRESS`와 `k8s/dashboard.yaml`의 `AIRFLOW_API_URL`을 함께 맞춘 뒤 검증 결과를 남긴다. Compose는 `API_URL=http://host.docker.internal:30800`, `MLFLOW_TRACKING_URI=http://host.docker.internal:30500`을 사용한다. k3s 안에서는 서비스 이름 api·mlflow로 연결한다.
 
@@ -138,7 +138,7 @@ ssh -N -L 18501:127.0.0.1:30851 -L 5000:127.0.0.1:30500 -L 18080:172.17.0.1:8080
 - ImagePullBackOff: Docker 이미지와 k3s 이미지는 별개다. up의 import 성공 여부를 확인한다. imagePullPolicy는 Never다.
 - 대시보드 DAG 조회 오류: bridge 주소·8080 바인딩·계정·다섯 DAG 등록을 확인한다. 미등록 DAG를 성공으로 간주하지 않는다.
 - ARM의 메일 컨테이너 오류: Mailpit 설정을 확인한다. 오라클 Ubuntu는 기본 iptables도 확인한다.
-- 메모리 부족: 먼저 서버 메모리와 스왑·Airflow worker 수를 확인한다. ④ 패키지 버전 미확정은 담당자와 합의한 후 입력한다.
+- 메모리 부족: 먼저 서버 메모리와 스왑·Airflow worker 수를 확인한다.
 
 ## 9. 중지·재시작·업데이트
 
@@ -155,4 +155,4 @@ AIRFLOW_IMAGE_NAME=hdfs-airflow:team docker compose -f compose.airflow.yml stop
 
 진행 중인 Job은 suspend만으로 종료되지 않는다. 중지 전 get jobs로 확인한다. update는 `git pull --ff-only`를 쓰므로 로컬 변경·분기가 있으면 먼저 Git 상태를 정리한다. DB·reports·MLflow 저장 폴더·.env를 삭제하지 않는다. 재부팅 후 5분 내 자동 복구는 실제 서버에서 별도 검증한다.
 
-팀 공유용 안내: “⑤ 서버 설정 구현을 part5-dashboard에 반영했습니다. 운영 경로는 /srv/hdfs-ops이며 실행·D1 절차는 docs/OPERATIONS-24H.md입니다. ① 데이터·모델 준비, ② 모델 로드·롤백 연결, ③ Compose↔k3s 감시·D1 내보내기, ④ monitoring 구현·배치 파일·패키지 버전 확정을 함께 확인해야 합니다. 서버 배포·장시간 재생·D1 실전송·재부팅 검증 완료 여부는 검증 보고서를 기준으로 봐 주세요.”
+이 구성으로 서버에서 전체 흐름을 장시간 돌린 기록은 아직 저장소에 없다. D1 실제 전송과 재부팅 뒤 자동 복구도 서버에서 따로 확인해야 한다.
