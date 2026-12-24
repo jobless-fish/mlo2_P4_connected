@@ -151,3 +151,18 @@ class CumulativeCacheTests(unittest.TestCase):
             db.execute('DROP TABLE alerts')
         self.assertIsNone(monitor.alert_counts(self.path))
 
+
+
+class ScreenTextTests(unittest.TestCase):
+    def test_drift_ratio_is_already_percent(self):
+        from dashboard import screens
+        self.assertEqual(screens._ratio_text(0.8134), '0.81%')
+        self.assertEqual(screens._ratio_text(1.1452), '1.15%')
+        self.assertEqual(screens._ratio_text(None), '—')
+
+    def test_retrain_flow_matches_batch_read_as_float(self):
+        from dashboard import screens
+        text = screens.retrain_flow({'batch': 1.0, 'reason': 'drift'}, [{'batch': '1', 'ts': '2026-12-22 01:30:19'}])
+        self.assertIn('배치 1 <small>', text)
+        self.assertNotIn('1.0', text)
+        self.assertIn('배치 —', screens.retrain_flow({'batch': float('nan'), 'reason': 'initial'}, []))

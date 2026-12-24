@@ -542,6 +542,10 @@ def retrain_flow(run, drift_rows):
     if run is None:
         return "<div class='flow'><div class='rid'>재학습 기록(retrain_runs)이 아직 없습니다. ③ 이 처음 기록할 때 표가 생깁니다.</div></div>"
     batch = run.get('batch')
+    if batch is not None and pd.isna(batch):
+        batch = None
+    elif isinstance(batch, float) and batch.is_integer():     # 최초 학습(batch 빈칸)과 섞이면 1.0 으로 읽힌다
+        batch = int(batch)
     hit = [r for r in drift_rows if str(r.get('batch')) == str(batch)]
     decision = DECISION_NAMES.get(str(run.get('decision') or ''), run.get('decision'))
     api_ok = run.get('api_ok')
@@ -757,9 +761,8 @@ PATTERN_NOTES = {'쓰기 멈춤': '이벤트 종류가 E22·E5 뿐', '복제·�
 
 
 def _ratio_text(value):
-    if value is None or pd.isna(value):
-        return '—'
-    return f'{value:.2%}' if 0 <= value <= 1 else f'{value:.4g}'
+    """drift_items 의 ref_value·cur_value 는 이미 % 값이다 (monitoring/opsdb.py). 100 을 다시 곱하지 않는다."""
+    return '—' if value is None or pd.isna(value) else f'{value:.2f}%'
 
 
 def _baseline_at(ts, retrains):
